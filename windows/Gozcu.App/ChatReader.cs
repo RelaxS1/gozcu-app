@@ -71,7 +71,7 @@ public static class ChatReader
     }
 
     static readonly PropertyCondition NotOffscreen = new(AutomationElement.IsOffscreenProperty, false);
-    static readonly Condition Candidates = new AndCondition(NotOffscreen, new OrCondition(
+    static readonly System.Windows.Automation.Condition Candidates = new AndCondition(NotOffscreen, new OrCondition(
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text),
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink),
