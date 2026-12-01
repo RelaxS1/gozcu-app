@@ -128,7 +128,7 @@ public static class SelfTest
 
     static (Window Window, StackPanel Header, TextBox Input) FakeChatWindow()
     {
-        var window = new Window { Title = "WhatsApp — Gözcü sınama", Width = 1000, Height = 640, Left = 20, Top = 40, Background = Brushes.White };
+        var window = new Window { Title = "WhatsApp — Gözcü sınama", Width = 680, Height = 600, Left = 12, Top = 30, Background = Brushes.White };
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.3, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.7, GridUnitType.Star) });
@@ -164,7 +164,7 @@ public static class SelfTest
         {
             ClipboardSnapshot.TrySetText("önceki pano");
             var hwnd = new WindowInteropHelper(window).Handle;
-            Native.Tap(Native.VK_MENU);
+            Native.Tap(Native.VK_SHIFT);   // öne alma izni için bir girdi olayı (Alt, WPF'te erişim tuşu kipine sokuyordu)
             Native.SetForegroundWindow(hwnd);
             window.Activate();
             input.Focus();

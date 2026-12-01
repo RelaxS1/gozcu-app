@@ -34,7 +34,7 @@ public sealed class CardWindow : Window
     {
         this.service = service;
         Title = "Gözcü — müşteri kartı";
-        Width = 304;
+        Width = 316;
         SizeToContent = SizeToContent.Height;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -272,7 +272,7 @@ public sealed class CardWindow : Window
     Button Toggle(string glyph, Drawer panel, string tip, bool textGlyph = false)
     {
         UIElement content = textGlyph ? Ui.Text(glyph, 13, FontWeights.Bold) : Ui.Glyph(glyph, 13);
-        var button = Ui.Button(Ui.Row(3, content, Ui.Glyph(open == panel ? "" : "", 9)), () =>
+        var button = Ui.Button(content, () =>
         {
             open = open == panel ? Drawer.None : panel;
             Render();

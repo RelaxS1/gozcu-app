@@ -59,10 +59,10 @@ public sealed class FormContent : UserControl
         top.Children.Add(Ui.Column(0, heading, subheading));
         this.accountInfo = accountInfo;
 
-        var currencyBox = Ui.Combo(Currencies, currency, c => { currency = c; Refresh(); }, 74);
+        var currencyBox = Ui.Combo(Currencies, currency, c => { currency = c; Refresh(); }, 92);
         amountBox2 = Ui.Box(Ui.Row(6, amountBox, currencyBox), null, 10, new Thickness(10, 6, 8, 6));
         var right = Ui.Column(8, Ui.Text("Tutar", 12, FontWeights.SemiBold, Ui.Secondary), amountBox2, amountExtras);
-        right.Width = 230;
+        right.Width = 240;
         right.Margin = new Thickness(18, 0, 0, 0);
 
         var body = new DockPanel();
@@ -79,7 +79,6 @@ public sealed class FormContent : UserControl
         Content = service.Config is null
             ? Ui.Column(12, Ui.Text("Payda projesi yüklenmedi. Gözcü → Payda bölümünden giriş yapıp proje seç.", 13, wrap: true), cancel)
             : Ui.Column(14, top, body, error, footer);
-        Width = 720;
         Refresh();
     }
 
@@ -149,7 +148,7 @@ public sealed class FormContent : UserControl
             var outcomes = new StackPanel { Orientation = Orientation.Horizontal };
             foreach (var (code, label) in Outcomes)
             {
-                var radio = new RadioButton { Content = label, GroupName = "sonuc-" + clientTxnId, IsChecked = outcome == code, Margin = new Thickness(0, 0, 14, 0) };
+                var radio = new RadioButton { Content = label, GroupName = "sonuc-" + clientTxnId, IsChecked = outcome == code, Margin = new Thickness(0, 0, 8, 0) };
                 radio.Checked += (_, _) => outcome = code;
                 outcomes.Children.Add(radio);
             }

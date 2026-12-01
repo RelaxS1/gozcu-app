@@ -155,7 +155,9 @@ public sealed class MainWindow : Window
                 var row = new DockPanel();
                 DockPanel.SetDock(combo, Dock.Right);
                 row.Children.Add(combo);
-                row.Children.Add(Ui.Text(label, 13));
+                var name = Ui.Text(label, 13);
+                name.VerticalAlignment = VerticalAlignment.Center;
+                row.Children.Add(name);
                 Ui.Add(mapping, row, 6);
             }
             page.Children.Add(Section("Hesap eşleme", "Hangi sohbet penceresi hangi Payda hesabı? Ferdium’da servis adı hesap adıyla aynıysa kendiliğinden eşlenir.", mapping));

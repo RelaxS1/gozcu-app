@@ -82,7 +82,12 @@ public static class Ui
     public static StackPanel Stack(Orientation orientation, double spacing, params UIElement[] children)
     {
         var panel = new StackPanel { Orientation = orientation };
-        foreach (var child in children) Add(panel, child, spacing);
+        foreach (var child in children)
+        {
+            // Yatay satırda yazılar düğme/kutularla aynı hizada dursun.
+            if (orientation == Orientation.Horizontal && child is TextBlock text) text.VerticalAlignment = VerticalAlignment.Center;
+            Add(panel, child, spacing);
+        }
         return panel;
     }
 
