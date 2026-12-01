@@ -20,6 +20,8 @@
     <!-- WPF ile WinForms aynı adları taşır (Application, Button, Clipboard…): WinForms türleri tam adla kullanılır. -->
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
+    <!-- WPF şablonu System.IO'yu (Shapes.Path ile çakıştığı için) örtük eklemez; dosya işleri için gerekli. -->
+    <Using Include="System.IO" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\gozcu.ico" />
