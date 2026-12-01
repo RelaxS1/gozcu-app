@@ -1,0 +1,111 @@
+# Gözcü for Windows — her gönderimde Windows makinesinde derle, sına, kurulum paketini üret.
+# Etiket (v*) gönderilince paketler GitHub "Releases" sayfasına yüklenir.
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Sürüm
+        id: surum
+        run: |
+          $v = ([xml](Get-Content windows/Directory.Build.props)).Project.PropertyGroup.Version
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $v = $env:GITHUB_REF_NAME.TrimStart('v') }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Sürüm: $v"
+
+      - name: Çekirdek testleri (numara, banka, fiyat, taslak, Payda istemcisi, Hazır Yanıtlar)
+        run: dotnet test windows/Gozcu.Core.Tests -c Release --logger "console;verbosity=normal"
+
+      - name: Yayınla (tek dosya, .NET kurulumu gerektirmez)
+        run: >
+          dotnet publish windows/Gozcu.App -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -p:DebugType=none
+          -p:Version=${{ steps.surum.outputs.version }} -o out
+
+      - name: Uygulama içi sınama (UI Automation, klavye, pano, başlangıç kaydı, ekranlar)
+        run: |
+          $kanit = Join-Path $PWD 'kanit'
+          $p = Start-Process -FilePath out\Gozcu.exe -ArgumentList '--self-test', "`"$kanit`"" -Wait -PassThru
+          Get-Content -Encoding utf8 (Join-Path $kanit 'sinama.txt')
+          exit $p.ExitCode
+
+      - name: Kurulum paketi (Inno Setup)
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DAppVersion=${{ steps.surum.outputs.version }}" "/DSourceDir=$PWD\out" "/DOutDir=$PWD\dist" windows\installer\gozcu.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path out\Gozcu.exe -DestinationPath "dist\Gozcu-Tasinabilir-${{ steps.surum.outputs.version }}.zip"
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Kurulum sınaması (sessiz kur → denetle → kaldır)
+        run: |
+          $setup = (Get-ChildItem dist\Gozcu-Kurulum-*.exe).FullName
+          Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=autostart' -Wait
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Gozcu\Gozcu.exe'
+          $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).'Gözcü'
+          $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Gözcü.lnk'
+          Write-Host "exe: $(Test-Path $exe) · başlangıç: $run · başlat menüsü: $(Test-Path $lnk)"
+          if (-not (Test-Path $exe)) { throw 'Gozcu.exe kurulmadı' }
+          if ($run -notlike '*Gozcu.exe*--tray*') { throw 'oturum açılınca başlatma kaydı yok' }
+          if (-not (Test-Path $lnk)) { throw 'Başlat menüsü kısayolu yok' }
+          Start-Process (Join-Path $env:LOCALAPPDATA 'Programs\Gozcu\unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          Start-Sleep -Seconds 3
+          $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).'Gözcü'
+          if (Test-Path $exe) { throw 'kaldırma Gozcu.exe dosyasını silmedi' }
+          if ($run) { throw 'kaldırma başlangıç kaydını silmedi' }
+          Write-Host 'KURULUM SINAMASI GEÇTİ'
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Gozcu-Windows-${{ steps.surum.outputs.version }}
+          path: |
+            dist/*
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kanit-${{ github.run_number }}
+          path: kanit/*
+          if-no-files-found: ignore
+
+      - name: Sürüm sayfasına yükle
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = @"
+          **Windows:** ``Gozcu-Kurulum-${{ steps.surum.outputs.version }}.exe`` dosyasını indirip çalıştır. Yönetici izni istemez; kurulunca saatin yanında Gözcü simgesi çıkar ve Windows oturumu açılınca kendiliğinden başlar.
+
+          İlk açılışta Windows "Bilinmeyen yayımcı / Windows kişisel bilgisayarınızı korudu" diyebilir (uygulama imzalı değil): **Ek bilgi → Yine de çalıştır**.
+
+          Kurulumsuz kullanmak istersen: ``Gozcu-Tasinabilir-${{ steps.surum.outputs.version }}.zip`` içindeki ``Gozcu.exe``.
+          "@
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist/*).FullName --title "Gözcü ${{ steps.surum.outputs.version }}" --notes $notes

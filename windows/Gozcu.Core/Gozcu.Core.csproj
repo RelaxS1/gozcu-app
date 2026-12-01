@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Platformdan bağımsız çekirdek: Mac sürümündeki GozcuCore ile aynı kurallar (numara, banka, fiyat,
+       taslak, Payda istemcisi, Hazır Yanıtlar eşleştiricisi). Windows arayüzü Gozcu.App'te. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Gozcu.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gozcu.Core.Tests" />
+  </ItemGroup>
+</Project>
