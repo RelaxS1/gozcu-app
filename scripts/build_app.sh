@@ -13,14 +13,18 @@ if [ -n "$(git status --porcelain 2>/dev/null)" ]; then SHA="${SHA}+kirli"; fi
 
 echo "→ derleniyor (release)"
 swift build -c release --product Gozcu
-swift build --package-path "$ROOT/../RobloxAc" -c release --product RobloxAccessCLI
+# GOZCU_YARDIMCI: hazır Engelsiz Erişim yardımcısı (ör. önceki sürümün aynısı); yoksa ../RobloxAc'tan derlenir.
+if [ -z "${GOZCU_YARDIMCI:-}" ]; then
+  swift build --package-path "$ROOT/../RobloxAc" -c release --product RobloxAccessCLI
+fi
 BIN="$(swift build -c release --show-bin-path)/Gozcu"
 [ -x "$BIN" ] || { echo "HATA: ikili bulunamadı: $BIN" >&2; exit 1; }
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
 cp "$BIN" "$APP/Contents/MacOS/Gozcu"
-ROBLOX_BIN="$(swift build --package-path "$ROOT/../RobloxAc" -c release --show-bin-path)/RobloxAccessCLI"
+ROBLOX_BIN="${GOZCU_YARDIMCI:-$(swift build --package-path "$ROOT/../RobloxAc" -c release --show-bin-path)/RobloxAccessCLI}"
+[ -x "$ROBLOX_BIN" ] || { echo "HATA: yardımcı bulunamadı: $ROBLOX_BIN" >&2; exit 1; }
 cp "$ROBLOX_BIN" "$APP/Contents/Helpers/RobloxAccessCLI"
 mkdir -p "$APP/Contents/Resources/RobloxAccess"
 cp "$ROOT/../RobloxAc/spoofdpi.toml" "$APP/Contents/Resources/RobloxAccess/spoofdpi.toml"
