@@ -144,7 +144,8 @@ public static class ChatReader
             var left = page.X + page.Width * 0.30;
             var composer = Composer(doc, page);
             if (composer is { } box) left = Math.Max(page.X + page.Width * 0.22, box.X - 140 * scale);
-            band = new Rect(left, page.Y, Math.Max(10, page.Right - left), 90 * scale);
+            // WhatsApp başlığı 59–64 px: 72 px şerit başlığı alır, altındaki ilk mesaj balonunu (merkezi daha aşağıda) almaz.
+            band = new Rect(left, page.Y, Math.Max(10, page.Right - left), 72 * scale);
             trace.Append($"açık görünüm var · yazı kutusu {(composer is null ? "yok" : "var")} · ");
         }
         else
@@ -156,7 +157,8 @@ public static class ChatReader
         AutomationElementCollection found;
         using (Cache().Activate()) found = (active ?? root).FindAll(TreeScope.Descendants, Candidates);
 
-        string? buttonName = null, firstText = null;
+        string? commaName = null, firstText = null, wideButton = null;
+        var wideWidth = 0.0;
         var phones = new List<string>();
         var inBand = 0;
         foreach (AutomationElement element in found)
@@ -164,22 +166,47 @@ public static class ChatReader
             if (Info(element) is not { } info || info.Text.Length == 0 || !Inside(band, info.Frame)) continue;
             inBand++;
             var subject = ChatHeader.Subject(info.Text);
-            var phone = PaydaPhone.Detect(subject);
+            // Numara ya tek başına bir metindir ya da başlık düğmesinin adının BAŞINDADIR ("+41 79 … çevrimiçi"):
+            // Chromium düğmenin içindeki yazıları ayrı öğe olarak vermeyebilir, adı içerikten birleştirir.
+            var phone = PaydaPhone.Detect(subject) ?? (info.Type == ControlType.Text ? null : LeadingPhone(subject));
             if (phone is not null)
             {
-                if (active is not null) { trace.Append($"şeritte {inBand}. öğe numara "); return (phone, null); }
+                if (active is not null) { trace.Append($"şeritte {inBand}. öğe numara ({TypeName(info.Type)}) "); return (phone, null); }
                 if (!phones.Contains(phone)) phones.Add(phone);
                 continue;
             }
-            if (buttonName is null && info.Type == ControlType.Button && info.Text.Contains(',') && subject.Length is > 0 and <= 60) buttonName = subject;
+            if (info.Type == ControlType.Button)
+            {
+                if (commaName is null && info.Text.Contains(',') && subject.Length is > 0 and <= 60) commaName = subject;
+                if (info.Frame.Width > wideWidth) { wideWidth = info.Frame.Width; wideButton = WithoutStatus(subject); }
+            }
             if (firstText is null && info.Type == ControlType.Text && LooksLikeName(subject)) firstText = subject;
         }
         trace.Append($"şeritte {inBand} öğe, {phones.Count} farklı numara ");
         // Açık görünüm yoksa (ör. Ferdium'da gizli hesap görünümleri karışabilir) yalnız TEK numara güvenilir.
         if (phones.Count == 1) return (phones[0], null);
         if (phones.Count > 1) return (null, null);
-        return (null, buttonName ?? (active is not null ? firstText : null));
+        if (active is null) return (null, commaName);
+        // Kayıtlı kişi: başlıktaki ad. Ayrı metinse o; değilse en geniş başlık düğmesinin adı (durum yazısı atılarak).
+        var name = commaName ?? firstText ?? (wideButton is { Length: > 0 } w && LooksLikeName(w) ? w : null);
+        return (null, name);
     }
+
+    static string TypeName(ControlType type) => type.ProgrammaticName.Replace("ControlType.", "");
+
+    static readonly Regex Leading = new(@"^\+?\d[\d \u00A0().\-]{6,20}\d");
+
+    /// <summary>Metnin BAŞINDAKİ numara ("+41 79 841 79 53 çevrimiçi" → +41798417953).</summary>
+    public static string? LeadingPhone(string text)
+    {
+        var m = Leading.Match(text.Trim());
+        return m.Success ? PaydaPhone.Detect(m.Value) : null;
+    }
+
+    static readonly Regex Status = new(@"\s+(çevrimiçi|son görülme.*|yazıyor.*|ses kaydediyor.*|online|zuletzt.*|schreibt.*|tippt.*|last seen.*|typing.*|recording.*|kişi bilgisi.*|grup bilgisi.*|click here.*|buraya tıklayın.*)$", RegexOptions.IgnoreCase);
+
+    /// <summary>Başlık düğmesinin adından durum yazısını atar ("Anna Müller son görülme bugün 14:02" → "Anna Müller").</summary>
+    public static string WithoutStatus(string text) => Status.Replace(text.Trim(), "").Trim();
 
     static readonly Regex StatusWords = new(@"^(çevrimiçi|online|yazıyor|schreibt|typing|son görülme|zuletzt|last seen|kişi bilgisi|profil)", RegexOptions.IgnoreCase);
 
@@ -252,9 +279,18 @@ public static class ChatReader
     static readonly Regex Clock = new(@"^\d{1,2}[:.]\d{2}$");
     static readonly Regex Day = new(@"^(dün|Dün|gestern|Gestern|yesterday|Yesterday|\d{1,2}[./]\d{1,2}[./]\d{2,4}|[A-Za-zÇĞİÖŞÜçğıöşüÄäÖöÜüß]{2,11})$");
 
+    static readonly System.Windows.Automation.Condition RowLike = new AndCondition(NotOffscreen, new OrCondition(
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.DataItem),
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TreeItem)));
+
+    /// <summary>Son liste okumasının özeti (sınama ve "Okuma tanısı").</summary>
+    public static string LastListTrace { get; private set; } = "";
+
     /// <summary>
     /// Sohbet listesinin ekranda görünen satırları (yalnız açık hesabın listesi): numara, satır çerçevesi (ekran pikseli) ve
-    /// son mesaj saati/günü. Mesaj önizlemesi okunmaz. Liste: sayfanın sol %45'indeki en uzun tablo.
+    /// son mesaj saati/günü. Mesaj önizlemesi okunmaz. Liste: sayfanın sol %45'indeki en uzun tablo; bulunamazsa sol
+    /// taraftaki satır biçimli öğeler (satır yüksekliğinde veri/liste öğeleri).
     /// </summary>
     public static (Rect Window, List<ChatListRow> Rows)? ListRows(IntPtr hwnd)
     {
@@ -262,29 +298,54 @@ public static class ChatReader
         var window = root.Current.BoundingRectangle;
         if (window.IsEmpty || window.Width < 300) return null;
         var scale = Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0);
-        var scope = ActiveDocument(root, window) ?? root;
+        var active = ActiveDocument(root, window);
+        var scope = active ?? root;
         var page = scope.Current.BoundingRectangle;
+        var trace = new StringBuilder(active is null ? "görünüm yok · " : "görünüm var · ");
+        bool LeftSide(Rect f) => f.X + f.Width / 2 <= page.X + page.Width * 0.45;
+        bool RowSized(Rect f) => !f.IsEmpty && f.Height >= 36 * scale && f.Height <= 130 * scale && f.Bottom > window.Y + 60 * scale && f.Y < window.Bottom - 8;
+
         AutomationElementCollection tables;
         using (Cache().Activate()) tables = scope.FindAll(TreeScope.Descendants, Tables);
         AutomationElement? table = null;
         var tallest = 200 * scale;
         foreach (AutomationElement candidate in tables)
         {
-            if (Info(candidate) is not { } info || info.Frame.IsEmpty) continue;
-            if (info.Frame.X + info.Frame.Width / 2 > page.X + page.Width * 0.45 || info.Frame.Height <= tallest) continue;
+            if (Info(candidate) is not { } info || info.Frame.IsEmpty || !LeftSide(info.Frame) || info.Frame.Height <= tallest) continue;
             table = candidate;
             tallest = info.Frame.Height;
         }
-        var rows = new List<ChatListRow>();
-        if (table is null) return (window, rows);
-        AutomationElementCollection children;
-        using (Cache().Activate()) children = table.FindAll(TreeScope.Children, NotOffscreen);
-        var seen = new HashSet<string>();
-        foreach (AutomationElement row in children)
+        trace.Append($"tablo adayı {tables.Count}, seçilen {(table is null ? "yok" : TypeName(Info(table)!.Value.Type))} · ");
+
+        var rowElements = new List<(AutomationElement Element, Rect Frame, string Name)>();
+        if (table is not null)
         {
-            if (Info(row) is not { } rowInfo) continue;
-            var f = rowInfo.Frame;
-            if (f.IsEmpty || f.Height < 36 * scale || f.Height > 130 * scale || f.Bottom < window.Y + 60 * scale || f.Y > window.Bottom - 8) continue;
+            AutomationElementCollection children;
+            using (Cache().Activate()) children = table.FindAll(TreeScope.Children, NotOffscreen);
+            foreach (AutomationElement row in children)
+                if (Info(row) is { } ri && RowSized(ri.Frame)) rowElements.Add((row, ri.Frame, ri.Text));
+        }
+        if (rowElements.Count == 0)
+        {
+            // Yedek: soldaki satır biçimli öğeler; iç içe olanlardan (satır > hücre) her yükseklik için en genişi.
+            AutomationElementCollection items;
+            using (Cache().Activate()) items = scope.FindAll(TreeScope.Descendants, RowLike);
+            foreach (AutomationElement item in items)
+            {
+                if (Info(item) is not { } ii || !RowSized(ii.Frame) || !LeftSide(ii.Frame)) continue;
+                var same = rowElements.FindIndex(r => Math.Abs(r.Frame.Y - ii.Frame.Y) < 8 * scale);
+                if (same < 0) rowElements.Add((item, ii.Frame, ii.Text));
+                else if (ii.Frame.Width > rowElements[same].Frame.Width) rowElements[same] = (item, ii.Frame, ii.Text);
+            }
+            rowElements.Sort((a, b) => a.Frame.Y.CompareTo(b.Frame.Y));
+            trace.Append($"yedek satır {rowElements.Count} · ");
+        }
+        else trace.Append($"tablo satırı {rowElements.Count} · ");
+
+        var rows = new List<ChatListRow>();
+        var seen = new HashSet<string>();
+        foreach (var (row, f, rowName) in rowElements)
+        {
             AutomationElementCollection texts;
             using (Cache().Activate()) texts = row.FindAll(TreeScope.Descendants, Texts);
             string? phone = null, time = null;
@@ -296,8 +357,12 @@ public static class ChatReader
                 if (time is null && Clock.IsMatch(subject)) time = subject;
                 else if (time is null && subject.Length <= 12 && Day.IsMatch(subject) && t.Frame.X > f.X + f.Width * 0.7) time = subject;
             }
+            // Satırın içindekiler ayrı öğe değilse: satır adının başındaki numara.
+            phone ??= LeadingPhone(ChatHeader.Subject(rowName));
             if (phone is not null && seen.Add($"{phone}|{(int)f.Y}")) rows.Add(new ChatListRow(phone, f, time));
         }
+        trace.Append($"numaralı {rows.Count}");
+        LastListTrace = trace.ToString();
         return (window, rows);
     }
 

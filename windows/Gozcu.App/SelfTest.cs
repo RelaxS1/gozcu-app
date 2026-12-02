@@ -278,7 +278,7 @@ public static class SelfTest
             var rows = list?.Rows ?? [];
             var expected = new[] { "+41 78 907 03 82", "+41 79 666 40 13", "+90 505 995 58 41", "+41 79 256 53 46", "+41 78 679 98 01" }.Select(Canon).ToList();
             r.Check(rows.Select(x => Canon(x.Phone)).SequenceEqual(expected), "sohbet listesi: 5 numaralı satır sırasıyla (adlı satır atlandı)",
-                string.Join(", ", rows.Select(x => $"…{x.Phone[^2..]} {x.Time} {(int)x.Frame.Height}px")));
+                string.Join(", ", rows.Select(x => $"…{x.Phone[^2..]} {x.Time} {(int)x.Frame.Height}px")) + " · " + ChatReader.LastListTrace);
             r.Check(rows.Count == 5 && rows[1].Time == "14:02" && rows[2].Time == "dün" && rows[0].Time == "Cuma", "satırların saat/gün bilgisi okundu",
                 string.Join(", ", rows.Select(x => x.Time ?? "-")));
 
