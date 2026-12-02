@@ -1,4 +1,6 @@
 import AppKit
+import Combine
+import GozcuCore
 import SwiftUI
 
 /// Müşteri kartı (odak çalmayan yüzen panel) ve Satış/Görüşme formu, ses, hatırlatma, metin aktarma pencereleri.
@@ -9,16 +11,35 @@ final class PaydaPanels {
     private var card: NSPanel?
     private var form: NSPanel?
     private var returnTo: NSRunningApplication?
+    /// × ile gizlenen sohbet: aynı sohbette kart gizli kalır, başka sohbet açılınca yine görünür.
+    private var hiddenFor: String?
+    private var positioning = false
+    private var dragStart: (mouse: NSPoint, origin: NSPoint)?
+    private var moveSettle: Timer?
+    private var moveObserver: NSObjectProtocol?
+    private var screenObserver: NSObjectProtocol?
+    private var settingsWatch: AnyCancellable?
+    private var placementWatch: AnyCancellable?
 
     init(bridge: PaydaBridge, replies: ReadyReplies) {
         self.bridge = bridge
         self.replies = replies
         bridge.onChatChanged = { [weak self] in self?.updateCard() }
+        // Ayardan "kartı göster" açılıp kapanınca hemen uygula (açılınca elle gizleme de kalkar).
+        settingsWatch = bridge.$settings.map(\.showCustomerCard).removeDuplicates().dropFirst()
+            .sink { [weak self] on in MainActor.assumeIsolated { if on { self?.hiddenFor = nil }; self?.updateCard() } }
+        // "Sağ üst köşeye al" (kayıt silinince) ya da başka yerden değişince kart hemen yerine geçer.
+        placementWatch = bridge.$settings.map(\.cardPlacement).removeDuplicates().dropFirst()
+            .sink { [weak self] _ in DispatchQueue.main.async { MainActor.assumeIsolated { self?.placeCard() } } }
     }
 
     func updateCard() {
-        let shouldShow = bridge.settings.showCustomerCard && bridge.isReady && bridge.currentChat != nil
-        PaydaBridge.log("kart: \(shouldShow ? "göster" : "gizle") (ayar \(bridge.settings.showCustomerCard), hazır \(bridge.isReady), sohbet \(bridge.currentChat != nil))")
+        let chat = bridge.currentChat
+        // Elle gizleme yalnız o sohbet içindir: başka sohbete geçilince kalkar.
+        if let hiddenFor, let chat, chat.conversationKey != hiddenFor { self.hiddenFor = nil }
+        let hidden = chat != nil && chat?.conversationKey == hiddenFor
+        let shouldShow = bridge.settings.showCustomerCard && bridge.isReady && chat != nil && !hidden
+        PaydaBridge.log("kart: \(shouldShow ? "göster" : "gizle") (ayar \(bridge.settings.showCustomerCard), hazır \(bridge.isReady), sohbet \(chat != nil), elle gizli \(hidden))")
         guard shouldShow else { card?.orderOut(nil); return }
         if card == nil {
             let panel = CardPanel(contentRect: NSRect(x: 0, y: 0, width: 290, height: 170),
@@ -39,35 +60,130 @@ final class PaydaPanels {
                                         openImport: { [weak self] in self?.openImport() },
                                         openBlock: { [weak self] in self?.openBlock($0) },
                                         onResize: { [weak self] in self?.resizeCard(to: $0) },
-                                        keyboard: { [weak self] in self?.cardKeyboard($0) })
+                                        keyboard: { [weak self] in self?.cardKeyboard($0) },
+                                        hide: { [weak self] in self?.hideCard() },
+                                        drag: { [weak self] in self?.dragCard(ended: $0) })
             let host = NSHostingView(rootView: view
                 .background(VisualEffectBackground(material: .hudWindow))
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.12))))
             panel.contentView = host
             card = panel
-            if let screen = NSScreen.main {
-                let frame = screen.visibleFrame
-                panel.setFrameTopLeftPoint(NSPoint(x: frame.maxX - 306, y: frame.maxY - 16))
+            // Kart zemininden sürüklenince de yeri kaydedilir (bırakınca).
+            moveObserver = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: panel, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.cardMoved() }
+            }
+            screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.placeCard() }
             }
         }
-        if let host = card?.contentView { resizeCard(to: host.fittingSize) }
+        if testInvisible { card?.alphaValue = 0 }
+        if let host = card?.contentView { resizeCard(to: host.fittingSize, force: true) }
         card?.orderFrontRegardless()
     }
 
-    /// İçerik büyüyüp küçüldükçe kartın SOL ÜST köşesi yerinde kalır, yani kart AŞAĞI doğru uzar (ses bölümü);
-    /// ekranın altına taşacaksa kart yukarı kaydırılır.
-    private func resizeCard(to size: CGSize) {
+    /// Kartın üstündeki ×: bu sohbet için gizlenir; başka bir sohbet açılınca kart yine görünür.
+    func hideCard() {
+        hiddenFor = bridge.currentChat?.conversationKey
+        updateCard()
+    }
+
+    /// Menüden / ayardan "kartı göster": elle gizleme kalkar.
+    func showCard() {
+        hiddenFor = nil
+        if !bridge.settings.showCustomerCard { bridge.settings.showCustomerCard = true }
+        updateCard()
+    }
+
+    /// Kart her zaman kayıtlı köşesine göre yerleşir: boyu değişince bağlı köşe yerinde kalır (üstte aşağı, altta yukarı
+    /// uzar), ekran dışına taşmaz, kart "yer değiştirip durmaz".
+    private func resizeCard(to size: CGSize, force: Bool = false) {
         guard let card, size.width > 0, size.height > 0 else { return }
-        var frame = card.frame
-        guard abs(frame.height - size.height) > 0.5 || abs(frame.width - size.width) > 0.5 else { return }
-        let top = frame.maxY
-        frame.size = size
-        frame.origin.y = top - size.height
-        if let visible = (card.screen ?? NSScreen.main)?.visibleFrame, frame.minY < visible.minY + 8 {
-            frame.origin.y = min(visible.minY + 8, visible.maxY - size.height)
-        }
+        guard force || abs(card.frame.height - size.height) > 0.5 || abs(card.frame.width - size.width) > 0.5 else { return }
+        placeCard(size: size)
+    }
+
+    private func placeCard(size: CGSize? = nil) {
+        guard let card, dragStart == nil else { return }
+        let size = size ?? card.frame.size
+        let placement = bridge.settings.cardPlacement ?? .standard
+        let screen = Self.screen(named: placement.screen)
+        let area = screen.visibleFrame
+        let origin = placement.origin(cardWidth: size.width, cardHeight: size.height, areaWidth: area.width, areaHeight: area.height)
+        let frame = NSRect(x: area.minX + origin.x, y: area.maxY - origin.y - size.height, width: size.width, height: size.height)
+        guard frame != card.frame else { return }
+        positioning = true
         card.setFrame(frame, display: true)
+        positioning = false
+    }
+
+    /// Kartın üstündeki tutamaktan sürükleme (zeminden sürükleme sistemce yapılır, `cardMoved` yakalar).
+    private func dragCard(ended: Bool) {
+        guard let card else { return }
+        let mouse = NSEvent.mouseLocation
+        if ended {
+            dragStart = nil
+            savePlacement()
+            return
+        }
+        if dragStart == nil { dragStart = (mouse, card.frame.origin) }
+        guard let start = dragStart else { return }
+        positioning = true
+        card.setFrameOrigin(NSPoint(x: start.origin.x + mouse.x - start.mouse.x, y: start.origin.y + mouse.y - start.mouse.y))
+        positioning = false
+    }
+
+    /// Kart zeminden sürüklendi: fare bırakılınca yeni yer kaydedilir.
+    private func cardMoved() {
+        guard !positioning, dragStart == nil else { return }
+        moveSettle?.invalidate()
+        moveSettle = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if NSEvent.pressedMouseButtons & 1 != 0 { self.cardMoved(); return }
+                self.savePlacement()
+            }
+        }
+    }
+
+    /// Bırakılan yer: kartın ortasının düştüğü ekranda en yakın köşeye bağlanır; kenara yakınsa kenara oturur.
+    private func savePlacement() {
+        guard let card else { return }
+        let frame = card.frame
+        let center = NSPoint(x: frame.midX, y: frame.midY)
+        let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? card.screen ?? Self.screen(named: nil)
+        let area = screen.visibleFrame
+        let placement = CardPlacement.dropped(left: frame.minX - area.minX, top: area.maxY - frame.maxY,
+                                              right: area.maxX - frame.maxX, bottom: frame.minY - area.minY,
+                                              screen: Self.key(for: screen))
+        if bridge.settings.cardPlacement != placement { bridge.settings.cardPlacement = placement }
+        PaydaBridge.log("kart yeri: \(placement.corner.rawValue) \(Int(placement.dx))×\(Int(placement.dy))")
+        placeCard()
+    }
+
+    /// Ekran adı + konumu (aynı model iki ekranı ayırır). Bulunamazsa menü çubuğunun olduğu ana ekran.
+    static func key(for screen: NSScreen) -> String {
+        "\(screen.localizedName)@\(Int(screen.frame.minX)),\(Int(screen.frame.minY))"
+    }
+
+    static func screen(named key: String?) -> NSScreen {
+        if let key, let match = NSScreen.screens.first(where: { Self.key(for: $0) == key }) { return match }
+        if let key, let name = key.split(separator: "@").first,
+           let match = NSScreen.screens.first(where: { $0.localizedName == name }) { return match }
+        return NSScreen.screens.first ?? NSScreen.main!
+    }
+
+    // MARK: - Sınama (yalnız `--kart-yeri-sinama`; gerçek panel, ekranda görünmez)
+
+    var testInvisible = false
+    var testCardFrame: NSRect? { card?.isVisible == true ? card?.frame : nil }
+    func testResize(height: CGFloat) {
+        guard let card else { return }
+        resizeCard(to: CGSize(width: card.frame.width, height: height))
+    }
+    func testDrop(origin: NSPoint) {
+        card?.setFrameOrigin(origin)
+        savePlacement()
     }
 
     /// Kartta ses bölümü açıldı/kapandı: yazı için kart anahtar pencere olur (uygulama öne gelmez, sohbet açık kalır);

@@ -69,7 +69,9 @@ public sealed class Shell : IDisposable, IShellHost
                 form.SelectWant(Service.TouchOptions.FirstOrDefault(o => PaydaCategories.MeansNothingShown(o.Code))?.Label ?? "Cam istiyor");
                 OpenDialog("Payda — kayıt", form, 760);
             },
-            Moved = () => { Settings.CardLeft = card!.Left; Settings.CardTop = card.Top; Settings.Save(); },
+            Placement = Settings.CardPlacement ?? CardPlacement.Standard,
+            PlacementChanged = placement => { Settings.CardPlacement = placement; Settings.Save(); },
+            HideRequested = HideCard,
         };
         Service.ChatChanged += UpdateCard;
         Service.Changed += () => ui.BeginInvoke(UpdateCard);
@@ -148,8 +150,9 @@ public sealed class Shell : IDisposable, IShellHost
         menu.Items.Add(updateItem);
         menu.Items.Add("Gözcü’yü aç", null, (_, _) => ShowMain());
         var cardItem = new WinForms.ToolStripMenuItem("Müşteri kartı") { CheckOnClick = true, Checked = Settings.ShowCustomerCard };
-        cardItem.CheckedChanged += (_, _) => { Settings.ShowCustomerCard = cardItem.Checked; Settings.Save(); UpdateCard(); };
+        cardItem.CheckedChanged += (_, _) => { Settings.ShowCustomerCard = cardItem.Checked; Settings.Save(); if (cardItem.Checked) hiddenFor = null; UpdateCard(); };
         menu.Items.Add(cardItem);
+        menu.Items.Add("Müşteri kartını sağ üst köşeye al", null, (_, _) => ResetCardPlace());
         var expandItem = new WinForms.ToolStripMenuItem("Hazır Yanıtlar (kısayollar)") { CheckOnClick = true, Checked = Replies.Library.ExpansionEnabled };
         expandItem.CheckedChanged += (_, _) => { Replies.Library.ExpansionEnabled = expandItem.Checked; Replies.Save(); };
         menu.Items.Add(expandItem);
@@ -204,11 +207,13 @@ public sealed class Shell : IDisposable, IShellHost
                     if (foreground != IntPtr.Zero && Native.ProcessId(foreground) != own)
                     {
                         var chat = ChatReader.ChatApp(foreground) is null ? null : ChatReader.Read(foreground);
-                        ui.BeginInvoke(() =>
-                        {
-                            if (chat is not null) SeenWindows[chat.MapKey] = chat.AccountKey.Length > 0 ? $"{chat.AppName} · {chat.AccountKey}" : chat.AppName;
-                            Service.OnChat(chat);
-                        });
+                        // Sahip: kart, sohbet uygulamasından çıkınca KAYBOLMAZ; son müşteri kartta kalır (yalnız × ile gizlenir).
+                        if (chat is not null)
+                            ui.BeginInvoke(() =>
+                            {
+                                SeenWindows[chat.MapKey] = chat.AccountKey.Length > 0 ? $"{chat.AppName} · {chat.AccountKey}" : chat.AppName;
+                                Service.OnChat(chat);
+                            });
                     }
                 }
                 catch (Exception e) { Log.Write("izleyici: " + e.GetType().Name); }
@@ -219,19 +224,39 @@ public sealed class Shell : IDisposable, IShellHost
         watcher.Start();
     }
 
+    /// <summary>× ile gizlenen sohbet: aynı sohbette kart gizli kalır, başka sohbet açılınca yine görünür.</summary>
+    string? hiddenFor;
+
+    static string? ConversationKey(ChatIdentity? chat) => chat is null ? null : chat.Phone ?? $"{chat.MapKey}|{chat.ChatName ?? chat.WindowTitle}";
+
     public void UpdateCard()
     {
-        var show = Settings.ShowCustomerCard && Service.IsReady && Service.CurrentChat is not null;
+        var key = ConversationKey(Service.CurrentChat);
+        if (hiddenFor is not null && key is not null && key != hiddenFor) hiddenFor = null;
+        var show = Settings.ShowCustomerCard && Service.IsReady && key is not null && key != hiddenFor;
         if (!show) { if (card.IsVisible) card.Hide(); return; }
         if (!card.IsVisible)
         {
-            var area = SystemParameters.WorkArea;
-            card.Left = Settings.CardLeft is { } left && left > SystemParameters.VirtualScreenLeft - 50 && left < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 100
-                ? left : area.Right - 320;
-            card.Top = Settings.CardTop is { } top && top > SystemParameters.VirtualScreenTop - 20 && top < SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 100
-                ? top : area.Top + 12;
             card.Show();
+            card.Place();
         }
+    }
+
+    void HideCard()
+    {
+        hiddenFor = ConversationKey(Service.CurrentChat);
+        UpdateCard();
+    }
+
+    /// <summary>Kartı varsayılan yere (sağ üst köşe) alır.</summary>
+    public void ResetCardPlace()
+    {
+        Settings.CardPlacement = null;
+        Settings.Save();
+        card.Placement = CardPlacement.Standard;
+        hiddenFor = null;
+        UpdateCard();
+        card.Place();
     }
 
     // ---------- Pencereler ----------

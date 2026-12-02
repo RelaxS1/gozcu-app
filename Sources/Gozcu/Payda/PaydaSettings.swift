@@ -53,6 +53,8 @@ struct PaydaSettings: Codable, Equatable {
     var liveRefreshOn: Bool { liveRefreshEnabled ?? true }
     /// Seslendirme: Payda hesabı → Payda'daki ses takma adı (boşsa ad eşleşmesi / tek ses).
     var voiceOverrides: [String: String]?
+    /// Müşteri kartının yeri (sürükleyip bırakınca kaydedilir; yoksa sağ üst köşe). İsteğe bağlı alan.
+    var cardPlacement: CardPlacement?
 
     private static let key = "paydaAyarlari"
 

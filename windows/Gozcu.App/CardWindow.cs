@@ -38,8 +38,15 @@ public sealed class CardWindow : Window
     public Action<BlockMode>? OpenBlock { get; set; }
     /// <summary>Hesap eşlenmeden "Cam istiyor": form Cam istiyor seçili açılır.</summary>
     public Action? OpenCamForm { get; set; }
-    public Action? Moved { get; set; }
+    /// <summary>Kartın yeri (ekran köşesine bağlı). Shell ayardan verir; sürükleyip bırakınca güncellenir.</summary>
+    public CardPlacement Placement { get; set; } = CardPlacement.Standard;
+    /// <summary>Sürükleyip bırakılınca yeni yer (kaydedilsin diye).</summary>
+    public Action<CardPlacement>? PlacementChanged { get; set; }
+    /// <summary>Kartın üstündeki ×: kart bu sohbet için gizlenir.</summary>
+    public Action? HideRequested { get; set; }
     public bool PreviewMode { get; set; }
+    /// <summary>Kartın gölgesi için pencerenin kenarındaki saydam pay (DIP); yerleşimde görünen kart esas alınır.</summary>
+    const double ShadowInset = 8;
 
     public CardWindow(PaydaService service)
     {
@@ -65,29 +72,56 @@ public sealed class CardWindow : Window
             Background = Ui.Surface, BorderBrush = Ui.Stroke, BorderThickness = new Thickness(1), Effect = Ui.Shadow(), Child = layers,
         };
         Content = shell;
-        SizeChanged += (_, _) => KeepOnScreen();
+        // Boyu değişince (ses bölümü, başka müşteri) kart bağlı olduğu köşede kalır: "yer değiştirip durmaz".
+        SizeChanged += (_, _) => Place();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(Place);
         service.Changed += () => Dispatcher.BeginInvoke(Render);
         service.ChatChanged += () => Dispatcher.BeginInvoke(() => { CloseVoice(); open = Drawer.None; confirmFraud = false; Render(); });
         MouseLeftButtonDown += (_, e) =>
         {
             if (e.OriginalSource is FrameworkElement { TemplatedParent: null } source && source is not Button && FindButton(source) is null)
             {
-                try { DragMove(); Moved?.Invoke(); } catch (InvalidOperationException) { }
+                try { DragMove(); SavePlacement(); } catch (InvalidOperationException) { }
             }
         };
         Render();
     }
 
-    /// <summary>Kart aşağı uzayınca (ses bölümü) ekranın altına taşmasın: gerekirse yukarı kaydırılır.</summary>
-    void KeepOnScreen()
+    /// <summary>
+    /// Kartı kayıtlı köşesine göre yerleştirir (üst köşede aşağı, alt köşede yukarı uzar; ekran dışına taşmaz).
+    /// Hesap Win32 piksel koordinatlarında yapılır: farklı ölçekli iki ekranda da kayma olmaz.
+    /// </summary>
+    public void Place()
     {
         if (PreviewMode || !IsVisible) return;
         var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd == IntPtr.Zero) return;
-        var area = System.Windows.Forms.Screen.FromHandle(hwnd).WorkingArea;
-        var dpi = VisualTreeHelper.GetDpi(this);
-        double top = area.Top / dpi.DpiScaleY, bottom = area.Bottom / dpi.DpiScaleY;
-        if (Top + ActualHeight > bottom) Top = Math.Max(top, bottom - ActualHeight);
+        if (hwnd == IntPtr.Zero || !Native.GetWindowRect(hwnd, out var rect)) return;
+        var screen = System.Windows.Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == Placement.Screen)
+            ?? System.Windows.Forms.Screen.PrimaryScreen;
+        if (screen is null) return;
+        var area = screen.WorkingArea;
+        var inset = ShadowInset * Native.GetDpiForWindow(hwnd) / 96.0;
+        double width = rect.Right - rect.Left - 2 * inset, height = rect.Bottom - rect.Top - 2 * inset;
+        var (x, y) = Placement.Origin(width, height, area.Width, area.Height);
+        int left = (int)Math.Round(area.Left + x - inset), top = (int)Math.Round(area.Top + y - inset);
+        if (left == rect.Left && top == rect.Top) return;
+        Native.SetWindowPos(hwnd, IntPtr.Zero, left, top, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+    }
+
+    /// <summary>Bırakılan yer: kartın durduğu ekranda en yakın köşeye bağlanır; kenara yakınsa kenara oturur.</summary>
+    public void SavePlacement()
+    {
+        if (PreviewMode) return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero || !Native.GetWindowRect(hwnd, out var rect)) return;
+        var screen = System.Windows.Forms.Screen.FromHandle(hwnd);
+        var area = screen.WorkingArea;
+        var inset = ShadowInset * Native.GetDpiForWindow(hwnd) / 96.0;
+        Placement = CardPlacement.Dropped(rect.Left + inset - area.Left, rect.Top + inset - area.Top,
+            area.Right - (rect.Right - inset), area.Bottom - (rect.Bottom - inset), screen.DeviceName);
+        Log.Write($"kart yeri: {Placement.Corner} {Placement.Dx}x{Placement.Dy}");
+        PlacementChanged?.Invoke(Placement);
+        Place();
     }
 
     static Button? FindButton(DependencyObject? node)
@@ -109,7 +143,8 @@ public sealed class CardWindow : Window
     public void Render()
     {
         var root = new StackPanel();
-        Ui.Add(root, Header(), 0);
+        Ui.Add(root, Handle(), 0);
+        Ui.Add(root, Header(), 2);
         if (FraudConfirm() is { } confirm) Ui.Add(root, confirm, 8);
         Ui.Add(root, Body(), 10);
         if (Reminders() is { } reminders) Ui.Add(root, reminders, 10);
@@ -244,6 +279,29 @@ public sealed class CardWindow : Window
             if (typingReturnTo != IntPtr.Zero && Native.IsWindow(typingReturnTo)) Native.SetForegroundWindow(typingReturnTo);
             typingReturnTo = IntPtr.Zero;
         }
+    }
+
+    /// <summary>
+    /// Sürükleme tutamağı + gizle (×). Sahip: kart hep bir köşede dursun, elle taşınabilsin, yalnız × ile gizlensin.
+    /// Kartın boş yerinden de sürüklenir; köşeye yaklaşınca oturur, yeri hatırlanır.
+    /// </summary>
+    UIElement Handle()
+    {
+        var grid = new Grid { Margin = new Thickness(0, -6, -6, -4), Background = Brushes.Transparent, Cursor = Cursors.SizeAll,
+            ToolTip = "Sürükleyerek taşı; ekran köşesine yaklaştırınca oraya oturur. Yeri hatırlanır." };
+        grid.Children.Add(new Border
+        {
+            Width = 38, Height = 4, CornerRadius = new CornerRadius(2), Background = Ui.Tertiary,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+        });
+        var close = Ui.Button(Ui.Glyph("\uE711", 9, Ui.Secondary), () => HideRequested?.Invoke(),
+            tip: "Kartı gizle (başka sohbete geçince yine açılır)", small: true);
+        close.Padding = new Thickness(4);
+        close.Width = close.Height = 20;
+        close.Cursor = Cursors.Arrow;
+        close.HorizontalAlignment = HorizontalAlignment.Right;
+        grid.Children.Add(close);
+        return grid;
     }
 
     UIElement Header()

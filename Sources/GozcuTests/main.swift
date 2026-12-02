@@ -794,6 +794,27 @@ do {
     check(PaydaFraud.isFraud(flag: true, blocked: true, note: ""), "yeni Payda: fraud alanı yeter")
     check(PaydaFraud.displayNote("DOLANDIRICI · sahte dekont") == "sahte dekont" && PaydaFraud.displayNote("DOLANDIRICI") == ""
           && PaydaFraud.displayNote("spam") == "spam", "kartta işaret tekrar yazılmaz")
+    // Kart yeri: köşeye bağlı, büyüyünce köşe yerinde kalır, sürükle-bırak hatırlanır
+    let std = CardPlacement.standard
+    let o1 = std.origin(cardWidth: 290, cardHeight: 200, areaWidth: 1920, areaHeight: 1050)
+    check(o1.x == 1920 - 290 - 12 && o1.y == 12, "varsayılan: sağ üst köşe, 12 pay")
+    let o2 = std.origin(cardWidth: 290, cardHeight: 600, areaWidth: 1920, areaHeight: 1050)
+    check(o2.x == o1.x && o2.y == o1.y, "üst köşede kart büyüyünce yeri değişmez (aşağı uzar)")
+    let bottomRight = CardPlacement(corner: .bottomRight, dx: 12, dy: 12, screen: nil)
+    let small = bottomRight.origin(cardWidth: 290, cardHeight: 200, areaWidth: 1920, areaHeight: 1050)
+    let tall = bottomRight.origin(cardWidth: 290, cardHeight: 500, areaWidth: 1920, areaHeight: 1050)
+    check(small.y + 200 == tall.y + 500 && small.y + 200 == 1050 - 12, "alt köşede kart yukarı uzar, alt kenar sabit")
+    let huge = std.origin(cardWidth: 290, cardHeight: 2000, areaWidth: 1920, areaHeight: 1050)
+    check(huge.y == 0, "kart ekrandan uzunsa üstü görünür kalır")
+    let lost = CardPlacement(corner: .topLeft, dx: 3000, dy: 3000, screen: nil).origin(cardWidth: 290, cardHeight: 200, areaWidth: 1366, areaHeight: 728)
+    check(lost.x == 1366 - 290 && lost.y == 728 - 200, "küçük ekranda kart ekran dışına çıkmaz")
+    let dropCorner = CardPlacement.dropped(left: 1600, top: 900, right: 20, bottom: 30, screen: "B")
+    check(dropCorner == CardPlacement(corner: .bottomRight, dx: 12, dy: 12, screen: "B"), "köşeye yakın bırakılınca köşeye oturur")
+    let dropFree = CardPlacement.dropped(left: 300.4, top: 210.6, right: 1300, bottom: 600, screen: nil)
+    check(dropFree == CardPlacement(corner: .topLeft, dx: 300, dy: 211, screen: nil), "ortaya bırakılınca tam orada kalır (en yakın köşeye bağlı)")
+    check(CardPlacement.dropped(left: -40, top: 500, right: 1700, bottom: 300, screen: nil).dx == 12, "ekran dışına taşan kart kenara oturur")
+    let encoded = try? JSONEncoder().encode(dropFree)
+    check(encoded.flatMap { try? JSONDecoder().decode(CardPlacement.self, from: $0) } == dropFree, "kart yeri kaydedilip geri okunur")
     // Ses: Payda'daki duygu etiketleri (Türkçe görünür, İngilizce gider)
     check(PaydaVoiceTags.translate("[heyecanlı] Hallo [ güler ] du [Fısıldar]") == "[excited] Hallo [laughing] du [whispering]",
           "Türkçe duygu etiketleri İngilizceye çevrilir (boşluk/büyük harf fark etmez)")

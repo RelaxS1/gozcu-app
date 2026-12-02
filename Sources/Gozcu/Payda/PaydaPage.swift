@@ -145,7 +145,15 @@ struct PaydaPage: View {
                 saleText = bridge.settings.saleOrder.joined(separator: ", ")
                 touchText = bridge.settings.touchOrder.joined(separator: ", ")
             }
-            Toggle("Sohbet açıkken müşteri kartını göster", isOn: $bridge.settings.showCustomerCard).toggleStyle(.switch)
+            Toggle("Müşteri kartını göster", isOn: $bridge.settings.showCustomerCard).toggleStyle(.switch)
+            HStack(spacing: 8) {
+                Text("Kart, ekranın köşesinde durur ve sohbetten çıkınca da kalır. Üstündeki çizgiden sürükleyerek taşı (köşeye yaklaşınca oturur, yeri hatırlanır); × o sohbet için gizler.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if bridge.settings.cardPlacement != nil {
+                    Button("Sağ üst köşeye al") { bridge.settings.cardPlacement = nil }.controlSize(.small)
+                }
+            }
             Toggle("Sohbet listesinde işaretler", isOn: Binding(
                 get: { bridge.settings.listBadgesEnabled }, set: { bridge.settings.showListBadges = $0 })).toggleStyle(.switch)
             Text("Yeşil Müşteri · N (alımı var) · Turuncu Boş yapıyor (görüşüldü, almadı) · Kırmızı ENGELLE / Engelli · Mavi Yeni (Payda’da kaydı yok) · Mor ✎ bugün yazıştın ama Payda’ya girilmedi.")

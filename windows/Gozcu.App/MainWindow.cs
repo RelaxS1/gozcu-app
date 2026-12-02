@@ -50,6 +50,7 @@ public interface IShellHost
     bool Exiting { get; }
     Updater Updater { get; }
     void UpdateCard();
+    void ResetCardPlace();
     void OpenVoice();
     void InstallUpdate();
     /// <summary>Noktalama düzeltici kısayolu (kapalıysa null). Hata metni ya da null.</summary>
@@ -63,6 +64,7 @@ public sealed class PreviewHost : IShellHost
     public bool Exiting => false;
     public Updater Updater { get; } = new();
     public void UpdateCard() { }
+    public void ResetCardPlace() { }
     public void OpenVoice() { }
     public void InstallUpdate() { }
     public string? ApplySentence(bool enabled, Shortcut? shortcut) { ActiveSentenceShortcut = enabled ? shortcut : null; return null; }
@@ -183,8 +185,10 @@ public sealed class MainWindow : Window
             {
                 if (minutes.SelectedItem is string t && TimeSpan.TryParse(t, out var span)) { s.EndOfDayMinutes = (int)span.TotalMinutes; s.Save(); }
             };
-            page.Children.Add(Section("Müşteri kartı", "Sohbet açıkken sağ üstte durur; odak çalmaz. Sürükleyerek taşıyabilirsin.",
-                Ui.Check("Müşteri kartını göster", s.ShowCustomerCard, v => { s.ShowCustomerCard = v; s.Save(); shell.UpdateCard(); }),
+            page.Children.Add(Section("Müşteri kartı",
+                "Ekranın köşesinde durur, sohbetten çıkınca da kalır; odak çalmaz. Üstündeki çizgiden sürükleyerek taşı (köşeye yaklaşınca oturur, yeri hatırlanır); × o sohbet için gizler.",
+                Ui.Row(8, Ui.Check("Müşteri kartını göster", s.ShowCustomerCard, v => { s.ShowCustomerCard = v; s.Save(); shell.UpdateCard(); }),
+                    Ui.Button("Sağ üst köşeye al", shell.ResetCardPlace, small: true)),
                 Ui.Check("Yazdıklarımdan ipucu topla (banka → IBAN, fiyat → liste, tutar)", s.CollectHints, v => { s.CollectHints = v; s.Save(); }),
                 Ui.Check("Canlı yenileme (ekip kayıt girince kart 20 sn içinde tazelenir)", s.LiveRefresh, v => { s.LiveRefresh = v; s.Save(); }),
                 Ui.Row(8, Ui.Check("Gün sonu “doldurulmadı” hatırlatması", s.EndOfDay, v => { s.EndOfDay = v; s.Save(); }), minutes),

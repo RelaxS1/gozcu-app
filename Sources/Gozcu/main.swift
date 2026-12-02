@@ -17,6 +17,14 @@ if let i = arguments.firstIndex(of: "--liste-onizleme"), i + 1 < arguments.count
     exit(0)
 }
 
+if arguments.contains("--kart-yeri-sinama") {
+    let code = MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        return CardPlacementCheck.run()
+    }
+    exit(code)
+}
+
 if let i = arguments.firstIndex(of: "--payda-form-onizleme"), i + 1 < arguments.count {
     MainActor.assumeIsolated {
         _ = NSApplication.shared

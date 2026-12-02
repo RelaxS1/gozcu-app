@@ -60,8 +60,8 @@ public sealed class AppSettings
     public Dictionary<string, string> LastTone { get; set; } = new();
     public Dictionary<string, string> VoiceOverrides { get; set; } = new();
     public List<string> SaleOrder { get; set; } = [.. PaydaCategories.DefaultSale];
-    public double? CardLeft { get; set; }
-    public double? CardTop { get; set; }
+    /// <summary>Müşteri kartının yeri (sürükleyip bırakınca kaydedilir; yoksa sağ üst köşe).</summary>
+    public CardPlacement? CardPlacement { get; set; }
     public bool FirstRunDone { get; set; }
     /// <summary>Bildirimi gösterilmiş hatırlatmalar (her biri bir kez).</summary>
     public List<string> NotifiedReminders { get; set; } = [];
@@ -215,6 +215,8 @@ public static class Native
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    public const uint SWP_NOSIZE = 0x0001, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010;
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hWnd);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);

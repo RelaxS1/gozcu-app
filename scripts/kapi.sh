@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Kalite kapısı: derleme + birim/canlı testler + gerçek launchd uçtan uca + arayüz akışı.
-# Ağsız ve ücretsiz. Pencere açmaz, fare/klavye taklit etmez, parola penceresi çıkarmaz.
+# Ağsız ve ücretsiz. Pencere açmaz (kart sınaması saydam panel kullanır), fare/klavye taklit etmez, parola penceresi çıkarmaz.
 set -euo pipefail
 cd "$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -14,6 +14,8 @@ swift run GozcuTests --canli 2>&1 | grep -vE '^\[|^Building|^Build '
 
 echo "== 3/4 arayüz akışı (gerçek süreçler) =="
 "$(swift build --show-bin-path)/Gozcu" --akis-sinamasi | grep -E '✗|GEÇTİ|KALDI|^•'
+echo "-- müşteri kartı yeri (gerçek panel, görünmez) --"
+"$(swift build --show-bin-path)/Gozcu" --kart-yeri-sinama
 
 echo "== 4/4 temizlik denetimi =="
 if launchctl list | grep -q 'com.sami.gozcu.sinama'; then

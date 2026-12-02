@@ -67,11 +67,11 @@ public static class SelfTest
         r.Note($"Windows {Environment.OSVersion.Version} · .NET {Environment.Version} · ekran {SystemParameters.PrimaryScreenWidth}x{SystemParameters.PrimaryScreenHeight}");
 
         // 1) Ayarlar ve şifreli oturum
-        var settings = new AppSettings { ProjectId = "p1", CardLeft = 12 };
+        var settings = new AppSettings { ProjectId = "p1", CardPlacement = new CardPlacement(CardCorner.BottomLeft, 40, 90, @"\\.\DISPLAY2") };
         settings.AccountMap["ferdium|Mia"] = "Mia";
         settings.Save();
         var loaded = AppSettings.Load();
-        r.Check(loaded.ProjectId == "p1" && loaded.AccountMap["ferdium|Mia"] == "Mia" && loaded.CardLeft == 12, "ayarlar yazıldı ve okundu");
+        r.Check(loaded.ProjectId == "p1" && loaded.AccountMap["ferdium|Mia"] == "Mia" && loaded.CardPlacement == settings.CardPlacement, "ayarlar yazıldı ve okundu");
         var store = new DpapiSessionStore();
         store.Save("payda-live", "gizli-oturum");
         var raw = File.ReadAllBytes(AppPaths.Session);
@@ -125,9 +125,63 @@ public static class SelfTest
         await ServiceTest(r);
         await UpdaterTest(r, dir);
 
-        // 6) Ekranlar: ağsız örnek veriyle çizilir (PNG) ve masaüstü görüntüsü
+        // 6) Kart yeri: gerçek pencerede köşeye bağlı yerleşim, büyüyünce köşe sabit, sürükle-bırak
+        await PlacementTest(r);
+
+        // 7) Ekranlar: ağsız örnek veriyle çizilir (PNG) ve masaüstü görüntüsü
         await Previews(r, dir, chatWindow);
         chatWindow.Close();
+    }
+
+    /// <summary>
+    /// Sahip: kart hep bir köşede dursun, yer değiştirip durmasın, elle taşınabilsin. Gerçek pencere + gerçek ekranla:
+    /// alt köşede kart büyüyünce alt kenarı yerinde kalır (yukarı uzar), küçülünce geri döner; köşeye yakın bırakılan kart
+    /// köşeye oturur ve kaydedilir; ortaya bırakılan kart orada kalır.
+    /// </summary>
+    static async Task PlacementTest(Report r)
+    {
+        var card = new CardWindow(PreviewService(false)) { Placement = new CardPlacement(CardCorner.BottomRight, 12, 12, null) };
+        CardPlacement? saved = null;
+        card.PlacementChanged = p => saved = p;
+        card.Show();
+        card.Place();
+        await Task.Delay(500);
+        var hwnd = new WindowInteropHelper(card).Handle;
+        var area = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
+        var inset = 8 * Native.GetDpiForWindow(hwnd) / 96.0;
+        Native.RECT Rect() { Native.GetWindowRect(hwnd, out var rc); return rc; }
+        static string Show(Native.RECT rc) => $"{rc.Left},{rc.Top} → {rc.Right},{rc.Bottom}";
+        static bool Near(double a, double b) => Math.Abs(a - b) <= 2;
+        var before = Rect();
+        r.Check(Near(before.Right - inset, area.Right - 12) && Near(before.Bottom - inset, area.Bottom - 12),
+            "kart sağ alt köşede (12 px pay)", $"{Show(before)} · alan {area}");
+
+        card.ToggleVoice();
+        await Task.Delay(700);
+        var grown = Rect();
+        var fits = grown.Bottom - grown.Top - 2 * inset <= area.Height - 12;
+        r.Check(grown.Bottom - grown.Top > before.Bottom - before.Top + 40
+                && (fits ? Near(grown.Bottom, before.Bottom) && grown.Top < before.Top : Near(grown.Top + inset, area.Top)),
+            "ses bölümü açılınca kart yukarı uzar, alt kenarı yerinde (ekrandan uzunsa üstü görünür)", $"{Show(before)} → {Show(grown)}");
+        card.ToggleVoice();
+        await Task.Delay(700);
+        var shrunk = Rect();
+        r.Check(Near(shrunk.Top, before.Top) && Near(shrunk.Bottom, before.Bottom), "ses kapanınca kart eski yerine döner", Show(shrunk));
+
+        const uint flags = Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE;
+        Native.SetWindowPos(hwnd, IntPtr.Zero, area.Left + 20, area.Top + 25, 0, 0, flags);
+        card.SavePlacement();
+        await Task.Delay(300);
+        var snapped = Rect();
+        r.Check(saved is { Corner: CardCorner.TopLeft, Dx: 12.0, Dy: 12.0 } && Near(snapped.Left + inset, area.Left + 12) && Near(snapped.Top + inset, area.Top + 12),
+            "köşeye yakın bırakılan kart köşeye oturur ve kaydedilir", $"{saved} · {Show(snapped)}");
+
+        Native.SetWindowPos(hwnd, IntPtr.Zero, area.Left + 200, area.Top + 100, 0, 0, flags);
+        card.SavePlacement();
+        await Task.Delay(300);
+        var free = Rect();
+        r.Check(Near(free.Left, area.Left + 200) && Near(free.Top, area.Top + 100), "ortaya bırakılan kart orada kalır", $"{saved} · {Show(free)}");
+        card.Close();
     }
 
     static (Window Window, StackPanel Header, TextBox Input) FakeChatWindow()

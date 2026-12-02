@@ -13,6 +13,10 @@ struct CustomerCardView: View {
     var onResize: (CGSize) -> Void = { _ in }
     /// Ses bölümü açılınca kart yazı alabilsin (odaksız panel geçici olarak anahtar pencere olur), kapanınca bırakır.
     var keyboard: (Bool) -> Void = { _ in }
+    /// Kartın üstündeki ×: kart bu sohbet için gizlenir (başka sohbette yine açılır).
+    var hide: () -> Void = {}
+    /// Üstteki tutamaktan sürükleme: false = sürüyor, true = bırakıldı (yer kaydedilir, köşeye yakınsa oturur).
+    var drag: (Bool) -> Void = { _ in }
     /// Önizleme: ses bölümü açık çizilsin.
     var startWithVoice = false
     /// Önizleme: Dolandırıcı onayı açık çizilsin.
@@ -32,6 +36,7 @@ struct CustomerCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            handle
             header
             fraudConfirm
             content
@@ -67,6 +72,28 @@ struct CustomerCardView: View {
         .onChange(of: bridge.currentChat?.conversationKey) { confirmFraud = false; actionNote = nil }
         .background(GeometryReader { proxy in Color.clear.preference(key: CardSizeKey.self, value: proxy.size) })
         .onPreferenceChange(CardSizeKey.self) { size in MainActor.assumeIsolated { onResize(size) } }
+    }
+
+    /// Sürükleme tutamağı + gizle (×). Sahip: kart hep bir köşede dursun, elle taşınabilsin, yalnız × ile gizlensin.
+    private var handle: some View {
+        ZStack(alignment: .trailing) {
+            Capsule().fill(Color.secondary.opacity(0.5)).frame(width: 38, height: 4)
+                .frame(maxWidth: .infinity, minHeight: 16)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { _ in drag(false) }
+                    .onEnded { _ in drag(true) })
+                .help("Sürükleyerek taşı; ekran köşesine yaklaştırınca oraya oturur. Yeri hatırlanır.")
+            Button(action: hide) {
+                Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                    .frame(width: 18, height: 18)
+                    .background(Color.secondary.opacity(0.18), in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain).foregroundStyle(.secondary)
+            .help("Kartı gizle (başka sohbete geçince yine açılır)")
+        }
+        .padding(.top, -8).padding(.bottom, -6).padding(.trailing, -6)
     }
 
     private var header: some View {

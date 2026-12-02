@@ -205,20 +205,16 @@ final class PaydaBridge: ObservableObject {
     }
 
     func pollChat() {
-        guard AXIsProcessTrusted(), let app = frontChatApp else {
-            if currentChat != nil, NSWorkspace.shared.frontmostApplication?.bundleIdentifier != Bundle.main.bundleIdentifier {
-                currentChat = nil
-                onChatChanged?()
-            }
-            return
-        }
+        // Sahip: kart, sohbet uygulamasından çıkınca KAYBOLMAZ; son müşteri kartta kalır (yalnız × ile gizlenir).
+        // Bu yüzden sohbet okunamayınca (başka uygulama öndeyken, sohbet listesindeyken) eski sohbet silinmez.
+        guard AXIsProcessTrusted(), let app = frontChatApp else { return }
         var identity = ChatIdentityReader.read(app)
         if let read = identity, read.phone == nil, let key = read.nameKey, let known = settings.knownNumbers[key] {
             identity = read.with(phone: known)
         }
-        guard identity != currentChat else { return }
+        guard let identity, identity != currentChat else { return }
         currentChat = identity
-        Self.log("sohbet: \(identity?.appName ?? "-") numara \(Self.mask(identity?.phone)) ad \(identity?.chatName == nil ? "yok" : "var") hesap \(account(for: identity) == nil ? "eşlenmedi" : "var")")
+        Self.log("sohbet: \(identity.appName) numara \(Self.mask(identity.phone)) ad \(identity.chatName == nil ? "yok" : "var") hesap \(account(for: identity) == nil ? "eşlenmedi" : "var")")
         loadCustomer()
         updateSuggestions()
         onChatChanged?()
@@ -326,6 +322,9 @@ final class PaydaBridge: ObservableObject {
     }
 
     /// Yalnız önizleme: örnek müşteri kartı (3 alım).
+    /// Yalnız `--kart-yeri-sinama`: ağsız, oturum açılmış gibi (kart gösterilebilsin).
+    func markPreviewSignedIn() { signedInEmail = "onizleme@ornek.test" }
+
     func customerPreview(fraud: Bool = false) {
         let day = 86_400_000.0, now = Date().timeIntervalSince1970 * 1000
         let rows: [[String: Any]] = [
