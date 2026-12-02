@@ -27,7 +27,7 @@
     <Resource Include="Assets\gozcu.ico" />
     <Resource Include="Assets\gozcu-256.png" />
     <EmbeddedResource Include="Assets\gozcu.ico" LogicalName="gozcu.ico" />
-    <!-- Yalnız --self-test: WhatsApp Web'in erişilebilirlik yapısının kopyası (Edge'de açılır, gerçek veri yok). -->
+    <!-- Yalnız öz sınama (self-test): WhatsApp Web'in erişilebilirlik yapısının kopyası (Edge'de açılır, gerçek veri yok). -->
     <EmbeddedResource Include="Assets\wa-sinama.html" LogicalName="wa-sinama.html" />
   </ItemGroup>
   <ItemGroup>
