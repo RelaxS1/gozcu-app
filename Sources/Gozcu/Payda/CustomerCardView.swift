@@ -311,34 +311,40 @@ struct CustomerCardView: View {
         }
     }
 
+    /// Hesap eşlenmemişse kaydetmez: form o talep seçili açılır (yalnız hesap seçilir).
+    private func quickTouchButton(_ title: String, symbol: String, mode: PaydaFormMode, _ submit: @escaping () async -> Bool) -> some View {
+        Button {
+            Task {
+                if bridge.account(for: bridge.currentChat) == nil { openForm(mode); return }
+                _ = await submit()
+                actionNote = bridge.message
+            }
+        } label: { Label(title, systemImage: symbol) }
+            .buttonStyle(CardButtonStyle(color: .purple, filled: false)).fixedSize()
+            .disabled(bridge.busy)
+            .help("Tek dokunuşla görüşme: \(title) · banka Görmedi · liste Göstermedim · Almadı")
+    }
+
     private func setVoice(_ open: Bool) {
         withAnimation(.easeOut(duration: 0.15)) { voiceOpen = open }
         keyboard(open)
     }
 
-    /// Tek dokunuş Cam istiyor. Engelle düğmesi yok — Payda 5 kez almayanda kendisi ENGELLE uyarısı veriyor (sahip).
-    /// Engeli kaldır yalnız engelli numarada. (Dolandırıcı: sağ üstte küçük düğme.)
+    /// Tek dokunuş Cam istiyor / Buluşma istiyor (ikisi de: banka Görmedi · liste Göstermedim · Almadı). Engelle düğmesi
+    /// yok — Payda 5 kez almayanda kendisi ENGELLE uyarısı veriyor (sahip). Engeli kaldır yalnız engelli numarada.
+    /// (Dolandırıcı: sağ üstte küçük düğme.)
     @ViewBuilder private var quickActions: some View {
         if bridge.currentChat?.phone != nil {
             let card: PaydaCustomer? = { if case .found(let card) = bridge.customer { return card } else { return nil } }()
-            HStack(spacing: 6) {
+            FlowLayout(spacing: 6) {
                 // Kart odak almayan pencerede durur: sistem düğmeleri orada griye döner. Renk elle çizilir.
-                Button {
-                    Task {
-                        if bridge.account(for: bridge.currentChat) == nil { openForm(.cam); return }
-                        _ = await bridge.quickCam()
-                        actionNote = bridge.message
-                    }
-                } label: { Label("Cam istiyor", systemImage: "video.slash") }
-                    .buttonStyle(CardButtonStyle(color: .purple, filled: false)).fixedSize()
-                    .disabled(bridge.busy)
-                    .help("Tek dokunuşla görüşme: Cam istiyor · banka Görmedi · liste Göstermedim · Almadı")
+                quickTouchButton("Cam istiyor", symbol: "video.slash", mode: .cam) { await bridge.quickCam() }
+                quickTouchButton("Buluşma istiyor", symbol: "person.2", mode: .meet) { await bridge.quickMeet() }
                 if card?.blocked == true {
                     Button { openBlock(.unblock) } label: { Label("Engeli kaldır", systemImage: "lock.open") }
                         .buttonStyle(CardButtonStyle(color: .secondary, filled: false)).fixedSize()
                         .help("Payda yalnız yönetici ya da ortağa izin verir")
                 }
-                Spacer(minLength: 0)
             }
         }
     }
@@ -400,6 +406,6 @@ private struct CardSizeKey: PreferenceKey {
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
 }
 
-enum PaydaFormMode { case sale, touch, cam }
+enum PaydaFormMode { case sale, touch, cam, meet }
 
 enum PaydaBlockMode { case block, fraud, unblock }

@@ -63,10 +63,10 @@ public sealed class Shell : IDisposable, IShellHost
             OpenReminder = () => OpenDialog("Hatırlatma", ReminderContent.Build(Service, CloseDialog), 480),
             OpenImport = () => OpenDialog("Hazır Yanıtlar’a ekle", new ImportContent(Service, Replies, CloseDialog), 680),
             OpenBlock = mode => OpenDialog("Payda", BlockContent.Build(Service, mode, CloseDialog), 480),
-            OpenCamForm = () =>
+            OpenWantForm = code =>
             {
                 var form = new FormContent(Service, CloseDialog);
-                form.SelectWant(Service.TouchOptions.FirstOrDefault(o => PaydaCategories.MeansNothingShown(o.Code))?.Label ?? "Cam istiyor");
+                form.SelectWant(Service.TouchOptions.FirstOrDefault(o => o.Code == code)?.Label ?? (code == "bulusma" ? "Buluşma" : "Cam istiyor"));
                 OpenDialog("Payda — kayıt", form, 760);
             },
             Placement = Settings.CardPlacement ?? CardPlacement.Standard,

@@ -101,7 +101,7 @@ public sealed class FormContent : UserControl
         ApplyCamRule();
     }
 
-    /// <summary>"Cam istiyor" seçili: hiçbir şey gösterilmedi (banka Görmedi, liste Göstermedim, sonuç Almadı).</summary>
+    /// <summary>"Cam istiyor" ya da "Buluşma" seçili: hiçbir şey gösterilmedi (banka Görmedi, liste Göstermedim, sonuç Almadı).</summary>
     bool CamChosen => PaydaCategories.MeansNothingShown(service.TouchOptions.FirstOrDefault(o => o.Id == wantId)?.Code ?? "");
 
     void ApplyCamRule()
@@ -167,7 +167,7 @@ public sealed class FormContent : UserControl
                 ApplyCamRule();
                 Dispatcher.BeginInvoke(BuildLeft);   // banka/liste kutuları kilitlensin
             };
-            grid.AddRow("Ne istiyor?", wantBox, CamChosen ? "Cam istiyor: hiçbir şey gösterilmedi" : (wantId.Length > 0 ? "Sohbetten önerildi, düzeltebilirsin" : null));
+            grid.AddRow("Ne istiyor?", wantBox, CamChosen ? $"{service.TouchOptions.FirstOrDefault(o => o.Id == wantId)?.Label ?? "Cam istiyor"}: hiçbir şey gösterilmedi" : (wantId.Length > 0 ? "Sohbetten önerildi, düzeltebilirsin" : null));
             var detail = new TextBox { Text = want, Width = 300, HorizontalAlignment = HorizontalAlignment.Left };
             detail.TextChanged += (_, _) => want = detail.Text;
             grid.AddRow("Açıklama", detail);

@@ -826,8 +826,9 @@ do {
     check(PaydaVoiceTags.append("güler", to: "selam") == "selam [güler] " && PaydaVoiceTags.append("güler", to: "") == "[güler] ",
           "etiket metne boşlukla eklenir")
     // Cam istiyor = hiçbir şey gösterilmedi
-    check(PaydaCategories.meansNothingShown(code: touch[0].code) && !PaydaCategories.meansNothingShown(code: touch[1].code)
-          && !PaydaCategories.meansNothingShown(code: ""), "Cam istiyor → hiçbir şey gösterilmedi; Buluşma/Belirtmedi değil")
+    check(PaydaCategories.meansNothingShown(code: touch[0].code) && PaydaCategories.meansNothingShown(code: touch[1].code)
+          && touch[1].code == "bulusma" && !PaydaCategories.meansNothingShown(code: touch[2].code)
+          && !PaydaCategories.meansNothingShown(code: ""), "Cam istiyor ve Buluşma → hiçbir şey gösterilmedi; Tek kullanımlık/Belirtmedi değil")
     // Geçmiş: hangi hesap, hangi banka (alım + görüşme, en yeni üstte)
     let history = PaydaHistory.lines(
         purchases: [PaydaHistory.Purchase(atMs: 3_000, account: "Mia", bank: "Ziraat", amount: 120, currency: "CHF"),

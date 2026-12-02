@@ -232,6 +232,14 @@ enum PaydaLiveCheck {
               && camTouch?.account == bridge.account(for: bridge.currentChat),
               "Cam istiyor tek dokunuşla Payda'ya geçti (Görmedi · Almadı · \(camTouch?.account ?? "-")) — istek “\(camTouch?.want ?? "-")”")
 
+        print("• tek dokunuş Buluşma istiyor (kart; iç ayarlar Cam istiyor ile aynı)")
+        let meetOK = await bridge.quickMeet()
+        let meetCard = try? await client.customer(pid, phone: camPhone)
+        let meetTouch = meetCard?.touches.max { $0.atMs < $1.atMs }
+        check(meetOK && (meetCard?.touches.count ?? 0) == camBefore + 2 && meetTouch?.outcome == "refused" && meetTouch?.bankSeen == false
+              && meetTouch?.want == "Buluşma" && meetTouch?.account == bridge.account(for: bridge.currentChat),
+              "Buluşma istiyor tek dokunuşla Payda'ya geçti (Görmedi · Almadı · \(meetTouch?.account ?? "-")) — istek “\(meetTouch?.want ?? "-")”")
+
         print("• seslendirme (Payda sesUret → sahte sağlayıcı 127.0.0.1:5099)")
         await bridge.loadVoices()
         check(bridge.voiceAliases == [] && bridge.voiceStatus.contains("anahtar"), "anahtar yokken: “\(bridge.voiceStatus)”")

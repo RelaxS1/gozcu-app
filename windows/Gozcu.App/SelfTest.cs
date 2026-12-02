@@ -341,6 +341,18 @@ public static class SelfTest
                     && Get("bankSeen") == "False" && Get("fiyatListesi") == "Göstermedim" && Get("outcome") == "refused" && Get("acc") == "Mia",
                 "kartta tek dokunuş Cam istiyor: Görmedi · Göstermedim · Almadı · hesap Mia", q.Body ?? "istek yok");
         }
+        // Karttaki tek dokunuş "Buluşma istiyor": iç ayarları Cam istiyor ile aynı (sahip).
+        var meetBefore = fake.Calls.Count(c => c.Url.EndsWith("/logTouch"));
+        var meet = await service.QuickMeetAsync();
+        var m = fake.Calls.LastOrDefault(c => c.Url.EndsWith("/logTouch"));
+        using (var doc = JsonDocument.Parse(m.Body ?? "{}"))
+        {
+            var data = doc.RootElement.TryGetProperty("data", out var d) ? d : default;
+            string Get(string name) => data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var v) ? v.ToString() : "?";
+            r.Check(meet && fake.Calls.Count(c => c.Url.EndsWith("/logTouch")) == meetBefore + 1 && Get("wantKod") == "bulusma" && Get("want") == "Buluşma"
+                    && Get("bankSeen") == "False" && Get("fiyatListesi") == "Göstermedim" && Get("outcome") == "refused" && Get("acc") == "Mia",
+                "kartta tek dokunuş Buluşma istiyor: Görmedi · Göstermedim · Almadı · hesap Mia", m.Body ?? "istek yok");
+        }
         // Ses: Türkçe duygu etiketi Payda'ya İngilizce gider.
         await service.GenerateVoiceAsync("[heyecanlı] Hallo [güler]", "Sarah", "Mia");
         var voice = fake.Calls.LastOrDefault(c => c.Url.EndsWith("/sesUret"));

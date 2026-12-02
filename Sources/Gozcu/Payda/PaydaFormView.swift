@@ -9,8 +9,8 @@ struct PaydaFormView: View {
     let close: () -> Void
     /// Yalnız önizleme: forma baştan tutar yazılmış gibi açar.
     var initialAmount = ""
-    /// Karttaki "Cam istiyor" hesabı bilinmeden basıldı: form Cam istiyor seçili açılır, yalnız hesap seçilir.
-    var initialCam = false
+    /// Karttaki "Cam istiyor" / "Buluşma istiyor" hesabı bilinmeden basıldı: form o talep seçili açılır, yalnız hesap seçilir.
+    var initialWant: String?
 
     @State private var draft: SaleDraft?
     @State private var phone = ""
@@ -39,7 +39,7 @@ struct PaydaFormView: View {
         Double(amountText.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 ? $0 : nil }
     }
     private var isSale: Bool { amount != nil }
-    /// "Cam istiyor" seçili: hiçbir şey gösterilmedi (banka Görmedi, liste Göstermedim, sonuç Almadı).
+    /// "Cam istiyor" ya da "Buluşma" seçili: hiçbir şey gösterilmedi (banka Görmedi, liste Göstermedim, sonuç Almadı).
     private var camChosen: Bool {
         PaydaCategories.meansNothingShown(code: bridge.touchOptions.first { $0.id == wantCode }?.code ?? "")
     }
@@ -122,7 +122,7 @@ struct PaydaFormView: View {
                 }
                 row("Üslup", source: draft?.tone?.source) { picker($tone, config.tones) }
             } else {
-                row("Ne istiyor?", source: camChosen ? "Cam istiyor: hiçbir şey gösterilmedi" : (wantCode.isEmpty ? nil : "Sohbetten önerildi, düzeltebilirsin")) {
+                row("Ne istiyor?", source: camChosen ? "\(bridge.touchOptions.first { $0.id == wantCode }?.label ?? "Cam istiyor"): hiçbir şey gösterilmedi" : (wantCode.isEmpty ? nil : "Sohbetten önerildi, düzeltebilirsin")) {
                     Picker("", selection: $wantCode) {
                         Text(Self.unspecifiedWant).tag("")
                         ForEach(bridge.touchOptions, id: \.id) { Text($0.label).tag($0.id) }
@@ -243,8 +243,8 @@ struct PaydaFormView: View {
         if let amount = draft.amount?.value { want = "\(draft.category.map { $0.value + " · " } ?? "")\(amount) \(draft.currency?.value ?? "")" }
         bankSeen = draft.bank?.value ?? "yok"
         if !initialAmount.isEmpty { amountText = initialAmount }
-        if initialCam, let cam = bridge.touchOptions.first(where: { PaydaCategories.meansNothingShown(code: $0.code) }) {
-            wantCode = cam.id
+        if let initialWant, let chosen = bridge.touchOptions.first(where: { $0.code == initialWant }) {
+            wantCode = chosen.id
             amountText = ""
         }
         applyCamRule()

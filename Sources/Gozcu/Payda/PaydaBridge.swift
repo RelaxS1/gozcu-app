@@ -459,14 +459,19 @@ final class PaydaBridge: ObservableObject {
 
     /// Kartta tek dokunuş "Cam istiyor" (Payda'daki düğmenin karşılığı): hiçbir şey gösterilmedi —
     /// banka Görmedi, fiyat listesi Göstermedim, sonuç Almadı. Hesap eşlenmemişse kaydetmez (form açılır).
-    func quickCam() async -> Bool {
+    func quickCam() async -> Bool { await quickTouch(code: "goruntulu", fallback: "Cam istiyor") }
+
+    /// Kartta tek dokunuş "Buluşma istiyor" (sahip: iç ayarları Cam istiyor ile aynı).
+    func quickMeet() async -> Bool { await quickTouch(code: "bulusma", fallback: "Buluşma") }
+
+    private func quickTouch(code: String, fallback: String) async -> Bool {
         guard let phone = currentChat?.phone else { message = "Bu sohbette numara okunamadı."; return false }
         guard let account = account(for: currentChat) else { message = "Hesap eşlenmedi — formdan hesabı seç."; return false }
-        let option = touchOptions.first { PaydaCategories.meansNothingShown(code: $0.code) }
-        let ok = await submitTouch(phone: PaydaPhone.normalize(phone), account: account, wantCode: option?.code ?? "goruntulu",
-                                   want: option?.label ?? "Cam istiyor", outcome: "refused", bank: "yok",
-                                   priceList: PaydaProjectConfig.notShown)
-        if ok { message = "Cam istiyor kaydedildi (\(account)) · hiçbir şey gösterilmedi · Almadı." }
+        let option = touchOptions.first { $0.code == code }
+        let label = option?.label ?? fallback
+        let ok = await submitTouch(phone: PaydaPhone.normalize(phone), account: account, wantCode: code,
+                                   want: label, outcome: "refused", bank: "yok", priceList: PaydaProjectConfig.notShown)
+        if ok { message = "\(label) kaydedildi (\(account)) · hiçbir şey gösterilmedi · Almadı." }
         return ok
     }
 

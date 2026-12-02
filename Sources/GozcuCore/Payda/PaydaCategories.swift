@@ -42,9 +42,10 @@ public enum PaydaCategories {
         }
     }
 
-    /// Sahip (2026-12-02): "Cam istiyor" = hiçbir şey gösterilmedi. Banka "Görmedi", fiyat listesi "Göstermedim",
-    /// sonuç "Almadı" olur (Payda'nın kendi "Cam istiyor" düğmesiyle aynı kayıt).
-    public static func meansNothingShown(code: String) -> Bool { code == "goruntulu" }
+    /// Sahip (2026-12-02): "Cam istiyor" ve "Buluşma istiyor" = hiçbir şey gösterilmedi. Banka "Görmedi", fiyat listesi
+    /// "Göstermedim", sonuç "Almadı" olur (Payda'nın kendi "Cam istiyor" düğmesiyle aynı kayıt).
+    public static let nothingShownCodes = ["goruntulu", "bulusma"]
+    public static func meansNothingShown(code: String) -> Bool { nothingShownCodes.contains(code) }
 
     static func requestCode(for label: String) -> String {
         let key = TextFolding.fold(label)

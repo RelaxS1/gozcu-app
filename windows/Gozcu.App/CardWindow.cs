@@ -36,8 +36,8 @@ public sealed class CardWindow : Window
     public Action? OpenReminder { get; set; }
     public Action? OpenImport { get; set; }
     public Action<BlockMode>? OpenBlock { get; set; }
-    /// <summary>Hesap eşlenmeden "Cam istiyor": form Cam istiyor seçili açılır.</summary>
-    public Action? OpenCamForm { get; set; }
+    /// <summary>Hesap eşlenmeden "Cam istiyor" / "Buluşma istiyor": form o talep (Payda kodu) seçili açılır.</summary>
+    public Action<string>? OpenWantForm { get; set; }
     /// <summary>Kartın yeri (ekran köşesine bağlı). Shell ayardan verir; sürükleyip bırakınca güncellenir.</summary>
     public CardPlacement Placement { get; set; } = CardPlacement.Standard;
     /// <summary>Sürükleyip bırakılınca yeni yer (kaydedilsin diye).</summary>
@@ -226,17 +226,27 @@ public sealed class CardWindow : Window
         if (service.CurrentChat?.Phone is null) return null;
         var card = service.CustomerState == CustomerState.Found ? service.Customer : null;
         var row = new WrapPanel();
-        var cam = Ui.Button("🎥 Cam istiyor", async () =>
+        Button Quick(string icon, string title, string code, Func<Task<bool>> submit)
         {
-            if (service.AccountFor(service.CurrentChat) is null) { OpenCamForm?.Invoke(); return; }
-            await service.QuickCamAsync();
-        }, small: true, tip: "Tek dokunuşla görüşme: Cam istiyor · banka Görmedi · liste Göstermedim · Almadı");
-        cam.Foreground = Ui.Purple;
-        cam.BorderBrush = Ui.Purple;
-        cam.IsEnabled = !service.Busy;
-        Ui.Add(row, cam, 0);
+            var button = Ui.Button($"{icon} {title}", async () =>
+            {
+                if (service.AccountFor(service.CurrentChat) is null) { OpenWantForm?.Invoke(code); return; }
+                await submit();
+            }, small: true, tip: $"Tek dokunuşla görüşme: {title} · banka Görmedi · liste Göstermedim · Almadı");
+            button.Foreground = Ui.Purple;
+            button.BorderBrush = Ui.Purple;
+            button.IsEnabled = !service.Busy;
+            button.Margin = new Thickness(0, 0, 6, 6);
+            return button;
+        }
+        row.Children.Add(Quick("🎥", "Cam istiyor", "goruntulu", service.QuickCamAsync));
+        row.Children.Add(Quick("👥", "Buluşma istiyor", "bulusma", service.QuickMeetAsync));
         if (card is { Blocked: true })
-            Ui.Add(row, Ui.Button("Engeli kaldır", () => OpenBlock?.Invoke(BlockMode.Unblock), small: true, tip: "Payda yalnız yönetici ya da ortağa izin verir"), 6);
+        {
+            var unblock = Ui.Button("Engeli kaldır", () => OpenBlock?.Invoke(BlockMode.Unblock), small: true, tip: "Payda yalnız yönetici ya da ortağa izin verir");
+            unblock.Margin = new Thickness(0, 0, 6, 6);
+            row.Children.Add(unblock);
+        }
         return row;
     }
 

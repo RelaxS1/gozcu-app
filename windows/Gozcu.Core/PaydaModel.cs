@@ -72,8 +72,12 @@ public static class PaydaCategories
         return result;
     }
 
-    /// <summary>Sahip (2026-12-02): "Cam istiyor" = hiçbir şey gösterilmedi → banka Görmedi, liste Göstermedim, sonuç Almadı.</summary>
-    public static bool MeansNothingShown(string code) => code == "goruntulu";
+    /// <summary>
+    /// Sahip (2026-12-02): "Cam istiyor" ve "Buluşma istiyor" = hiçbir şey gösterilmedi → banka Görmedi, liste Göstermedim,
+    /// sonuç Almadı (Mac'teki PaydaCategories.nothingShownCodes ile aynı).
+    /// </summary>
+    public static readonly string[] NothingShownCodes = ["goruntulu", "bulusma"];
+    public static bool MeansNothingShown(string code) => NothingShownCodes.Contains(code);
 
     internal static string RequestCode(string label)
     {

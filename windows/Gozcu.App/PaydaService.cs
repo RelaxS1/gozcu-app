@@ -564,14 +564,18 @@ public sealed class PaydaService
     /// Kartta tek dokunuş "Cam istiyor" (Payda'daki düğmenin karşılığı): banka Görmedi, liste Göstermedim, sonuç Almadı.
     /// Hesap eşlenmemişse kaydetmez (false; kart formu açar).
     /// </summary>
-    public async Task<bool> QuickCamAsync()
+    public Task<bool> QuickCamAsync() => QuickTouchAsync("goruntulu", "Cam istiyor");
+
+    /// <summary>Kartta tek dokunuş "Buluşma istiyor" (sahip: iç ayarları Cam istiyor ile aynı).</summary>
+    public Task<bool> QuickMeetAsync() => QuickTouchAsync("bulusma", "Buluşma");
+
+    async Task<bool> QuickTouchAsync(string code, string fallback)
     {
         if (CurrentChat?.Phone is not { } phone) { Message = "Bu sohbette numara okunamadı."; Raise(); return false; }
         if (AccountFor(CurrentChat) is not { } account) { Message = "Hesap eşlenmedi — formdan hesabı seç."; Raise(); return false; }
-        var option = TouchOptions.FirstOrDefault(o => PaydaCategories.MeansNothingShown(o.Code));
-        var ok = await SubmitTouchAsync(PaydaPhone.Normalize(phone), account, option?.Code ?? "goruntulu", option?.Label ?? "Cam istiyor",
-            "refused", "yok", PaydaProjectConfig.NotShown);
-        if (ok) { Message = $"Cam istiyor kaydedildi ({account}) · hiçbir şey gösterilmedi · Almadı."; Raise(); }
+        var label = TouchOptions.FirstOrDefault(o => o.Code == code)?.Label ?? fallback;
+        var ok = await SubmitTouchAsync(PaydaPhone.Normalize(phone), account, code, label, "refused", "yok", PaydaProjectConfig.NotShown);
+        if (ok) { Message = $"{label} kaydedildi ({account}) · hiçbir şey gösterilmedi · Almadı."; Raise(); }
         return ok;
     }
 

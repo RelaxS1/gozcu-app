@@ -40,7 +40,9 @@ public class ReleaseTests
     {
         var options = PaydaCategories.TouchOptions(PaydaCategories.DefaultTouch);
         Assert.True(PaydaCategories.MeansNothingShown(options[0].Code));
-        Assert.False(PaydaCategories.MeansNothingShown(options[1].Code));
+        Assert.Equal("bulusma", options[1].Code);
+        Assert.True(PaydaCategories.MeansNothingShown(options[1].Code));
+        Assert.False(PaydaCategories.MeansNothingShown(options[2].Code));
         Assert.False(PaydaCategories.MeansNothingShown(""));
     }
 
