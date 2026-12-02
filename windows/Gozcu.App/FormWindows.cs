@@ -112,8 +112,8 @@ public sealed class FormContent : UserControl
         outcome = "refused";
     }
 
-    /// <summary>Sınama: "Ne istiyor?" kutusundan seçenek seçilmiş gibi.</summary>
-    public void SelectWantForTest(string label)
+    /// <summary>"Ne istiyor?" kutusundan seçenek seçilmiş gibi (karttaki Cam istiyor, hesap bilinmeden basılınca; sınama).</summary>
+    public void SelectWant(string label)
     {
         wantId = service.TouchOptions.FirstOrDefault(o => o.Label == label)?.Id ?? "";
         ApplyCamRule();
@@ -369,24 +369,79 @@ public static class ReminderContent
 /// <summary>Sesli mesaj: metni açık hesabın sesiyle seslendirir; dosya Müzik\Gözcü Ses'e yazılır ve panoya dosya olarak kopyalanır.</summary>
 public static class VoiceContent
 {
-    public static UIElement Build(PaydaService service, Action close, string initialText = "")
+    public static UIElement Build(PaydaService service, Action close, string initialText = "") => Parts(service, close, initialText, false, false).View;
+
+    /// <summary>
+    /// Ses üretme. <paramref name="embedded"/>: kartın içinde, aşağı doğru açılan dar görünüm (ayrı pencere değil).
+    /// "Duygu ekle": Payda'daki etiketler; imlecin olduğu yere Türkçe girer, Payda'ya İngilizcesi gider.
+    /// </summary>
+    public static (UIElement View, TextBox Text) Parts(PaydaService service, Action close, string initialText, bool embedded, bool tagsOpen)
     {
         var account = service.AccountFor(service.CurrentChat);
         var aliases = service.VoiceAliases ?? [];
         var alias = service.VoiceAlias(account);
-        var aliasBox = Ui.Combo(aliases, alias, a => { alias = a; if (account is not null) service.SetVoiceOverride(account, a); }, 180);
+        var aliasBox = Ui.Combo(aliases, alias, a => { alias = a; if (account is not null) service.SetVoiceOverride(account, a); }, embedded ? 130 : 180);
         var text = new TextBox
         {
-            Text = initialText, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 110, Width = 460,
+            Text = initialText, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = embedded ? 84 : 110,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxLength = 2000,
         };
+        if (!embedded) text.Width = 460;
         var counter = Ui.Caption($"{text.Text.Length}/2000");
         text.TextChanged += (_, _) => counter.Text = $"{text.Text.Length}/2000";
         var status = Ui.Text(service.VoiceStatus, 12, color: Ui.Orange, wrap: true);
         var result = new StackPanel();
         var player = new MediaPlayer();
+
+        // Duygu etiketleri (aranabilir, gruplu)
+        var tags = new StackPanel { Visibility = tagsOpen ? Visibility.Visible : Visibility.Collapsed };
+        var search = new TextBox { Margin = new Thickness(0, 2, 0, 4) };
+        var chips = new StackPanel();
+        void Insert(string tag)
+        {
+            var at = Math.Clamp(text.CaretIndex, 0, text.Text.Length);
+            var piece = (at > 0 && !char.IsWhiteSpace(text.Text[at - 1]) ? " " : "") + "[" + tag + "] ";
+            text.Text = text.Text.Insert(at, piece);
+            text.CaretIndex = at + piece.Length;
+            text.Focus();
+        }
+        void FillChips()
+        {
+            chips.Children.Clear();
+            var groups = PaydaVoiceTags.Groups(search.Text);
+            if (groups.Count == 0) chips.Children.Add(Ui.Caption("Bu adla duygu yok."));
+            foreach (var group in groups)
+            {
+                Ui.Add(chips, Ui.Text(group.Title, 11, FontWeights.SemiBold, Ui.Secondary), 6);
+                var wrap = new WrapPanel { Margin = new Thickness(0, 3, 0, 0) };
+                foreach (var tag in group.Tags)
+                {
+                    var t = tag;
+                    var chip = Ui.Button("[" + t + "]", () => Insert(t), small: true);
+                    chip.Margin = new Thickness(0, 0, 4, 4);
+                    chip.Padding = new Thickness(6, 1, 6, 2);
+                    chip.Background = Ui.PurpleWash;
+                    wrap.Children.Add(chip);
+                }
+                chips.Children.Add(wrap);
+            }
+        }
+        search.TextChanged += (_, _) => FillChips();
+        FillChips();
+        tags.Children.Add(Ui.Caption("Duygu ara"));
+        tags.Children.Add(search);
+        tags.Children.Add(new ScrollViewer { Content = chips, MaxHeight = embedded ? 170 : 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        Ui.Add(tags, Ui.Caption("Etiketli metin ElevenLabs’in yeni (v3) sesiyle okunur.", wrap: true), 4);
+        Button? tagToggle = null;
+        tagToggle = Ui.Button(Ui.IconLabel("\uE76E", "Duygu ekle", 12), () =>
+        {
+            tags.Visibility = tags.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            tagToggle!.Foreground = tags.Visibility == Visibility.Visible ? Ui.Purple : Ui.Primary;
+        }, small: true, tip: "Payda’daki duygu etiketleri: [heyecanlı], [güler], [fısıldar]… İmlecin olduğu yere girer.");
+        if (tagsOpen) tagToggle.Foreground = Ui.Purple;
+
         Button? go = null;
-        go = Ui.Button(Ui.IconLabel("", "Sesi üret"), async () =>
+        go = Ui.Button(Ui.IconLabel("\uE720", "Sesi üret"), async () =>
         {
             if (alias is null || text.Text.Trim().Length == 0) { status.Text = alias is null ? "Ses seç." : "Metin yaz."; return; }
             go!.IsEnabled = false;
@@ -397,20 +452,24 @@ public static class VoiceContent
             if (path is null) return;
             CopyFile(path);
             result.Children.Clear();
+            var buttons = embedded
+                ? Ui.Row(6,
+                    Ui.Button(Ui.IconLabel("\uE768", "Dinle", 12), () => { player.Open(new Uri(path)); player.Play(); }, small: true),
+                    Ui.Button(Ui.IconLabel("\uE8C8", "Kopyala", 12), () => CopyFile(path), small: true))
+                : Ui.Row(6,
+                    Ui.Button(Ui.IconLabel("\uE768", "Dinle", 12), () => { player.Open(new Uri(path)); player.Play(); }, small: true),
+                    Ui.Button(Ui.IconLabel("\uE71A", "Durdur", 12), () => player.Stop(), small: true),
+                    Ui.Button(Ui.IconLabel("\uE8C8", "Tekrar kopyala", 12), () => CopyFile(path), small: true),
+                    Ui.Button(Ui.IconLabel("\uE838", "Klasörde göster", 12), () => System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\""), small: true));
             Ui.Add(result, Ui.Box(Ui.Column(6,
                 Ui.Text("✔ " + Path.GetFileName(path), 12.5, FontWeights.SemiBold),
-                Ui.Caption("Dosya panoda: sohbette Ctrl+V ile ekle ya da sürükle."),
-                Ui.Row(6,
-                    Ui.Button(Ui.IconLabel("", "Dinle", 12), () => { player.Open(new Uri(path)); player.Play(); }, small: true),
-                    Ui.Button(Ui.IconLabel("", "Durdur", 12), () => player.Stop(), small: true),
-                    Ui.Button(Ui.IconLabel("", "Tekrar kopyala", 12), () => CopyFile(path), small: true),
-                    Ui.Button(Ui.IconLabel("", "Klasörde göster", 12), () => System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\""), small: true))),
-                Ui.PurpleWash, 10, new Thickness(10, 8, 10, 8)), 0);
-        }, primary: true);
-        var cancel = Ui.Button("Kapat", close);
-        cancel.IsCancel = true;
-        var buttons = Ui.Row(8, cancel, go);
-        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+                Ui.Caption(embedded ? "Panoda — sohbette Ctrl+V" : "Dosya panoda: sohbette Ctrl+V ile ekle ya da sürükle.", wrap: true),
+                buttons), Ui.PurpleWash, 10, new Thickness(10, 8, 10, 8)), 0);
+        }, primary: true, small: embedded);
+        var cancel = Ui.Button("Kapat", () => { player.Stop(); close(); }, small: embedded);
+        if (!embedded) cancel.IsCancel = true;
+        var actions = Ui.Row(8, cancel, go);
+        actions.HorizontalAlignment = HorizontalAlignment.Right;
         if (service.VoiceAliases is null) _ = service.LoadVoicesAsync().ContinueWith(_ => Application.Current.Dispatcher.BeginInvoke(() =>
         {
             aliasBox.Items.Clear();
@@ -419,10 +478,24 @@ public static class VoiceContent
             if (alias is not null) aliasBox.SelectedItem = alias;
             status.Text = service.VoiceStatus;
         }));
-        return Ui.Column(12,
-            Ui.Row(10, Ui.Glyph("", 22, Ui.Purple), Ui.Column(0, Ui.Text("Sesli mesaj", 17, FontWeights.SemiBold),
+        var toolbar = new DockPanel { LastChildFill = false };
+        DockPanel.SetDock(counter, Dock.Right);
+        counter.VerticalAlignment = VerticalAlignment.Center;
+        toolbar.Children.Add(counter);
+        toolbar.Children.Add(tagToggle);
+        if (embedded)
+        {
+            var head = new DockPanel();
+            DockPanel.SetDock(aliasBox, Dock.Right);
+            head.Children.Add(aliasBox);
+            head.Children.Add(Ui.Row(6, Ui.Glyph("\uE720", 13, Ui.Purple), Ui.Text(account ?? "Hesap eşlenmedi", 12.5, FontWeights.SemiBold)));
+            var body = Ui.Column(8, head, text, toolbar, tags, status, result, actions);
+            return (Ui.Box(body, Ui.PurpleWash, 10, new Thickness(10, 8, 10, 10)), text);
+        }
+        return (Ui.Column(12,
+            Ui.Row(10, Ui.Glyph("\uE720", 22, Ui.Purple), Ui.Column(0, Ui.Text("Sesli mesaj", 17, FontWeights.SemiBold),
                 Ui.Caption(account is null ? "Hesap eşlenmedi — sesi kendin seç" : $"Hesap: {account} · ses kendiliğinden seçildi"))),
-            Ui.Row(8, Ui.Caption("Ses"), aliasBox), text, counter, status, result, buttons);
+            Ui.Row(8, Ui.Caption("Ses"), aliasBox), text, toolbar, tags, status, result, actions), text);
     }
 
     static void CopyFile(string path)

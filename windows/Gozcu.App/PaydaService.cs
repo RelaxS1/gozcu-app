@@ -560,6 +560,21 @@ public sealed class PaydaService
         finally { Busy = false; Raise(); }
     }
 
+    /// <summary>
+    /// Kartta tek dokunuş "Cam istiyor" (Payda'daki düğmenin karşılığı): banka Görmedi, liste Göstermedim, sonuç Almadı.
+    /// Hesap eşlenmemişse kaydetmez (false; kart formu açar).
+    /// </summary>
+    public async Task<bool> QuickCamAsync()
+    {
+        if (CurrentChat?.Phone is not { } phone) { Message = "Bu sohbette numara okunamadı."; Raise(); return false; }
+        if (AccountFor(CurrentChat) is not { } account) { Message = "Hesap eşlenmedi — formdan hesabı seç."; Raise(); return false; }
+        var option = TouchOptions.FirstOrDefault(o => PaydaCategories.MeansNothingShown(o.Code));
+        var ok = await SubmitTouchAsync(PaydaPhone.Normalize(phone), account, option?.Code ?? "goruntulu", option?.Label ?? "Cam istiyor",
+            "refused", "yok", PaydaProjectConfig.NotShown);
+        if (ok) { Message = $"Cam istiyor kaydedildi ({account}) · hiçbir şey gösterilmedi · Almadı."; Raise(); }
+        return ok;
+    }
+
     /// <summary>Payda blockCustomer: numara TÜM hesaplarda engellenir; fraud ise "Dolandırıcı". Kaldırmayı Payda yalnız yönetici/ortağa açar.</summary>
     public async Task<bool> SetBlockAsync(string phone, bool block, bool fraud, string note)
     {
@@ -621,7 +636,8 @@ public sealed class PaydaService
         Busy = true; VoiceStatus = ""; Raise();
         try
         {
-            var result = await Client.CallAsync("sesUret", new JsonObject { ["pid"] = pid, ["takmaAd"] = alias, ["metin"] = text }, slow: true) as JsonObject;
+            // Duygu etiketleri Türkçe yazılır, Payda'ya İngilizcesi gider (Payda'nın kendi ekranıyla aynı).
+            var result = await Client.CallAsync("sesUret", new JsonObject { ["pid"] = pid, ["takmaAd"] = alias, ["metin"] = PaydaVoiceTags.Translate(text) }, slow: true) as JsonObject;
             var base64 = (string?)result?["ses"];
             if (string.IsNullOrEmpty(base64)) { VoiceStatus = "Payda ses döndürmedi."; return null; }
             var bytes = Convert.FromBase64String(base64);

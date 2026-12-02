@@ -222,6 +222,16 @@ enum PaydaLiveCheck {
         let clearedCard = try? await client.customer(pid, phone: rogue)
         check(cleared && clearedCard?.blocked == false && clearedCard?.fraud == false, "yönetici kaldırınca engel ve dolandırıcı birlikte kalktı")
 
+        print("• tek dokunuş Cam istiyor (kart)")
+        let camPhone = PaydaPhone.normalize(bridge.currentChat?.phone ?? "")
+        let camBefore = (try? await client.customer(pid, phone: camPhone))?.touches.count ?? 0
+        let camOK = await bridge.quickCam()
+        let camCard = try? await client.customer(pid, phone: camPhone)
+        let camTouch = camCard?.touches.max { $0.atMs < $1.atMs }
+        check(camOK && (camCard?.touches.count ?? 0) == camBefore + 1 && camTouch?.outcome == "refused" && camTouch?.bankSeen == false
+              && camTouch?.account == bridge.account(for: bridge.currentChat),
+              "Cam istiyor tek dokunuşla Payda'ya geçti (Görmedi · Almadı · \(camTouch?.account ?? "-")) — istek “\(camTouch?.want ?? "-")”")
+
         print("• seslendirme (Payda sesUret → sahte sağlayıcı 127.0.0.1:5099)")
         await bridge.loadVoices()
         check(bridge.voiceAliases == [] && bridge.voiceStatus.contains("anahtar"), "anahtar yokken: “\(bridge.voiceStatus)”")

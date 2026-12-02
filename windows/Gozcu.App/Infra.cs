@@ -69,6 +69,9 @@ public sealed class AppSettings
     public string? NotifiedUpdate { get; set; }
     /// <summary>Son çalışan sürüm: güncellemeden sonra "güncellendi" balonu için.</summary>
     public string? LastRunVersion { get; set; }
+    /// <summary>Noktalama düzeltici: açık mı, kısayol ("Ctrl+Alt+N").</summary>
+    public bool SentenceFixEnabled { get; set; } = true;
+    public string SentenceFixShortcut { get; set; } = Shortcut.Default.ToString();
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
@@ -241,6 +244,14 @@ public static class Native
         return pid;
     }
 
+    /// <summary>Kartın ses bölümüne yazı yazılırken odak alabilmesi için WS_EX_NOACTIVATE geçici kaldırılır.</summary>
+    public static void SetNoActivate(IntPtr hwnd, bool on)
+    {
+        var ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+        ex = on ? ex | WS_EX_NOACTIVATE : ex & ~(long)WS_EX_NOACTIVATE;
+        SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(ex));
+    }
+
     public static void MakeNoActivate(IntPtr hwnd)
     {
         var ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
@@ -268,6 +279,17 @@ public static class Native
     };
 
     public static void Tap(ushort vk) => SendInput(2, [Key(vk, false), Key(vk, true)], Marshal.SizeOf<INPUT>());
+
+    /// <summary>Değiştirici + tuş (Gözcü işaretli): Ctrl+C gibi.</summary>
+    public static void Chord(ushort modifier, ushort key) =>
+        SendInput(4, [Key(modifier, false), Key(key, false), Key(key, true), Key(modifier, true)], Marshal.SizeOf<INPUT>());
+
+    /// <summary>Sınama: kullanıcı basmış gibi değiştiricilerle tuş (Ctrl+Alt+N).</summary>
+    public static void Press(ushort[] modifiers, ushort key)
+    {
+        var inputs = modifiers.Select(m => Key(m, false)).Append(Key(key, false)).Append(Key(key, true)).Concat(Enumerable.Reverse(modifiers).Select(m => Key(m, true))).ToArray();
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
 
     public static void CtrlV() => SendInput(4, [Key(VK_CONTROL, false), Key(VK_V, false), Key(VK_V, true), Key(VK_CONTROL, true)], Marshal.SizeOf<INPUT>());
 

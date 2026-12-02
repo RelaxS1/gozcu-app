@@ -67,7 +67,9 @@ jobs:
         run: |
           $setup = (Get-ChildItem dist\Gozcu-Kurulum-*.exe).FullName
           # Uygulama içi güncellemenin kullandığı bağımsız değişkenlerin aynısı (Updater.InstallerArguments).
-          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RELAUNCH=1' -Wait -PassThru
+          # -Wait kullanılmaz: kurulumun yeniden açtığı Gözcü'yü (alt süreç) de bekler ve hiç bitmez.
+          function Kur { $k = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RELAUNCH=1' -PassThru; $null = $k.Handle; $k.WaitForExit(); $k }
+          $p = Kur
           if ($p.ExitCode -ne 0) { throw "kurulum çıkış kodu $($p.ExitCode)" }
           $exe = Join-Path $env:LOCALAPPDATA 'Programs\Gozcu\Gozcu.exe'
           $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).'Gözcü'
@@ -83,7 +85,7 @@ jobs:
           if (-not $surum.StartsWith('${{ steps.surum.outputs.version }}')) { throw "kurulan sürüm $surum" }
           # Açıkken üstüne kurulum (güncelleme): Gözcü kapanır, yenisi kurulur, yeniden açılır.
           $eski = $calisan.Id
-          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RELAUNCH=1' -Wait -PassThru
+          $p = Kur
           $yeni = $null
           for ($i = 0; $i -lt 20 -and -not $yeni; $i++) { Start-Sleep -Milliseconds 500; $yeni = Get-Process Gozcu -ErrorAction SilentlyContinue | Where-Object Id -ne $eski }
           Write-Host "üstüne kurulum: çıkış $($p.ExitCode) · eski süreç $eski · yeni süreç $($yeni.Id)"

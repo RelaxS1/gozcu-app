@@ -21,8 +21,8 @@ final class PaydaPanels {
         PaydaBridge.log("kart: \(shouldShow ? "göster" : "gizle") (ayar \(bridge.settings.showCustomerCard), hazır \(bridge.isReady), sohbet \(bridge.currentChat != nil))")
         guard shouldShow else { card?.orderOut(nil); return }
         if card == nil {
-            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 290, height: 170),
-                                styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
+            let panel = CardPanel(contentRect: NSRect(x: 0, y: 0, width: 290, height: 170),
+                                  styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
             panel.isOpaque = false
             panel.backgroundColor = .clear
             panel.hasShadow = true
@@ -38,7 +38,8 @@ final class PaydaPanels {
                                         openReminder: { [weak self] in self?.openReminder() },
                                         openImport: { [weak self] in self?.openImport() },
                                         openBlock: { [weak self] in self?.openBlock($0) },
-                                        onResize: { [weak self] in self?.resizeCard(to: $0) })
+                                        onResize: { [weak self] in self?.resizeCard(to: $0) },
+                                        keyboard: { [weak self] in self?.cardKeyboard($0) })
             let host = NSHostingView(rootView: view
                 .background(VisualEffectBackground(material: .hudWindow))
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -54,7 +55,8 @@ final class PaydaPanels {
         card?.orderFrontRegardless()
     }
 
-    /// İçerik büyüyüp küçüldükçe kartın SOL ÜST köşesi yerinde kalır (ekranın üstünden taşmaz).
+    /// İçerik büyüyüp küçüldükçe kartın SOL ÜST köşesi yerinde kalır, yani kart AŞAĞI doğru uzar (ses bölümü);
+    /// ekranın altına taşacaksa kart yukarı kaydırılır.
     private func resizeCard(to size: CGSize) {
         guard let card, size.width > 0, size.height > 0 else { return }
         var frame = card.frame
@@ -62,11 +64,27 @@ final class PaydaPanels {
         let top = frame.maxY
         frame.size = size
         frame.origin.y = top - size.height
+        if let visible = (card.screen ?? NSScreen.main)?.visibleFrame, frame.minY < visible.minY + 8 {
+            frame.origin.y = min(visible.minY + 8, visible.maxY - size.height)
+        }
         card.setFrame(frame, display: true)
     }
 
+    /// Kartta ses bölümü açıldı/kapandı: yazı için kart anahtar pencere olur (uygulama öne gelmez, sohbet açık kalır);
+    /// kapanınca klavye sohbet uygulamasına geri verilir.
+    private func cardKeyboard(_ wanted: Bool) {
+        guard let card else { return }
+        if wanted {
+            card.makeKey()
+        } else if card.isKeyWindow {
+            card.resignKey()
+            NSWorkspace.shared.frontmostApplication.flatMap { $0.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : $0 }?
+                .activate(options: [])
+        }
+    }
+
     func openForm(_ mode: PaydaFormMode = .touch) {
-        present(title: "Payda", PaydaFormView(bridge: bridge, close: { [weak self] in self?.closeForm() }))
+        present(title: "Payda", PaydaFormView(bridge: bridge, close: { [weak self] in self?.closeForm() }, initialCam: mode == .cam))
     }
 
     func openVoice() {
@@ -109,4 +127,10 @@ final class PaydaPanels {
         form = nil
         if returnTo?.bundleIdentifier != Bundle.main.bundleIdentifier { returnTo?.activate(options: []) }
     }
+}
+
+/// Kenarlıksız panel normalde anahtar pencere olamaz; kartın ses bölümüne yazı yazılabilsin diye olabilir.
+/// `.nonactivatingPanel` + `becomesKeyOnlyIfNeeded`: yalnız yazı kutusuna tıklanınca anahtar olur, Gözcü öne gelmez.
+final class CardPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
 }

@@ -227,7 +227,8 @@ extension PaydaBridge {
         busy = true
         defer { busy = false }
         do {
-            let result = try await client.call("sesUret", data: ["pid": pid, "takmaAd": alias, "metin": text], slow: true)
+            // Duygu etiketleri Türkçe yazılır, Payda'ya İngilizcesi gider (Payda'nın kendi ekranıyla aynı).
+            let result = try await client.call("sesUret", data: ["pid": pid, "takmaAd": alias, "metin": PaydaVoiceTags.translate(text)], slow: true)
                 as? [String: Any] ?? [:]
             guard let base64 = result["ses"] as? String, let audio = Data(base64Encoded: base64), !audio.isEmpty else {
                 voiceStatus = "Payda ses dosyası döndürmedi."

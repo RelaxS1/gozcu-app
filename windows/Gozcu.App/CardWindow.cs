@@ -22,7 +22,12 @@ public sealed class CardWindow : Window
     readonly Border glow;
     readonly ContentControl body = new();
     string? pulsedPhone;
-    enum Drawer { None, Snippets, Reminder }
+    enum Drawer { None, Snippets, Reminder, Voice }
+    /// <summary>Kartın altında açılan ses bölümü: Render her seferinde kartı yeniden kurduğu için bir kez kurulur (yazılan metin kaybolmasın).</summary>
+    UIElement? voicePanel;
+    TextBox? voiceText;
+    IntPtr typingReturnTo;
+    bool confirmFraud;
     Drawer open = Drawer.None;
     string? copiedId;
 
@@ -31,6 +36,8 @@ public sealed class CardWindow : Window
     public Action? OpenReminder { get; set; }
     public Action? OpenImport { get; set; }
     public Action<BlockMode>? OpenBlock { get; set; }
+    /// <summary>Hesap eşlenmeden "Cam istiyor": form Cam istiyor seçili açılır.</summary>
+    public Action? OpenCamForm { get; set; }
     public Action? Moved { get; set; }
     public bool PreviewMode { get; set; }
 
@@ -59,7 +66,7 @@ public sealed class CardWindow : Window
         };
         Content = shell;
         service.Changed += () => Dispatcher.BeginInvoke(Render);
-        service.ChatChanged += () => Dispatcher.BeginInvoke(() => { open = Drawer.None; Render(); });
+        service.ChatChanged += () => Dispatcher.BeginInvoke(() => { CloseVoice(); open = Drawer.None; confirmFraud = false; Render(); });
         MouseLeftButtonDown += (_, e) =>
         {
             if (e.OriginalSource is FrameworkElement { TemplatedParent: null } source && source is not Button && FindButton(source) is null)
@@ -95,11 +102,17 @@ public sealed class CardWindow : Window
         if (Suggestions() is { } suggestions) Ui.Add(root, suggestions, 10);
         Ui.Add(root, Actions(), 12);
         if (OpenPanel() is { } panel) Ui.Add(root, panel, 8);
-        if (DangerActions() is { } danger) Ui.Add(root, danger, 8);
+        if (QuickActions() is { } quick) Ui.Add(root, quick, 8);
         if (service.Message.Length > 0)
         {
             var message = Ui.Caption(service.Message, wrap: true);
             Ui.Add(root, message, 8);
+        }
+        // Ses: ayrı pencere değil, kartın en altında açılır; kart aşağı doğru uzar (sahip).
+        if (open == Drawer.Voice && voicePanel is not null)
+        {
+            if (voicePanel is FrameworkElement { Parent: Border old }) old.Child = null;
+            Ui.Add(root, new Border { Child = voicePanel }, 8);
         }
         body.Content = root;
         UpdateGlow();
@@ -136,25 +149,93 @@ public sealed class CardWindow : Window
         glow.BeginAnimation(OpacityProperty, pulse);
     }
 
-    /// <summary>Engel / Dolandırıcı: simge değil, yazılı kırmızı düğmeler (sahip: "göremedim").</summary>
-    UIElement? DangerActions()
+    /// <summary>
+    /// Tek dokunuş: Dolandırıcı (kart içinde tek onay; çalışan geri alamaz) ve Cam istiyor. Engelle düğmesi yok —
+    /// Payda 5 kez almayanda kendisi ENGELLE uyarısı veriyor (sahip). Engeli kaldır yalnız engelli numarada.
+    /// </summary>
+    UIElement? QuickActions()
     {
-        if (service.CurrentChat?.Phone is null) return null;
+        if (service.CurrentChat?.Phone is not { } phone) return null;
         var card = service.CustomerState == CustomerState.Found ? service.Customer : null;
+        var column = new StackPanel();
         var row = new WrapPanel();
+        Button Red(string label, Action click, string? tip = null) =>
+            Ui.Button(Ui.Row(5, Ui.Text("⚠", 13, FontWeights.Bold, Brushes.White), Ui.Text(label, 12.5, FontWeights.SemiBold, Brushes.White)),
+                click, tint: Ui.Red, small: true, tip: tip);
         if (card is not { Fraud: true })
-            Ui.Add(row, Ui.Button(Ui.Row(5, Ui.Text("⚠", 13, FontWeights.Bold, Brushes.White), Ui.Text("Dolandırıcı", 12.5, FontWeights.SemiBold, Brushes.White)),
-                () => OpenBlock?.Invoke(BlockMode.Fraud), tint: Ui.Red, small: true,
-                tip: "Dolandırıcı olarak işaretle: numara tüm hesaplarda engellenir, kart kırmızı yanar"), 0);
-        if (card is { Blocked: true })
-            Ui.Add(row, Ui.Button("Engeli kaldır", () => OpenBlock?.Invoke(BlockMode.Unblock), small: true, tip: "Payda yalnız yönetici ya da ortağa izin verir"), 6);
+        {
+            if (confirmFraud)
+            {
+                Ui.Add(row, Red("Evet, işaretle", async () =>
+                {
+                    confirmFraud = false;
+                    await service.SetBlockAsync(PaydaPhone.Normalize(phone), true, true, "");
+                    Render();
+                }), 0);
+                Ui.Add(row, Ui.Button("Vazgeç", () => { confirmFraud = false; Render(); }, small: true), 6);
+            }
+            else Ui.Add(row, Red("Dolandırıcı", () => { confirmFraud = true; Render(); },
+                "Dolandırıcı olarak işaretle: numara tüm hesaplarda engellenir, kart kırmızı yanar"), 0);
+        }
+        if (!confirmFraud)
+        {
+            var cam = Ui.Button("🎥 Cam istiyor", async () =>
+            {
+                if (service.AccountFor(service.CurrentChat) is null) { OpenCamForm?.Invoke(); return; }
+                await service.QuickCamAsync();
+            }, small: true, tip: "Tek dokunuşla görüşme: Cam istiyor · banka Görmedi · liste Göstermedim · Almadı");
+            cam.Foreground = Ui.Purple;
+            cam.BorderBrush = Ui.Purple;
+            cam.IsEnabled = !service.Busy;
+            Ui.Add(row, cam, row.Children.Count > 0 ? 6 : 0);
+            if (card is { Blocked: true })
+                Ui.Add(row, Ui.Button("Engeli kaldır", () => OpenBlock?.Invoke(BlockMode.Unblock), small: true, tip: "Payda yalnız yönetici ya da ortağa izin verir"), 6);
+        }
+        column.Children.Add(row);
+        if (confirmFraud)
+            Ui.Add(column, Ui.Text("Numara TÜM hesaplarda engellenir ve kart kırmızı yanar. Kaldırmayı yalnız yönetici/ortak yapabilir.", 11.5, color: Ui.Red, wrap: true), 4);
+        return column;
+    }
+
+    /// <summary>Ses bölümünü aç/kapat. Açıkken kart yazı alabilsin diye geçici olarak odak alır; kapanınca sohbete döner.</summary>
+    public void ToggleVoice(bool tagsOpen = false, string initialText = "")
+    {
+        if (open == Drawer.Voice) { CloseVoice(); open = Drawer.None; Render(); return; }
+        var parts = VoiceContent.Parts(service, () => { CloseVoice(); open = Drawer.None; Render(); }, initialText, embedded: true, tagsOpen);
+        voicePanel = parts.View;
+        voiceText = parts.Text;
+        open = Drawer.Voice;
+        Render();
+        EnableTyping(true);
+    }
+
+    void CloseVoice()
+    {
+        if (voicePanel is null) return;
+        voicePanel = null;
+        voiceText = null;
+        EnableTyping(false);
+    }
+
+    void EnableTyping(bool on)
+    {
+        if (PreviewMode) return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        if (on)
+        {
+            var foreground = Native.GetForegroundWindow();
+            if (Native.ProcessId(foreground) != (uint)Environment.ProcessId) typingReturnTo = foreground;
+            Native.SetNoActivate(hwnd, false);
+            Activate();
+            Dispatcher.BeginInvoke(() => { if (voiceText is not null) { voiceText.Focus(); Keyboard.Focus(voiceText); } }, System.Windows.Threading.DispatcherPriority.Input);
+        }
         else
         {
-            var block = Ui.Button("✋ Engelle", () => OpenBlock?.Invoke(BlockMode.Block), small: true, tip: "Numarayı tüm hesaplarda engelle");
-            block.Foreground = Ui.Red;
-            Ui.Add(row, block, 6);
+            Native.SetNoActivate(hwnd, true);
+            if (typingReturnTo != IntPtr.Zero && Native.IsWindow(typingReturnTo)) Native.SetForegroundWindow(typingReturnTo);
+            typingReturnTo = IntPtr.Zero;
         }
-        return row;
     }
 
     UIElement Header()
@@ -324,7 +405,9 @@ public sealed class CardWindow : Window
             Ui.Add(row, Toggle("", Drawer.Snippets, "Payda’daki ortak metinler: tıklayınca panoya kopyalanır"), 5);
         if (service.CurrentChat?.Phone is not null)
             Ui.Add(row, Toggle("", Drawer.Reminder, "Hatırlat — bildirim yalnız sana gelir"), 5);
-        Ui.Add(row, Ui.Button(Ui.Glyph("", 13), () => OpenVoice?.Invoke(), tip: "Sesli mesaj üret (hesabın sesiyle)", small: true), 5);
+        var voice = Ui.Button(Ui.Glyph("\uE720", 13, open == Drawer.Voice ? Ui.Purple : null), () => ToggleVoice(),
+            tip: "Sesli mesaj üret (hesabın sesiyle) — kartın altında açılır", small: true);
+        Ui.Add(row, voice, 5);
         return row;
     }
 

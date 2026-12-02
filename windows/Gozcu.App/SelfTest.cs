@@ -118,6 +118,9 @@ public static class SelfTest
         // 4) Hazır Yanıtlar: gerçek klavye olaylarıyla genişletme (kanca + SendInput + pano geri koyma)
         await ExpansionTest(r, chatWindow, input);
 
+        // 4b) Noktalama düzeltici: gerçek genel kısayol (RegisterHotKey) + Ctrl+C/Ctrl+V ile seçili metin, pano geri
+        await SentenceTest(r, chatWindow, input);
+
         // 5) Payda istek biçimi (sahte Payda; ağ yok): görüşme varsayılanları, Cam istiyor, Dolandırıcı; güncelleme (sahte GitHub)
         await ServiceTest(r);
         await UpdaterTest(r, dir);
@@ -190,6 +193,41 @@ public static class SelfTest
         finally { keyboard.Dispose(); }
     }
 
+    static async Task SentenceTest(Report r, Window window, TextBox input)
+    {
+        using var fixer = new SentenceFixer();
+        var problem = fixer.Apply(true, Shortcut.Default);
+        r.Check(problem is null && fixer.Active == Shortcut.Default, $"noktalama: genel kısayol kaydedildi ({Shortcut.Default})", problem ?? "");
+        if (problem is not null) return;
+        var pressed = 0;
+        fixer.Pressed += () => pressed++;
+        ClipboardSnapshot.TrySetText("önceki pano");
+        var hwnd = new WindowInteropHelper(window).Handle;
+        Native.Tap(Native.VK_SHIFT);
+        Native.SetForegroundWindow(hwnd);
+        window.Activate();
+        input.Focus();
+        input.Text = "ich glaube, dass Ich recht habe. kommst du auch?";
+        input.SelectAll();
+        await Task.Delay(400);
+        if (Native.GetForegroundWindow() != hwnd) { r.Note("noktalama canlı sınaması ATLANDI: pencere öne alınamadı."); return; }
+        Native.Press([Native.VK_CONTROL, Native.VK_MENU], (ushort)'N');
+        const string expected = "Ich glaube dass ich recht habe Kommst du auch";
+        for (var i = 0; i < 40 && input.Text != expected; i++) await Task.Delay(100);
+        r.Check(pressed == 1 && input.Text == expected, "noktalama: Ctrl+Alt+N seçili metni yerinde düzeltti", $"kutuda: “{input.Text}”, basış {pressed}");
+        await Task.Delay(700);
+        var restored = "";
+        try { restored = Clipboard.GetText(); } catch { }
+        r.Check(restored == "önceki pano", "noktalama: pano eski hâline döndü", $"panoda: “{restored}”");
+        input.Select(input.Text.Length, 0);
+        var none = await fixer.RunAsync();
+        r.Check(none == "seçim yok" && input.Text == expected, "noktalama: seçim yokken metne dokunmadı", none);
+        var custom = Shortcut.Parse("Ctrl+Shift+F9");
+        r.Check(fixer.Apply(true, custom) is null && fixer.Active == custom && fixer.Apply(false, null) is null && fixer.Active is null,
+            "noktalama: kısayol değiştirildi (Ctrl+Shift+F9) ve kapatıldı");
+        input.Text = "";
+    }
+
     sealed class FakePayda : HttpMessageHandler
     {
         public readonly List<(string Url, string Body)> Calls = [];
@@ -226,7 +264,7 @@ public static class SelfTest
         // Cam istiyor = hiçbir şey gösterilmedi: sohbet "akbank" ve fiyat listesi önerse bile banka Görmedi, liste Göstermedim.
         service.RecordTypedForPreview("zahlung bitte auf akbank", "Fiyat listesi 2026", "Sexchat 30min 55.-");
         var camForm = new FormContent(service, () => { });
-        camForm.SelectWantForTest("Cam istiyor");
+        camForm.SelectWant("Cam istiyor");
         var camOk = await camForm.SubmitForTestAsync();
         var cam = fake.Calls.LastOrDefault(c => c.Url.EndsWith("/logTouch"));
         using (var doc = JsonDocument.Parse(cam.Body ?? "{}"))
@@ -237,6 +275,26 @@ public static class SelfTest
                     && Get("fiyatListesi") == "Göstermedim" && Get("outcome") == "refused",
                 "Cam istiyor: banka Görmedi · liste Göstermedim · Almadı (sohbet önerisi ezildi)", cam.Body ?? "istek yok");
         }
+        // Karttaki tek dokunuş "Cam istiyor": formsuz, hesap sohbetten.
+        var before = fake.Calls.Count(c => c.Url.EndsWith("/logTouch"));
+        var quick = await service.QuickCamAsync();
+        var q = fake.Calls.LastOrDefault(c => c.Url.EndsWith("/logTouch"));
+        using (var doc = JsonDocument.Parse(q.Body ?? "{}"))
+        {
+            var data = doc.RootElement.TryGetProperty("data", out var d) ? d : default;
+            string Get(string name) => data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var v) ? v.ToString() : "?";
+            r.Check(quick && fake.Calls.Count(c => c.Url.EndsWith("/logTouch")) == before + 1 && Get("wantKod") == "goruntulu" && Get("want") == "Cam istiyor"
+                    && Get("bankSeen") == "False" && Get("fiyatListesi") == "Göstermedim" && Get("outcome") == "refused" && Get("acc") == "Mia",
+                "kartta tek dokunuş Cam istiyor: Görmedi · Göstermedim · Almadı · hesap Mia", q.Body ?? "istek yok");
+        }
+        // Ses: Türkçe duygu etiketi Payda'ya İngilizce gider.
+        await service.GenerateVoiceAsync("[heyecanlı] Hallo [güler]", "Sarah", "Mia");
+        var voice = fake.Calls.LastOrDefault(c => c.Url.EndsWith("/sesUret"));
+        string? sentText = null;
+        if (voice.Body is not null)
+            using (var doc = JsonDocument.Parse(voice.Body))
+                sentText = doc.RootElement.GetProperty("data").GetProperty("metin").GetString();
+        r.Check(sentText == "[excited] Hallo [laughing]", "ses: duygu etiketleri İngilizceye çevrilip gönderildi", sentText ?? "istek yok");
         var marked = await service.SetBlockAsync("+41790000006", true, true, "sahte dekont");
         var block = fake.Calls.FirstOrDefault(c => c.Url.EndsWith("/blockCustomer"));
         string? sentNote = null;
@@ -352,6 +410,11 @@ public static class SelfTest
         var rogue = PreviewService(true, "");
         var rogueCard = new CardWindow(rogue) { PreviewMode = true, Left = 1040, Top = 40 };
         await Shot("kart-dolandirici", rogueCard);
+        var voiceService = PreviewService(false);
+        var voiceCard = new CardWindow(voiceService) { PreviewMode = true, Left = 1040, Top = 40 };
+        voiceCard.ToggleVoice(tagsOpen: true, initialText: "[heyecanlı] Hallo Schatz, bin gleich da ");
+        await Shot("kart-ses", voiceCard);
+        voiceCard.Close();
 
         // Masaüstü görüntüsü: sahte sohbet + yanında kart (gerçek Windows çizimi, Fluent tema)
         rogueCard.Hide();
@@ -385,10 +448,10 @@ public static class SelfTest
         host.SeenWindows["whatsapp.root|"] = "WhatsApp";
         var main = new MainWindow(form, replies, host);
         main.RenderPayda();
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < 4; i++)
         {
             main.ShowTab(i);
-            await Shot(new[] { "ana-payda", "ana-yanitlar", "ana-genel" }[i], main);
+            await Shot(new[] { "ana-payda", "ana-yanitlar", "ana-noktalama", "ana-genel" }[i], main);
         }
         main.Hide();
         foreach (Window w in Application.Current.Windows) if (w != chatWindow && w != main) w.Hide();

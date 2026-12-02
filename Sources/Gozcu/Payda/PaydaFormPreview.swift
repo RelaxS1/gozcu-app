@@ -52,6 +52,9 @@ enum PaydaFormPreview {
             ("kart-dolandirici", AnyView(CustomerCardView(bridge: rogue, openForm: { _ in })
                 .background(VisualEffectBackground(material: .hudWindow))
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)))),
+            ("kart-ses", AnyView(CustomerCardView(bridge: bridge, openForm: { _ in }, startWithVoice: true)
+                .background(VisualEffectBackground(material: .hudWindow))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)))),
             ("engel", AnyView(PaydaBlockView(bridge: rogue, mode: .fraud, close: {}))),
             ("ses", AnyView(PaydaVoiceView(bridge: bridge, close: {}, initialText: "Hallo Schatz, ich bin in fünf Minuten wieder da 😘"))),
             ("hatirlatma", AnyView(PaydaReminderView(bridge: bridge, close: {}))),

@@ -794,6 +794,16 @@ do {
     check(PaydaFraud.isFraud(flag: true, blocked: true, note: ""), "yeni Payda: fraud alanı yeter")
     check(PaydaFraud.displayNote("DOLANDIRICI · sahte dekont") == "sahte dekont" && PaydaFraud.displayNote("DOLANDIRICI") == ""
           && PaydaFraud.displayNote("spam") == "spam", "kartta işaret tekrar yazılmaz")
+    // Ses: Payda'daki duygu etiketleri (Türkçe görünür, İngilizce gider)
+    check(PaydaVoiceTags.translate("[heyecanlı] Hallo [ güler ] du [Fısıldar]") == "[excited] Hallo [laughing] du [whispering]",
+          "Türkçe duygu etiketleri İngilizceye çevrilir (boşluk/büyük harf fark etmez)")
+    check(PaydaVoiceTags.translate("[bilinmeyen] selam [1]") == "[bilinmeyen] selam [1]", "bilinmeyen etiket olduğu gibi kalır")
+    check(PaydaVoiceTags.groups().map(\.title) == ["Duygu", "Sesler", "Söyleyiş"] && PaydaVoiceTags.groups().flatMap(\.tags).count == 32,
+          "üç grup, 32 etiket (Payda ile aynı)")
+    check(PaydaVoiceTags.groups(matching: "nefes").flatMap(\.tags) == ["nefes nefese", "şaşırıp nefes alır", "sert nefes verir"],
+          "duygu araması")
+    check(PaydaVoiceTags.append("güler", to: "selam") == "selam [güler] " && PaydaVoiceTags.append("güler", to: "") == "[güler] ",
+          "etiket metne boşlukla eklenir")
     // Cam istiyor = hiçbir şey gösterilmedi
     check(PaydaCategories.meansNothingShown(code: touch[0].code) && !PaydaCategories.meansNothingShown(code: touch[1].code)
           && !PaydaCategories.meansNothingShown(code: ""), "Cam istiyor → hiçbir şey gösterilmedi; Buluşma/Belirtmedi değil")

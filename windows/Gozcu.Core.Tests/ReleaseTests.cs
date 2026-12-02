@@ -79,3 +79,24 @@ public class ReleaseTests
     [InlineData("bozuk", "2.2.0", false)]
     public void ComparesVersions(string candidate, string current, bool newer) => Assert.Equal(newer, ReleaseUpdate.IsNewer(candidate, current));
 }
+
+public class VoiceTagTests
+{
+    [Fact] public void TranslatesTurkishTags() =>
+        Assert.Equal("[excited] Hallo [laughing] du [whispering]", PaydaVoiceTags.Translate("[heyecanlı] Hallo [ güler ] du [Fısıldar]"));
+
+    [Fact] public void KeepsUnknownTags() => Assert.Equal("[bilinmeyen] selam [1]", PaydaVoiceTags.Translate("[bilinmeyen] selam [1]"));
+
+    [Fact] public void GroupsMatchPayda()
+    {
+        Assert.Equal(new[] { "Duygu", "Sesler", "Söyleyiş" }, PaydaVoiceTags.Groups().Select(g => g.Title));
+        Assert.Equal(32, PaydaVoiceTags.Groups().Sum(g => g.Tags.Count));
+        Assert.Equal(new[] { "nefes nefese", "şaşırıp nefes alır", "sert nefes verir" }, PaydaVoiceTags.Groups("nefes").SelectMany(g => g.Tags));
+    }
+
+    [Fact] public void AppendsWithSpace()
+    {
+        Assert.Equal("selam [güler] ", PaydaVoiceTags.Append("güler", "selam"));
+        Assert.Equal("[güler] ", PaydaVoiceTags.Append("güler", ""));
+    }
+}

@@ -28,6 +28,9 @@ public sealed class Shell : IDisposable, IShellHost
     volatile bool stopping;
     public bool Exiting { get; private set; }
     public Updater Updater { get; } = new();
+    readonly SentenceFixer sentences;
+    public Shortcut? ActiveSentenceShortcut => sentences.Active;
+    public string? ApplySentence(bool enabled, Shortcut? shortcut) => sentences.Apply(enabled, shortcut);
     DispatcherTimer? updateTimer;
     /// <summary>Son balon güncelleme uyarısıysa tıklamak güncellemeyi başlatır.</summary>
     bool balloonIsUpdate;
@@ -60,11 +63,21 @@ public sealed class Shell : IDisposable, IShellHost
             OpenReminder = () => OpenDialog("Hatırlatma", ReminderContent.Build(Service, CloseDialog), 480),
             OpenImport = () => OpenDialog("Hazır Yanıtlar’a ekle", new ImportContent(Service, Replies, CloseDialog), 680),
             OpenBlock = mode => OpenDialog("Payda", BlockContent.Build(Service, mode, CloseDialog), 480),
+            OpenCamForm = () =>
+            {
+                var form = new FormContent(Service, CloseDialog);
+                form.SelectWant(Service.TouchOptions.FirstOrDefault(o => PaydaCategories.MeansNothingShown(o.Code))?.Label ?? "Cam istiyor");
+                OpenDialog("Payda — kayıt", form, 760);
+            },
             Moved = () => { Settings.CardLeft = card!.Left; Settings.CardTop = card.Top; Settings.Save(); },
         };
         Service.ChatChanged += UpdateCard;
         Service.Changed += () => ui.BeginInvoke(UpdateCard);
         Service.Notify = (title, body, _) => ui.BeginInvoke(() => Balloon(title, body));
+
+        sentences = new SentenceFixer();
+        if (sentences.Apply(Settings.SentenceFixEnabled, Shortcut.Parse(Settings.SentenceFixShortcut)) is { } sentenceProblem)
+            Log.Write("noktalama: " + sentenceProblem);
 
         CreateTray();
         Service.Start();
@@ -254,6 +267,7 @@ public sealed class Shell : IDisposable, IShellHost
     {
         stopping = true;
         updateTimer?.Stop();
+        sentences.Dispose();
         Service.Stop();
         keyboard.Dispose();
         if (tray is not null) { tray.Visible = false; tray.Dispose(); tray = null; }

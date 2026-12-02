@@ -11,8 +11,15 @@ struct CustomerCardView: View {
     var openImport: () -> Void = {}
     var openBlock: (PaydaBlockMode) -> Void = { _ in }
     var onResize: (CGSize) -> Void = { _ in }
+    /// Ses bölümü açılınca kart yazı alabilsin (odaksız panel geçici olarak anahtar pencere olur), kapanınca bırakır.
+    var keyboard: (Bool) -> Void = { _ in }
+    /// Önizleme: ses bölümü açık çizilsin.
+    var startWithVoice = false
 
     @State private var copiedID: String?
+    @State private var voiceOpen = false
+    @State private var confirmFraud = false
+    @State private var actionNote: String?
     /// Dolandırıcı kartı açılınca birkaç kez kırmızı yanıp söner, sonra parlak kırmızı kalır.
     @State private var glow = false
 
@@ -28,7 +35,14 @@ struct CustomerCardView: View {
             reminders
             suggestions
             actions
-            dangerActions
+            quickActions
+            if let actionNote { Text(actionNote).font(.caption).foregroundStyle(.secondary).lineLimit(3) }
+            // Ses: ayrı pencere değil, kartın en altında açılır; kart aşağı doğru uzar (sahip).
+            if voiceOpen {
+                PaydaVoiceView(bridge: bridge, close: { setVoice(false) }, initialText: startWithVoice ? "[heyecanlı] Hallo Schatz, bin gleich da " : "",
+                               embedded: true, startWithTags: startWithVoice)
+                    .transition(.opacity)
+            }
         }
         .padding(14)
         .frame(width: 290, alignment: .leading)
@@ -46,6 +60,8 @@ struct CustomerCardView: View {
             withAnimation(.easeInOut(duration: 0.45)) { glow = true }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .onAppear { if startWithVoice { voiceOpen = true } }
+        .onChange(of: bridge.currentChat?.conversationKey) { confirmFraud = false; actionNote = nil }
         .background(GeometryReader { proxy in Color.clear.preference(key: CardSizeKey.self, value: proxy.size) })
         .onPreferenceChange(CardSizeKey.self) { size in MainActor.assumeIsolated { onResize(size) } }
     }
@@ -222,33 +238,67 @@ struct CustomerCardView: View {
                     .menuStyle(.borderedButton).menuIndicator(.hidden).controlSize(.small).fixedSize()
                     .help("Hatırlat — bildirim yalnız sana gelir")
             }
-            Button(action: openVoice) { Image(systemName: "waveform") }
+            Button { setVoice(!voiceOpen) } label: { Image(systemName: voiceOpen ? "waveform.circle.fill" : "waveform") }
                 .buttonStyle(.bordered).controlSize(.small)
-                .help("Sesli mesaj üret (hesabın sesiyle)")
+                .tint(voiceOpen ? .purple : nil)
+                .help("Sesli mesaj üret (hesabın sesiyle) — kartın altında açılır")
         }
     }
 
-    /// Engel / Dolandırıcı: simge değil, yazılı kırmızı düğme (sahip: "göremedim").
-    @ViewBuilder private var dangerActions: some View {
+    private func setVoice(_ open: Bool) {
+        withAnimation(.easeOut(duration: 0.15)) { voiceOpen = open }
+        keyboard(open)
+    }
+
+    /// Tek dokunuş: Dolandırıcı (kart içinde tek onay; çalışan geri alamaz) ve Cam istiyor. Engelle düğmesi yok —
+    /// Payda 5 kez almayanda kendisi ENGELLE uyarısı veriyor (sahip). Engeli kaldır yalnız engelli numarada.
+    @ViewBuilder private var quickActions: some View {
         if bridge.currentChat?.phone != nil {
             let card: PaydaCustomer? = { if case .found(let card) = bridge.customer { return card } else { return nil } }()
             HStack(spacing: 6) {
                 // Kart odak almayan pencerede durur: sistem düğmeleri orada griye döner. Renk elle çizilir.
                 if card?.fraud != true {
-                    Button { openBlock(.fraud) } label: { Label("Dolandırıcı", systemImage: "exclamationmark.shield.fill") }
-                        .buttonStyle(CardButtonStyle(color: .red, filled: true)).fixedSize()
-                        .help("Dolandırıcı olarak işaretle: numara tüm hesaplarda engellenir, kart kırmızı yanar")
+                    if confirmFraud {
+                        Button {
+                            Task {
+                                let phone = PaydaPhone.normalize(bridge.currentChat?.phone ?? "")
+                                _ = await bridge.setBlock(phone: phone, block: true, fraud: true, note: "")
+                                confirmFraud = false
+                                actionNote = bridge.message
+                            }
+                        } label: { Label("Evet, işaretle", systemImage: "exclamationmark.shield.fill") }
+                            .buttonStyle(CardButtonStyle(color: .red, filled: true)).fixedSize()
+                            .disabled(bridge.busy)
+                        Button("Vazgeç") { confirmFraud = false }
+                            .buttonStyle(CardButtonStyle(color: .secondary, filled: false)).fixedSize()
+                    } else {
+                        Button { confirmFraud = true } label: { Label("Dolandırıcı", systemImage: "exclamationmark.shield.fill") }
+                            .buttonStyle(CardButtonStyle(color: .red, filled: true)).fixedSize()
+                            .help("Dolandırıcı olarak işaretle: numara tüm hesaplarda engellenir, kart kırmızı yanar")
+                    }
                 }
-                if card?.blocked == true {
-                    Button { openBlock(.unblock) } label: { Label("Engeli kaldır", systemImage: "lock.open") }
-                        .buttonStyle(CardButtonStyle(color: .secondary, filled: false)).fixedSize()
-                        .help("Payda yalnız yönetici ya da ortağa izin verir")
-                } else {
-                    Button { openBlock(.block) } label: { Label("Engelle", systemImage: "hand.raised.fill") }
-                        .buttonStyle(CardButtonStyle(color: .red, filled: false)).fixedSize()
-                        .help("Numarayı tüm hesaplarda engelle")
+                if !confirmFraud {
+                    Button {
+                        Task {
+                            if bridge.account(for: bridge.currentChat) == nil { openForm(.cam); return }
+                            _ = await bridge.quickCam()
+                            actionNote = bridge.message
+                        }
+                    } label: { Label("Cam istiyor", systemImage: "video.slash") }
+                        .buttonStyle(CardButtonStyle(color: .purple, filled: false)).fixedSize()
+                        .disabled(bridge.busy)
+                        .help("Tek dokunuşla görüşme: Cam istiyor · banka Görmedi · liste Göstermedim · Almadı")
+                    if card?.blocked == true {
+                        Button { openBlock(.unblock) } label: { Image(systemName: "lock.open") }
+                            .buttonStyle(CardButtonStyle(color: .secondary, filled: false)).fixedSize()
+                            .help("Engeli kaldır — Payda yalnız yönetici ya da ortağa izin verir")
+                    }
                 }
                 Spacer(minLength: 0)
+            }
+            if confirmFraud {
+                Text("Numara TÜM hesaplarda engellenir ve kart kırmızı yanar. Kaldırmayı yalnız yönetici/ortak yapabilir.")
+                    .font(.caption2).foregroundStyle(.red)
             }
         }
     }
@@ -309,6 +359,6 @@ private struct CardSizeKey: PreferenceKey {
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
 }
 
-enum PaydaFormMode { case sale, touch }
+enum PaydaFormMode { case sale, touch, cam }
 
 enum PaydaBlockMode { case block, fraud, unblock }

@@ -97,3 +97,47 @@ public sealed record ReleaseUpdate(string Version, string AssetName, Uri Downloa
         return numbers;
     }
 }
+
+/// <summary>
+/// Payda'daki "Duygu ekle" etiketleri (Mac: GozcuCore/Payda/PaydaVoiceTags.swift — aynı tablo). Metne Türkçe girer
+/// ([heyecanlı]), gönderirken İngilizcesine çevrilir ([excited]); bilinmeyen etiket olduğu gibi gider.
+/// </summary>
+public static class PaydaVoiceTags
+{
+    public sealed record Group(string Title, IReadOnlyList<string> Tags);
+
+    static readonly (string Title, (string Tr, string En)[] Pairs)[] Table =
+    [
+        ("Duygu", [("heyecanlı", "excited"), ("mutlu", "happy"), ("üzgün", "sad"), ("kızgın", "angry"), ("şakacı", "playful"),
+                   ("yorgun", "tired"), ("sıkılmış", "bored"), ("meraklı", "curious"), ("alaycı", "sarcastic"), ("tehditkâr", "menacing"),
+                   ("zayıf", "weak"), ("şaşkın", "surprised")]),
+        ("Sesler", [("güler", "laughing"), ("kıkırdar", "chuckling"), ("iç çeker", "sighing"), ("öksürür", "coughing"),
+                    ("boğazını temizler", "clears throat"), ("burnunu çeker", "sniffling"), ("esner", "yawning"), ("nefes nefese", "panting"),
+                    ("şaşırıp nefes alır", "gasping"), ("küçümser", "scoffing"), ("mırıldanır", "humming"), ("sert nefes verir", "sharp exhale")]),
+        ("Söyleyiş", [("fısıldar", "whispering"), ("bağırır", "shouting"), ("yumuşakça", "softly"), ("yavaşça", "slowly"),
+                      ("hızlıca", "quickly"), ("şarkı söyler", "singing"), ("duraksar", "pause"), ("sesi titrer", "voice breaking")]),
+    ];
+
+    static readonly System.Globalization.CultureInfo Tr = System.Globalization.CultureInfo.GetCultureInfo("tr-TR");
+
+    public static List<Group> Groups(string search = "")
+    {
+        var needle = (search ?? "").Trim().ToLower(Tr);
+        return Table.Select(g => new Group(g.Title, g.Pairs.Select(p => p.Tr).Where(t => needle.Length == 0 || t.ToLower(Tr).Contains(needle)).ToList()))
+            .Where(g => g.Tags.Count > 0).ToList();
+    }
+
+    public static string Translate(string text)
+    {
+        var map = Table.SelectMany(g => g.Pairs).ToDictionary(p => p.Tr.ToLower(Tr), p => p.En);
+        return System.Text.RegularExpressions.Regex.Replace(text ?? "", @"\[([^\]\n]{1,40})\]",
+            m => map.TryGetValue(m.Groups[1].Value.Trim().ToLower(Tr), out var en) ? "[" + en + "]" : m.Value);
+    }
+
+    public static string Append(string tag, string text)
+    {
+        text ??= "";
+        var space = !(text.Length == 0 || text.EndsWith(' ') || text.EndsWith('\n'));
+        return text + (space ? " " : "") + "[" + tag + "] ";
+    }
+}

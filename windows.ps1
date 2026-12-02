@@ -22,7 +22,10 @@
     if ("sha256:$hash" -ne ([string]$asset.digest).ToLowerInvariant()) { Remove-Item $file -Force; throw 'Indirilen dosya bozuk (SHA-256 tutmadi); kurulmadi.' }
   }
   Write-Host 'Kuruluyor...'
-  $p = Start-Process -FilePath $file -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RELAUNCH=1' -Wait -PassThru
+  # -Wait kullanilmaz: kurulumun yeniden actigi Gozcu'yu da bekler ve hic bitmez. Yalniz kurulumun kendisi beklenir.
+  $p = Start-Process -FilePath $file -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RELAUNCH=1' -PassThru
+  $null = $p.Handle
+  $p.WaitForExit()
   Remove-Item $file -Force -ErrorAction SilentlyContinue
   if ($p.ExitCode -ne 0) { throw "Kurulum basarisiz (kod $($p.ExitCode))." }
   Write-Host "Gozcu $ver kuruldu. Saatin yanindaki simgeden acilir; Windows oturumu acilinca kendiliginden baslar."

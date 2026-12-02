@@ -9,6 +9,8 @@ struct PaydaFormView: View {
     let close: () -> Void
     /// Yalnız önizleme: forma baştan tutar yazılmış gibi açar.
     var initialAmount = ""
+    /// Karttaki "Cam istiyor" hesabı bilinmeden basıldı: form Cam istiyor seçili açılır, yalnız hesap seçilir.
+    var initialCam = false
 
     @State private var draft: SaleDraft?
     @State private var phone = ""
@@ -241,6 +243,10 @@ struct PaydaFormView: View {
         if let amount = draft.amount?.value { want = "\(draft.category.map { $0.value + " · " } ?? "")\(amount) \(draft.currency?.value ?? "")" }
         bankSeen = draft.bank?.value ?? "yok"
         if !initialAmount.isEmpty { amountText = initialAmount }
+        if initialCam, let cam = bridge.touchOptions.first(where: { PaydaCategories.meansNothingShown(code: $0.code) }) {
+            wantCode = cam.id
+            amountText = ""
+        }
         applyCamRule()
     }
 
