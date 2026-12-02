@@ -136,11 +136,6 @@ struct AccessView: View {
     }
 
     @ViewBuilder private func actions(_ target: AccessTarget, _ live: AccessTargetStatus?) -> some View {
-        if target.kind == "roblox", controller.status?.installed == true {
-            Button("Roblox’u güncelle") { controller.updateRoblox() }
-                .disabled(controller.busy || !controller.helperAvailable || live?.running == true)
-                .help("Roblox kapalıyken resmî güncellemeyi Engelsiz Erişim üzerinden indirip kurar.")
-        }
         if !controller.helperOutdated, let live, live.installed {
             if live.running && (live.needsRestart || !live.proxied) {
                 Button("Yeniden başlat") { controller.relaunch(target) }.disabled(controller.busy)

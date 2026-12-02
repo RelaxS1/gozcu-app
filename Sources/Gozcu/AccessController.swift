@@ -231,20 +231,7 @@ final class AccessController: ObservableObject {
     }
 
     func launch(_ target: AccessTarget) {
-        let launch = ["launch", target.bundleID]
-        if target.kind == "roblox", liveStatus(for: target)?.running == false {
-            guard !busy, helperAvailable else { return }
-            message = "Roblox sürümü denetleniyor…"
-            run([["update-roblox"], launch], success: "Roblox korumalı olarak açılıyor…")
-        } else {
-            run([launch], success: "\(target.name) korumalı olarak açılıyor…")
-        }
-    }
-
-    func updateRoblox() {
-        guard !busy, helperAvailable else { return }
-        message = "Roblox güncellemesi denetleniyor…"
-        run([["update-roblox"]], success: nil)
+        run([["launch", target.bundleID]], success: "\(target.name) korumalı olarak açılıyor…")
     }
 
     func relaunch(_ target: AccessTarget) {
@@ -279,20 +266,14 @@ final class AccessController: ObservableObject {
 
     // MARK: - Komut çalıştırma
 
-    private func run(_ commands: [[String]], success: String?, completion: ((Bool) -> Void)? = nil) {
+    private func run(_ commands: [[String]], success: String, completion: ((Bool) -> Void)? = nil) {
         guard !busy, helperAvailable else { return }
         busy = true
         let path = helper.path
         workQueue.async { [weak self] in
             var outcome = ShellResult(status: 0)
             for arguments in commands {
-                let timeout: Double
-                switch arguments.first {
-                case "update-roblox": timeout = 600
-                case "apply-update": timeout = 180
-                default: timeout = 40
-                }
-                outcome = Shell.run(path, arguments, timeout: timeout)
+                outcome = Shell.run(path, arguments, timeout: arguments.first == "apply-update" ? 180 : 40)
                 if !outcome.ok { break }
             }
             let ok = outcome.ok
@@ -300,8 +281,7 @@ final class AccessController: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.busy = false
-                self.message = ok ? (success ?? outcome.out.trimmingCharacters(in: .whitespacesAndNewlines))
-                    : (error.isEmpty ? "İşlem tamamlanamadı. Erişim yardımcısını denetle." : error)
+                self.message = ok ? success : (error.isEmpty ? "İşlem tamamlanamadı. Erişim yardımcısını denetle." : error)
                 completion?(ok)
                 self.refresh()
             }
