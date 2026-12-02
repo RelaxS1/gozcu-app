@@ -1,18 +1,20 @@
 import AppKit
 import CryptoKit
 import GozcuCore
+import SwiftUI
 
 /// Yeni sürüm uyarısı: açılıştan 20 sn sonra ve 6 saatte bir GitHub'daki son sürüme bakar. Yeni Mac paketi varsa
 /// bildirim gösterir; "Güncelle" paketi indirir, SHA-256 ve imzayı (kurulu Gözcü ile AYNI imza) doğrular, uygulamayı
 /// kapatıp yenisini yerine koyar ve yeniden açar. Ağa yalnız bu sorgu ve indirme için çıkar.
 @MainActor
-final class Updater {
+final class Updater: ObservableObject {
     static let shared = Updater()
     static let assetPrefix = "Gozcu-Mac-"
     static let assetSuffix = ".zip"
 
-    private(set) var available: ReleaseUpdate?
-    private(set) var busy = false
+    /// Arayüz (kart, ana pencere) bunu izler: yeni sürüm varken turuncu "Güncelle" düğmesi görünür.
+    @Published private(set) var available: ReleaseUpdate?
+    @Published private(set) var busy = false
     var onChange: (() -> Void)?
     /// Bildirim gönderici (Payda köprüsünün bildirimi; izin bir kez sorulur).
     var notify: ((_ id: String, _ title: String, _ body: String) -> Void)?
@@ -104,6 +106,24 @@ final class Updater {
             return nil
         } catch {
             return "Güncelleme başarısız: \(error.localizedDescription)"
+        }
+    }
+
+    /// Yalnız `--payda-form-onizleme`: düğmenin çizimi için sahte "yeni sürüm" (ağ yok, kurulmaz).
+    func showPreviewUpdate(version: String) {
+        available = ReleaseUpdate(version: version, assetName: "\(Self.assetPrefix)\(version)\(Self.assetSuffix)",
+                                  downloadURL: URL(string: "https://github.com/\(ReleaseUpdate.repository)")!, sha256: nil)
+    }
+
+    /// Görünür düğmeden: güncelle, olmazsa nedenini pencerede söyle.
+    func installFromButton() {
+        Task {
+            guard let problem = await install() else { return }
+            let alert = NSAlert()
+            alert.messageText = "Güncellenemedi"
+            alert.informativeText = problem
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
         }
     }
 

@@ -44,6 +44,9 @@ public sealed class CardWindow : Window
     public Action<CardPlacement>? PlacementChanged { get; set; }
     /// <summary>Kartın üstündeki ×: kart bu sohbet için gizlenir.</summary>
     public Action? HideRequested { get; set; }
+    /// <summary>Yeni sürüm (sürüm, kuruluyor mu); varsa kartın sol üstünde turuncu "Güncelle" düğmesi görünür.</summary>
+    public Func<(string Version, bool Busy)?>? UpdateAvailable { get; set; }
+    public Action? InstallUpdate { get; set; }
     public bool PreviewMode { get; set; }
     /// <summary>Kartın gölgesi için pencerenin kenarındaki saydam pay (DIP); yerleşimde görünen kart esas alınır.</summary>
     const double ShadowInset = 8;
@@ -315,6 +318,17 @@ public sealed class CardWindow : Window
         close.Cursor = Cursors.Arrow;
         close.HorizontalAlignment = HorizontalAlignment.Right;
         grid.Children.Add(close);
+        if (UpdateAvailable?.Invoke() is { } update)
+        {
+            var label = Ui.Text(update.Busy ? "Güncelleniyor…" : "⬆ Güncelle", 11, FontWeights.SemiBold, Brushes.White);
+            var button = Ui.Button(label, () => InstallUpdate?.Invoke(), tint: Ui.Orange, small: true,
+                tip: $"Gözcü {update.Version} yayımlandı. Tıkla: indirir, doğrular, kurar ve yeniden açar (birkaç saniye).");
+            button.Padding = new Thickness(7, 1, 7, 2);
+            button.HorizontalAlignment = HorizontalAlignment.Left;
+            button.Cursor = Cursors.Arrow;
+            button.IsEnabled = !update.Busy;
+            grid.Children.Add(button);
+        }
         return grid;
     }
 

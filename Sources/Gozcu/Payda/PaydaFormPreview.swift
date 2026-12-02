@@ -62,8 +62,14 @@ enum PaydaFormPreview {
             ("ses", AnyView(PaydaVoiceView(bridge: bridge, close: {}, initialText: "Hallo Schatz, ich bin in fünf Minuten wieder da 😘"))),
             ("hatirlatma", AnyView(PaydaReminderView(bridge: bridge, close: {}))),
             ("aktar", AnyView(PaydaSnippetImportView(bridge: bridge, replies: replies, scrolls: false, close: {}).padding(20).frame(width: 620))),
+            // Yeni sürüm varken: kartın üstünde turuncu "Güncelle" (son çizilir; öncekiler düğmesiz kalsın).
+            ("kart-guncelleme", AnyView(CustomerCardView(bridge: bridge, openForm: { _ in })
+                .background(VisualEffectBackground(material: .hudWindow))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)))),
+            ("kenar-guncelleme", AnyView(UpdateButton().padding(12).frame(width: 230))),
         ]
         for (name, content) in views {
+            if name == "kart-guncelleme" { Updater.shared.showPreviewUpdate(version: "9.9.9") }
             let view = content.environment(\.colorScheme, .dark).background(Color(nsColor: .windowBackgroundColor))
             let host = NSHostingView(rootView: view)
             host.appearance = NSAppearance(named: .darkAqua)

@@ -12,6 +12,7 @@ struct HubSidebar: View {
                 .padding(.top, 44)
                 .padding(.bottom, 18)
                 .padding(.horizontal, 6)
+            UpdateButton().padding(.bottom, 10)
             row(.home)
             Text("ARAÇLAR")
                 .font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)

@@ -72,6 +72,8 @@ public sealed class Shell : IDisposable, IShellHost
             Placement = Settings.CardPlacement ?? CardPlacement.Standard,
             PlacementChanged = placement => { Settings.CardPlacement = placement; Settings.Save(); },
             HideRequested = HideCard,
+            UpdateAvailable = () => Updater.Available is { } u ? (u.Version, Updater.Busy) : null,
+            InstallUpdate = InstallUpdate,
         };
         Service.ChatChanged += UpdateCard;
         Service.Changed += () => ui.BeginInvoke(UpdateCard);
@@ -110,7 +112,8 @@ public sealed class Shell : IDisposable, IShellHost
 
     void StartUpdateChecks()
     {
-        Updater.Changed += () => ui.BeginInvoke(() => main?.RenderGeneral());
+        // Sahip: yeni sürüm gelince kartta ve ana pencerede turuncu "Güncelle" düğmesi görünür (balon kaybolup gidiyordu).
+        Updater.Changed += () => ui.BeginInvoke(() => { main?.RenderGeneral(); main?.RenderUpdate(); card.Render(); });
         async void Check()
         {
             await Updater.CheckAsync();

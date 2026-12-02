@@ -481,6 +481,10 @@ public static class SelfTest
         voiceCard.ToggleVoice(tagsOpen: true, initialText: "[heyecanlı] Hallo Schatz, bin gleich da ");
         await Shot("kart-ses", voiceCard);
         voiceCard.Close();
+        var updateCard = new CardWindow(PreviewService(false)) { PreviewMode = true, Left = 1040, Top = 40, UpdateAvailable = () => ("9.9.9", false) };
+        updateCard.Render();
+        await Shot("kart-guncelleme", updateCard);
+        updateCard.Close();
         var confirmCard = new CardWindow(PreviewService(false, "")) { PreviewMode = true, Left = 1040, Top = 40 };
         confirmCard.ShowFraudConfirm();
         await Shot("kart-dolandirici-onay", confirmCard);

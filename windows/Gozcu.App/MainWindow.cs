@@ -79,6 +79,8 @@ public sealed class MainWindow : Window
     readonly IShellHost shell;
     readonly TabControl tabs = new();
     readonly ContentControl paydaHost = new(), repliesHost = new(), sentenceHost = new(), generalHost = new();
+    /// <summary>Sekmelerin üstünde: yeni sürüm varken turuncu "Güncelle" şeridi.</summary>
+    readonly ContentControl updateHost = new();
 
     public MainWindow(PaydaService service, RepliesStore replies, IShellHost shell)
     {
@@ -97,7 +99,11 @@ public sealed class MainWindow : Window
         tabs.Items.Add(new TabItem { Header = "Noktalama düzeltici", Content = Scroll(sentenceHost) });
         tabs.Items.Add(new TabItem { Header = "Genel", Content = Scroll(generalHost) });
         tabs.Margin = new Thickness(12, 8, 12, 12);
-        Content = tabs;
+        var root = new DockPanel();
+        DockPanel.SetDock(updateHost, Dock.Top);
+        root.Children.Add(updateHost);
+        root.Children.Add(tabs);
+        Content = root;
         service.Changed += () => Dispatcher.BeginInvoke(() => { if (IsVisible && !IsKeyboardFocusWithin) RenderPayda(); });
         replies.Changed += () => Dispatcher.BeginInvoke(RenderReplies);
         Activated += (_, _) => { RenderPayda(); RenderGeneral(); };
@@ -105,9 +111,27 @@ public sealed class MainWindow : Window
         RenderReplies();
         RenderSentence();
         RenderGeneral();
+        RenderUpdate();
     }
 
     public void ShowTab(int index) => tabs.SelectedIndex = index;
+
+    /// <summary>Sahip: güncelleme gelince görünür uyarı düğmesi (balon kaybolup gidiyordu).</summary>
+    public void RenderUpdate()
+    {
+        var updater = shell.Updater;
+        if (updater.Available is not { } update) { updateHost.Content = null; return; }
+        var text = Ui.Text($"Gözcü {update.Version} hazır — kurulu sürüm {Updater.CurrentVersion}", 13, FontWeights.SemiBold, Brushes.White);
+        var button = Ui.Button(Ui.Text(updater.Busy ? "Güncelleniyor…" : "Güncelle", 13, FontWeights.Bold, Ui.Orange), () => shell.InstallUpdate(), small: true);
+        button.Background = Brushes.White;
+        button.BorderBrush = Brushes.White;
+        button.IsEnabled = !updater.Busy;
+        var row = new DockPanel();
+        DockPanel.SetDock(button, Dock.Right);
+        row.Children.Add(button);
+        row.Children.Add(text);
+        updateHost.Content = new Border { Background = Ui.Orange, CornerRadius = new CornerRadius(9), Padding = new Thickness(14, 8, 10, 8), Margin = new Thickness(12, 10, 12, 0), Child = row };
+    }
 
     static ScrollViewer Scroll(UIElement content) => new()
     {

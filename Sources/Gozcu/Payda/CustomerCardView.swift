@@ -84,6 +84,8 @@ struct CustomerCardView: View {
                     .onChanged { _ in drag(false) }
                     .onEnded { _ in drag(true) })
                 .help("Sürükleyerek taşı; ekran köşesine yaklaştırınca oraya oturur. Yeri hatırlanır.")
+            // Yeni sürüm varken solda turuncu "Güncelle" (sürükleme alanının ÜSTÜNDE ki tıklama ona gitsin).
+            HStack { UpdateButton(compact: true); Spacer(minLength: 0) }
             Button(action: hide) {
                 Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
                     .frame(width: 18, height: 18)
