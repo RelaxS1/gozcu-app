@@ -73,7 +73,8 @@ public sealed class CardWindow : Window
         };
         Content = shell;
         // Boyu değişince (ses bölümü, başka müşteri) kart bağlı olduğu köşede kalır: "yer değiştirip durmaz".
-        SizeChanged += (_, _) => Place();
+        // Win32 pencere boyutu SizeChanged'den SONRA uygulanır: yerleşim düzen bitince, içeriğin kendi boyutuyla yapılır.
+        SizeChanged += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(Place));
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(Place);
         service.Changed += () => Dispatcher.BeginInvoke(Render);
         service.ChatChanged += () => Dispatcher.BeginInvoke(() => { CloseVoice(); open = Drawer.None; confirmFraud = false; Render(); });
@@ -93,15 +94,17 @@ public sealed class CardWindow : Window
     /// </summary>
     public void Place()
     {
-        if (PreviewMode || !IsVisible) return;
+        if (PreviewMode || !IsVisible || ActualWidth <= 0 || ActualHeight <= 0) return;
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero || !Native.GetWindowRect(hwnd, out var rect)) return;
         var screen = System.Windows.Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == Placement.Screen)
             ?? System.Windows.Forms.Screen.PrimaryScreen;
         if (screen is null) return;
         var area = screen.WorkingArea;
-        var inset = ShadowInset * Native.GetDpiForWindow(hwnd) / 96.0;
-        double width = rect.Right - rect.Left - 2 * inset, height = rect.Bottom - rect.Top - 2 * inset;
+        var scale = Native.GetDpiForWindow(hwnd) / 96.0;
+        var inset = ShadowInset * scale;
+        // Boyut içerikten (WPF), konum Win32'den: Win32 boyutu henüz eskiyse bile kart doğru köşeye oturur.
+        double width = ActualWidth * scale - 2 * inset, height = ActualHeight * scale - 2 * inset;
         var (x, y) = Placement.Origin(width, height, area.Width, area.Height);
         int left = (int)Math.Round(area.Left + x - inset), top = (int)Math.Round(area.Top + y - inset);
         if (left == rect.Left && top == rect.Top) return;
