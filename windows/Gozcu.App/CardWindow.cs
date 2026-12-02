@@ -226,21 +226,22 @@ public sealed class CardWindow : Window
         if (service.CurrentChat?.Phone is null) return null;
         var card = service.CustomerState == CustomerState.Found ? service.Customer : null;
         var row = new WrapPanel();
-        Button Quick(string icon, string title, string code, Func<Task<bool>> submit)
+        Button Quick(string icon, string title, string code, Brush color, Func<Task<bool>> submit)
         {
             var button = Ui.Button($"{icon} {title}", async () =>
             {
                 if (service.AccountFor(service.CurrentChat) is null) { OpenWantForm?.Invoke(code); return; }
                 await submit();
             }, small: true, tip: $"Tek dokunuşla görüşme: {title} · banka Görmedi · liste Göstermedim · Almadı");
-            button.Foreground = Ui.Purple;
-            button.BorderBrush = Ui.Purple;
+            button.Foreground = color;
+            button.BorderBrush = color;
             button.IsEnabled = !service.Busy;
             button.Margin = new Thickness(0, 0, 6, 6);
             return button;
         }
-        row.Children.Add(Quick("🎥", "Cam istiyor", "goruntulu", service.QuickCamAsync));
-        row.Children.Add(Quick("👥", "Buluşma istiyor", "bulusma", service.QuickMeetAsync));
+        // Sahip: ikisi farklı renk; Buluşma kırmızı değil ama "kötü" görünen bir renk → turuncu.
+        row.Children.Add(Quick("🎥", "Cam istiyor", "goruntulu", Ui.Purple, service.QuickCamAsync));
+        row.Children.Add(Quick("👥", "Buluşma istiyor", "bulusma", Ui.Orange, service.QuickMeetAsync));
         if (card is { Blocked: true })
         {
             var unblock = Ui.Button("Engeli kaldır", () => OpenBlock?.Invoke(BlockMode.Unblock), small: true, tip: "Payda yalnız yönetici ya da ortağa izin verir");

@@ -312,7 +312,8 @@ struct CustomerCardView: View {
     }
 
     /// Hesap eşlenmemişse kaydetmez: form o talep seçili açılır (yalnız hesap seçilir).
-    private func quickTouchButton(_ title: String, symbol: String, mode: PaydaFormMode, _ submit: @escaping () async -> Bool) -> some View {
+    private func quickTouchButton(_ title: String, symbol: String, color: Color, mode: PaydaFormMode,
+                                  _ submit: @escaping () async -> Bool) -> some View {
         Button {
             Task {
                 if bridge.account(for: bridge.currentChat) == nil { openForm(mode); return }
@@ -320,7 +321,7 @@ struct CustomerCardView: View {
                 actionNote = bridge.message
             }
         } label: { Label(title, systemImage: symbol) }
-            .buttonStyle(CardButtonStyle(color: .purple, filled: false)).fixedSize()
+            .buttonStyle(CardButtonStyle(color: color, filled: false)).fixedSize()
             .disabled(bridge.busy)
             .help("Tek dokunuşla görüşme: \(title) · banka Görmedi · liste Göstermedim · Almadı")
     }
@@ -338,8 +339,9 @@ struct CustomerCardView: View {
             let card: PaydaCustomer? = { if case .found(let card) = bridge.customer { return card } else { return nil } }()
             FlowLayout(spacing: 6) {
                 // Kart odak almayan pencerede durur: sistem düğmeleri orada griye döner. Renk elle çizilir.
-                quickTouchButton("Cam istiyor", symbol: "video.slash", mode: .cam) { await bridge.quickCam() }
-                quickTouchButton("Buluşma istiyor", symbol: "person.2", mode: .meet) { await bridge.quickMeet() }
+                // Sahip: ikisi farklı renk; Buluşma kırmızı değil ama "kötü" görünen bir renk → turuncu.
+                quickTouchButton("Cam istiyor", symbol: "video.slash", color: .purple, mode: .cam) { await bridge.quickCam() }
+                quickTouchButton("Buluşma istiyor", symbol: "person.2", color: .orange, mode: .meet) { await bridge.quickMeet() }
                 if card?.blocked == true {
                     Button { openBlock(.unblock) } label: { Label("Engeli kaldır", systemImage: "lock.open") }
                         .buttonStyle(CardButtonStyle(color: .secondary, filled: false)).fixedSize()
