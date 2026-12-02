@@ -1,0 +1,304 @@
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Gozcu.Core;
+using WinForms = System.Windows.Forms;
+
+namespace Gozcu.App;
+
+/// <summary>
+/// Uygulamanın gövdesi: bildirim alanı simgesi, sohbet izleyici (arka plan iş parçacığı + UI Automation), klavye kancası,
+/// müşteri kartı ve pencereler.
+/// </summary>
+public sealed class Shell : IDisposable, IShellHost
+{
+    readonly Application app;
+    readonly Dispatcher ui;
+    public AppSettings Settings { get; }
+    public PaydaService Service { get; }
+    public RepliesStore Replies { get; }
+    readonly KeyboardWatcher keyboard;
+    readonly CardWindow card;
+    MainWindow? main;
+    Window? dialog;
+    IntPtr returnTo;
+    WinForms.NotifyIcon? tray;
+    Thread? watcher;
+    volatile bool stopping;
+    public bool Exiting { get; private set; }
+    public Updater Updater { get; } = new();
+    DispatcherTimer? updateTimer;
+    /// <summary>Son balon güncelleme uyarısıysa tıklamak güncellemeyi başlatır.</summary>
+    bool balloonIsUpdate;
+    /// <summary>Görülen sohbet pencereleri (hesap eşleme listesi): MapKey → etiket.</summary>
+    public Dictionary<string, string> SeenWindows { get; } = new();
+
+    public Shell(Application app, bool startHidden)
+    {
+        this.app = app;
+        ui = app.Dispatcher;
+        Settings = AppSettings.Load();
+        Service = new PaydaService(Settings, ui, new DpapiSessionStore());
+        Replies = new RepliesStore(AppPaths.Replies);
+        keyboard = new KeyboardWatcher(ui);
+        keyboard.Update(Replies.Library.ActiveReplies);
+        Replies.Changed += () => keyboard.Update(Replies.Library.ActiveReplies);
+        keyboard.Typed += (text, hwnd) => Service.OnTyped(text, hwnd);
+        keyboard.Matched += async (match, hwnd) =>
+        {
+            var reply = Replies.Library.Replies.FirstOrDefault(r => r.Id == match.ReplyId);
+            if (reply is not null) Service.OnReplyUsed(reply, hwnd);
+            await Expander.ExpandAsync(match, keyboard);
+        };
+        keyboard.Install();
+
+        card = new CardWindow(Service)
+        {
+            OpenForm = () => OpenDialog("Payda — kayıt", new FormContent(Service, CloseDialog), 760),
+            OpenVoice = OpenVoice,
+            OpenReminder = () => OpenDialog("Hatırlatma", ReminderContent.Build(Service, CloseDialog), 480),
+            OpenImport = () => OpenDialog("Hazır Yanıtlar’a ekle", new ImportContent(Service, Replies, CloseDialog), 680),
+            OpenBlock = mode => OpenDialog("Payda", BlockContent.Build(Service, mode, CloseDialog), 480),
+            Moved = () => { Settings.CardLeft = card!.Left; Settings.CardTop = card.Top; Settings.Save(); },
+        };
+        Service.ChatChanged += UpdateCard;
+        Service.Changed += () => ui.BeginInvoke(UpdateCard);
+        Service.Notify = (title, body, _) => ui.BeginInvoke(() => Balloon(title, body));
+
+        CreateTray();
+        Service.Start();
+        StartWatcher();
+        if (!Settings.FirstRunDone)
+        {
+            Settings.FirstRunDone = true;
+            Settings.Save();
+            try { if (!Autostart.IsEnabled) Autostart.Set(true); } catch (Exception e) { Log.Write("başlangıç kaydı: " + e.Message); }
+            ShowMain();
+            tray?.ShowBalloonTip(6000, "Gözcü çalışıyor", "Saatin yanındaki simgeden açılır. Payda’ya giriş yapınca sohbet açıkken müşteri kartı görünür.", WinForms.ToolTipIcon.Info);
+        }
+        else if (!startHidden) ShowMain();
+        if (Settings.LastRunVersion is { } last && ReleaseUpdate.IsNewer(Updater.CurrentVersion, last))
+            Balloon("Gözcü güncellendi", $"Sürüm {Updater.CurrentVersion} çalışıyor.");
+        if (Settings.LastRunVersion != Updater.CurrentVersion) { Settings.LastRunVersion = Updater.CurrentVersion; Settings.Save(); }
+        StartUpdateChecks();
+        Log.Write("Gözcü başladı " + Updater.CurrentVersion);
+    }
+
+    void Balloon(string title, string body, bool update = false)
+    {
+        balloonIsUpdate = update;
+        tray?.ShowBalloonTip(8000, title, body, WinForms.ToolTipIcon.Info);
+    }
+
+    // ---------- Güncelleme ----------
+
+    void StartUpdateChecks()
+    {
+        Updater.Changed += () => ui.BeginInvoke(() => main?.RenderGeneral());
+        async void Check()
+        {
+            await Updater.CheckAsync();
+            if (Updater.Available is { } u && Settings.NotifiedUpdate != u.Version)
+            {
+                Settings.NotifiedUpdate = u.Version;
+                Settings.Save();
+                Balloon($"Gözcü {u.Version} hazır", "Güncellemek için bu bildirime tıkla (ya da saatin yanındaki Gözcü simgesi → Güncelle).", update: true);
+            }
+        }
+        var first = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+        first.Tick += (_, _) => { first.Stop(); Check(); };
+        first.Start();
+        updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
+        updateTimer.Tick += (_, _) => Check();
+        updateTimer.Start();
+    }
+
+    public async void InstallUpdate()
+    {
+        if (await Updater.InstallAsync(Exit) is { } problem)
+            System.Windows.MessageBox.Show(problem, "Gözcü — güncelleme", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    void CreateTray()
+    {
+        using var stream = typeof(Shell).Assembly.GetManifestResourceStream("gozcu.ico");
+        tray = new WinForms.NotifyIcon
+        {
+            Icon = stream is null ? System.Drawing.SystemIcons.Application : new System.Drawing.Icon(stream, new System.Drawing.Size(16, 16)),
+            Text = "Gözcü",
+            Visible = true,
+        };
+        var menu = new WinForms.ContextMenuStrip();
+        var updateItem = new WinForms.ToolStripMenuItem("Güncelle") { Visible = false, Font = new System.Drawing.Font(WinForms.Control.DefaultFont, System.Drawing.FontStyle.Bold) };
+        updateItem.Click += (_, _) => InstallUpdate();
+        menu.Items.Add(updateItem);
+        menu.Items.Add("Gözcü’yü aç", null, (_, _) => ShowMain());
+        var cardItem = new WinForms.ToolStripMenuItem("Müşteri kartı") { CheckOnClick = true, Checked = Settings.ShowCustomerCard };
+        cardItem.CheckedChanged += (_, _) => { Settings.ShowCustomerCard = cardItem.Checked; Settings.Save(); UpdateCard(); };
+        menu.Items.Add(cardItem);
+        var expandItem = new WinForms.ToolStripMenuItem("Hazır Yanıtlar (kısayollar)") { CheckOnClick = true, Checked = Replies.Library.ExpansionEnabled };
+        expandItem.CheckedChanged += (_, _) => { Replies.Library.ExpansionEnabled = expandItem.Checked; Replies.Save(); };
+        menu.Items.Add(expandItem);
+        menu.Items.Add(new WinForms.ToolStripSeparator());
+        var startItem = new WinForms.ToolStripMenuItem("Oturum açılınca başlat") { CheckOnClick = true, Checked = Autostart.IsEnabled };
+        startItem.CheckedChanged += (_, _) => { try { Autostart.Set(startItem.Checked); } catch (Exception e) { Log.Write("başlangıç: " + e.Message); } };
+        menu.Items.Add(startItem);
+        menu.Items.Add("Güncellemeleri denetle", null, async (_, _) =>
+        {
+            var result = await Updater.CheckAsync();
+            Balloon("Gözcü", Updater.Available is { } u ? $"Gözcü {u.Version} hazır — güncellemek için tıkla." : result, update: Updater.Available is not null);
+        });
+        menu.Items.Add(new WinForms.ToolStripSeparator());
+        menu.Items.Add("Çıkış", null, (_, _) => Exit());
+        menu.Opening += (_, _) =>
+        {
+            updateItem.Visible = Updater.Available is not null;
+            updateItem.Text = Updater.Busy ? "Güncelleniyor…" : $"Gözcü {Updater.Available?.Version} sürümüne güncelle";
+            cardItem.Checked = Settings.ShowCustomerCard;
+            expandItem.Checked = Replies.Library.ExpansionEnabled;
+            startItem.Checked = Autostart.IsEnabled;
+        };
+        tray.ContextMenuStrip = menu;
+        tray.MouseClick += (_, e) => { if (e.Button == WinForms.MouseButtons.Left) ShowMain(); };
+        tray.BalloonTipClicked += (_, _) =>
+        {
+            if (balloonIsUpdate && Updater.Available is not null) { InstallUpdate(); return; }
+            ShowMain(); main?.ShowTab(0);
+        };
+    }
+
+    public void ShowMain()
+    {
+        main ??= new MainWindow(Service, Replies, this);
+        main.Show();
+        if (main.WindowState == WindowState.Minimized) main.WindowState = WindowState.Normal;
+        main.Activate();
+    }
+
+    // ---------- Sohbet izleyici ----------
+
+    void StartWatcher()
+    {
+        var own = (uint)Environment.ProcessId;
+        watcher = new Thread(() =>
+        {
+            while (!stopping)
+            {
+                try
+                {
+                    var foreground = Native.GetForegroundWindow();
+                    if (foreground != IntPtr.Zero && Native.ProcessId(foreground) != own)
+                    {
+                        var chat = ChatReader.ChatApp(foreground) is null ? null : ChatReader.Read(foreground);
+                        ui.BeginInvoke(() =>
+                        {
+                            if (chat is not null) SeenWindows[chat.MapKey] = chat.AccountKey.Length > 0 ? $"{chat.AppName} · {chat.AccountKey}" : chat.AppName;
+                            Service.OnChat(chat);
+                        });
+                    }
+                }
+                catch (Exception e) { Log.Write("izleyici: " + e.GetType().Name); }
+                Thread.Sleep(1000);
+            }
+        }) { IsBackground = true, Name = "Gözcü sohbet izleyici" };
+        watcher.SetApartmentState(ApartmentState.MTA);
+        watcher.Start();
+    }
+
+    public void UpdateCard()
+    {
+        var show = Settings.ShowCustomerCard && Service.IsReady && Service.CurrentChat is not null;
+        if (!show) { if (card.IsVisible) card.Hide(); return; }
+        if (!card.IsVisible)
+        {
+            var area = SystemParameters.WorkArea;
+            card.Left = Settings.CardLeft is { } left && left > SystemParameters.VirtualScreenLeft - 50 && left < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 100
+                ? left : area.Right - 320;
+            card.Top = Settings.CardTop is { } top && top > SystemParameters.VirtualScreenTop - 20 && top < SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 100
+                ? top : area.Top + 12;
+            card.Show();
+        }
+    }
+
+    // ---------- Pencereler ----------
+
+    void OpenDialog(string title, UIElement content, double width)
+    {
+        var foreground = Native.GetForegroundWindow();
+        if (Native.ProcessId(foreground) != (uint)Environment.ProcessId) returnTo = foreground;
+        dialog?.Close();
+        dialog = Ui.Dialog(title, content, width);
+        dialog.Closed += (_, _) => dialog = null;
+        dialog.Show();
+        dialog.Activate();
+    }
+
+    void CloseDialog()
+    {
+        dialog?.Close();
+        dialog = null;
+        if (returnTo != IntPtr.Zero && Native.IsWindow(returnTo)) Native.SetForegroundWindow(returnTo);
+    }
+
+    public void OpenVoice() => OpenDialog("Sesli mesaj", VoiceContent.Build(Service, CloseDialog), 520);
+
+    public void Exit()
+    {
+        Exiting = true;
+        Dispose();
+        app.Shutdown();
+    }
+
+    public void Dispose()
+    {
+        stopping = true;
+        updateTimer?.Stop();
+        Service.Stop();
+        keyboard.Dispose();
+        if (tray is not null) { tray.Visible = false; tray.Dispose(); tray = null; }
+        Log.Write("Gözcü kapandı");
+    }
+}
+
+public static class Program
+{
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        if (args.Length > 0 && args[0] == "--self-test") return SelfTest.Run(args.Length > 1 ? args[1] : Path.Combine(Path.GetTempPath(), "gozcu-sinama"));
+        using var mutex = new Mutex(true, @"Local\Gozcu.TekKopya", out var first);
+        using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Gozcu.Goster");
+        if (!first)
+        {
+            if (!args.Contains("--tray")) showSignal.Set();   // ikinci açılış: var olan pencereyi öne getir
+            return 0;
+        }
+        var app = CreateApplication();
+        app.DispatcherUnhandledException += (_, e) => { Log.Write("beklenmeyen hata: " + e.Exception); e.Handled = true; };
+        Shell? shell = null;
+        app.Startup += (_, _) =>
+        {
+            shell = new Shell(app, args.Contains("--tray"));
+            var listener = new Thread(() =>
+            {
+                while (showSignal.WaitOne()) app.Dispatcher.BeginInvoke(() => shell?.ShowMain());
+            }) { IsBackground = true };
+            listener.Start();
+        };
+        app.Exit += (_, _) => shell?.Dispose();
+        return app.Run();
+    }
+
+    public static Application CreateApplication()
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.ThemeMode = ThemeMode.System;   // Windows 11 Fluent görünüm, açık/koyu sisteme uyar
+        try
+        {
+            app.Resources["GozcuIcon"] = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/gozcu-256.png", UriKind.Absolute));
+        }
+        catch { }
+        return app;
+    }
+}

@@ -1,0 +1,418 @@
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Gozcu.Core;
+
+namespace Gozcu.App;
+
+/// <summary>
+/// `Gozcu.exe --self-test &lt;klasör&gt;`: Windows'ta (GitHub'ın Windows makinesinde) uygulamanın kendisini sınar.
+/// Ağa çıkmaz, kullanıcının ayarlarına/panosuna/başlangıç kaydına kalıcı dokunmaz. Sonuç: klasör\sinama.txt + PNG'ler.
+/// </summary>
+public static class SelfTest
+{
+    sealed class Report
+    {
+        public readonly List<string> Lines = [];
+        public int Failures;
+        public void Check(bool ok, string name, string detail = "")
+        {
+            if (!ok) Failures++;
+            Lines.Add($"{(ok ? "✓" : "✗")} {name}{(detail.Length > 0 ? " — " + detail : "")}");
+        }
+        public void Note(string text) => Lines.Add("• " + text);
+    }
+
+    static Timer? watchdog;
+
+    public static int Run(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        AppPaths.Root = Path.Combine(directory, "veri");
+        AppPaths.VoiceFolderOverride = Path.Combine(directory, "ses");
+        var report = new Report();
+        // Bekçi: bir adım takılırsa (ör. masaüstü yok) sınama sonsuza dek beklemesin; o ana kadarki sonuç yazılır.
+        watchdog = new Timer(_ =>
+        {
+            try
+            {
+                File.WriteAllText(Path.Combine(directory, "sinama.txt"), string.Join(Environment.NewLine, report.Lines)
+                    + Environment.NewLine + "WINDOWS SINAMASI: ZAMAN AŞIMI (240 sn)" + Environment.NewLine, new UTF8Encoding(true));
+            }
+            catch { }
+            Environment.Exit(2);
+        }, null, TimeSpan.FromSeconds(240), Timeout.InfiniteTimeSpan);
+        var app = Program.CreateApplication();
+        app.Startup += async (_, _) =>
+        {
+            try { await RunAll(report, directory); }
+            catch (Exception e) { report.Check(false, "sınama beklenmedik biçimde durdu", e.ToString()); }
+            File.WriteAllText(Path.Combine(directory, "sinama.txt"),
+                string.Join(Environment.NewLine, report.Lines) + Environment.NewLine +
+                (report.Failures == 0 ? "WINDOWS SINAMASI GEÇTİ" : $"WINDOWS SINAMASI: {report.Failures} BAŞARISIZ") + Environment.NewLine,
+                new UTF8Encoding(true));
+            app.Shutdown(report.Failures == 0 ? 0 : 1);
+        };
+        return app.Run();
+    }
+
+    static async Task RunAll(Report r, string dir)
+    {
+        r.Note($"Windows {Environment.OSVersion.Version} · .NET {Environment.Version} · ekran {SystemParameters.PrimaryScreenWidth}x{SystemParameters.PrimaryScreenHeight}");
+
+        // 1) Ayarlar ve şifreli oturum
+        var settings = new AppSettings { ProjectId = "p1", CardLeft = 12 };
+        settings.AccountMap["ferdium|Mia"] = "Mia";
+        settings.Save();
+        var loaded = AppSettings.Load();
+        r.Check(loaded.ProjectId == "p1" && loaded.AccountMap["ferdium|Mia"] == "Mia" && loaded.CardLeft == 12, "ayarlar yazıldı ve okundu");
+        var store = new DpapiSessionStore();
+        store.Save("payda-live", "gizli-oturum");
+        var raw = File.ReadAllBytes(AppPaths.Session);
+        r.Check(store.Load("payda-live") == "gizli-oturum" && !Encoding.UTF8.GetString(raw).Contains("gizli-oturum"),
+            "oturum DPAPI ile şifreli saklanıyor (dosyada düz metin yok)");
+        store.Delete("payda-live");
+        r.Check(store.Load("payda-live") is null, "çıkışta oturum silindi");
+
+        // 2) Oturum açılınca başlatma (sınama adıyla; sonunda silinir)
+        Autostart.ValueName = "GozcuSinama";
+        try
+        {
+            Autostart.Set(true);
+            var value = Autostart.CurrentValue() ?? "";
+            r.Check(Autostart.IsEnabled && value.Contains("--tray") && value.Contains(Environment.ProcessPath ?? "?"), "başlangıç kaydı yazıldı", value);
+            Autostart.Set(false);
+            r.Check(!Autostart.IsEnabled, "başlangıç kaydı kaldırıldı");
+        }
+        finally { Autostart.ValueName = "Gözcü"; }
+
+        // 3) Sahte sohbet penceresinden başlık numarası (UI Automation)
+        ChatReader.ExtraChatWindow = (_, title) => title.Contains("Gözcü sınama");
+        var (chatWindow, header, input) = FakeChatWindow();
+        chatWindow.Show();
+        var hwnd = new WindowInteropHelper(chatWindow).Handle;
+        await Task.Delay(700);
+        var chat = await Task.Run(() => ChatReader.Read(hwnd));
+        r.Check(chat?.Phone == "+41791234567", "UIA: başlıktaki numara okundu, listedeki ve mesajdaki numaralar karışmadı", chat?.Phone ?? "okunamadı");
+        header.Children.Clear();
+        header.Children.Add(new Button { Content = "Anna Müller, çevrimiçi" });
+        await Task.Delay(300);
+        chat = await Task.Run(() => ChatReader.Read(hwnd));
+        r.Check(chat?.Phone is null && chat?.ChatName == "Anna Müller", "UIA: rehberde kayıtlı kişide ad okundu", chat?.ChatName ?? "-");
+        header.Children.Clear();
+        header.Children.Add(new TextBlock { Text = "+41 79 123 45 67" });
+        header.Children.Add(new TextBlock { Text = "+41 76 555 44 33", Margin = new Thickness(20, 0, 0, 0) });
+        await Task.Delay(300);
+        chat = await Task.Run(() => ChatReader.Read(hwnd));
+        r.Check(chat is not null && chat.Phone is null, "UIA: şeritte iki farklı numara → yanlış kişi yerine boş");
+        header.Children.Clear();
+        header.Children.Add(new TextBlock { Text = "‪+41 79 123 45 67‬", FontSize = 16, FontWeight = FontWeights.SemiBold });
+        header.Children.Add(new TextBlock { Text = "çevrimiçi", Margin = new Thickness(12, 0, 0, 0) });
+
+        // 4) Hazır Yanıtlar: gerçek klavye olaylarıyla genişletme (kanca + SendInput + pano geri koyma)
+        await ExpansionTest(r, chatWindow, input);
+
+        // 5) Payda istek biçimi (sahte Payda; ağ yok): görüşme varsayılanları, Cam istiyor, Dolandırıcı; güncelleme (sahte GitHub)
+        await ServiceTest(r);
+        await UpdaterTest(r, dir);
+
+        // 6) Ekranlar: ağsız örnek veriyle çizilir (PNG) ve masaüstü görüntüsü
+        await Previews(r, dir, chatWindow);
+        chatWindow.Close();
+    }
+
+    static (Window Window, StackPanel Header, TextBox Input) FakeChatWindow()
+    {
+        var window = new Window { Title = "WhatsApp — Gözcü sınama", Width = 680, Height = 600, Left = 12, Top = 30, Background = Brushes.White };
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.3, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.7, GridUnitType.Star) });
+        var list = new StackPanel { Background = new SolidColorBrush(Color.FromRgb(0xF0, 0xF2, 0xF5)) };
+        foreach (var n in new[] { "+41 76 000 00 01", "+41 76 000 00 02", "Anna Müller" })
+            list.Children.Add(new TextBlock { Text = n, Margin = new Thickness(12, 14, 0, 0), FontSize = 14 });
+        grid.Children.Add(list);
+        var right = new DockPanel();
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(16, 18, 0, 0), Height = 40 };
+        header.Children.Add(new TextBlock { Text = "‪+41 79 123 45 67‬", FontSize = 16, FontWeight = FontWeights.SemiBold });
+        header.Children.Add(new TextBlock { Text = "çevrimiçi", Margin = new Thickness(12, 0, 0, 0) });
+        DockPanel.SetDock(header, Dock.Top);
+        right.Children.Add(header);
+        var input = new TextBox { Margin = new Thickness(16), FontSize = 15, Height = 36 };
+        DockPanel.SetDock(input, Dock.Bottom);
+        right.Children.Add(input);
+        right.Children.Add(new TextBlock { Text = "Merhaba, numaram +41 76 999 99 99", Margin = new Thickness(16, 220, 0, 0) });
+        Grid.SetColumn(right, 1);
+        grid.Children.Add(right);
+        window.Content = grid;
+        return (window, header, input);
+    }
+
+    static async Task ExpansionTest(Report r, Window window, TextBox input)
+    {
+        var keyboard = new KeyboardWatcher(window.Dispatcher) { AllowOwnProcess = true };
+        var reply = new ReadyReply { Label = "Ziraat IBAN", Abbreviation = "/zir", Content = "Ziraat TR00 0000 0000" };
+        keyboard.Update([reply]);
+        var matched = 0;
+        keyboard.Matched += async (match, _) => { matched++; await Expander.ExpandAsync(match, keyboard); };
+        if (!keyboard.Install()) { r.Check(false, "klavye kancası kurulamadı"); return; }
+        try
+        {
+            ClipboardSnapshot.TrySetText("önceki pano");
+            var hwnd = new WindowInteropHelper(window).Handle;
+            Native.Tap(Native.VK_SHIFT);   // öne alma izni için bir girdi olayı (Alt, WPF'te erişim tuşu kipine sokuyordu)
+            Native.SetForegroundWindow(hwnd);
+            window.Activate();
+            input.Focus();
+            await Task.Delay(400);
+            if (Native.GetForegroundWindow() != hwnd)
+            {
+                r.Note("Hazır Yanıtlar canlı sınaması ATLANDI: bu makinede pencere öne alınamadı (etkileşimli masaüstü yok).");
+                return;
+            }
+            Native.TypeText("merhaba /zir", mark: false);
+            for (var i = 0; i < 40 && input.Text != "merhaba Ziraat TR00 0000 0000"; i++) await Task.Delay(100);
+            r.Check(input.Text == "merhaba Ziraat TR00 0000 0000", "Hazır Yanıtlar: “/zir” yazılınca metin yerine kondu", $"kutuda: “{input.Text}”, eşleşme {matched}");
+            await Task.Delay(700);
+            var restored = "";
+            try { restored = Clipboard.GetText(); } catch { }
+            r.Check(restored == "önceki pano", "Hazır Yanıtlar: pano eski hâline döndü", $"panoda: “{restored}”");
+            input.Text = "";
+            Native.TypeText("a/zir", mark: false);
+            await Task.Delay(800);
+            r.Check(input.Text == "a/zir", "Hazır Yanıtlar: kelime içinde tetiklenmedi", input.Text);
+        }
+        finally { keyboard.Dispose(); }
+    }
+
+    sealed class FakePayda : HttpMessageHandler
+    {
+        public readonly List<(string Url, string Body)> Calls = [];
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
+            var url = request.RequestUri!.ToString();
+            Calls.Add((url, body));
+            var text = url.EndsWith("/blockCustomer") || url.EndsWith("/logTouch") ? """{"result":{"ok":true}}"""
+                : url.Contains("/customers/") ? """{"fields":{"blocked":{"booleanValue":true},"fraud":{"booleanValue":true}}}"""
+                : "{}";
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(text, Encoding.UTF8, "application/json") };
+        }
+    }
+
+    static async Task ServiceTest(Report r)
+    {
+        var fake = new FakePayda();
+        var store = new MemorySessionStore();
+        store.Save("payda-live", JsonSerializer.Serialize(new PaydaClient.Session("uid", "sinama@ornek.test", "T", "R", DateTimeOffset.Now.AddHours(1))));
+        var settings = new AppSettings { ProjectId = "pid" };
+        var service = new PaydaService(settings, Application.Current.Dispatcher, store, persists: false, handler: fake);
+        service.LoadPreview(PreviewConfig, PreviewChat(), null);
+        var form = new FormContent(service, () => { });
+        var ok = await form.SubmitForTestAsync();
+        var touch = fake.Calls.FirstOrDefault(c => c.Url.EndsWith("/logTouch"));
+        using (var doc = JsonDocument.Parse(touch.Body ?? "{}"))
+        {
+            var data = doc.RootElement.TryGetProperty("data", out var d) ? d : default;
+            string Get(string name) => data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var v) ? v.ToString() : "?";
+            r.Check(ok && Get("want") == "Belirtmedi" && Get("bankSeen") == "False" && Get("outcome") == "refused" && Get("fiyatListesi") == "Göstermedim" && Get("acc") == "Mia",
+                "hiçbir şey seçmeden görüşme: Belirtmedi · Görmedi · Almadı · Göstermedim · hesap Mia", touch.Body ?? "istek yok");
+        }
+        // Cam istiyor = hiçbir şey gösterilmedi: sohbet "akbank" ve fiyat listesi önerse bile banka Görmedi, liste Göstermedim.
+        service.RecordTypedForPreview("zahlung bitte auf akbank", "Fiyat listesi 2026", "Sexchat 30min 55.-");
+        var camForm = new FormContent(service, () => { });
+        camForm.SelectWantForTest("Cam istiyor");
+        var camOk = await camForm.SubmitForTestAsync();
+        var cam = fake.Calls.LastOrDefault(c => c.Url.EndsWith("/logTouch"));
+        using (var doc = JsonDocument.Parse(cam.Body ?? "{}"))
+        {
+            var data = doc.RootElement.TryGetProperty("data", out var d) ? d : default;
+            string Get(string name) => data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var v) ? v.ToString() : "?";
+            r.Check(camOk && fake.Calls.Count(c => c.Url.EndsWith("/logTouch")) == 2 && Get("wantKod") == "goruntulu" && Get("bankSeen") == "False"
+                    && Get("fiyatListesi") == "Göstermedim" && Get("outcome") == "refused",
+                "Cam istiyor: banka Görmedi · liste Göstermedim · Almadı (sohbet önerisi ezildi)", cam.Body ?? "istek yok");
+        }
+        var marked = await service.SetBlockAsync("+41790000006", true, true, "sahte dekont");
+        var block = fake.Calls.FirstOrDefault(c => c.Url.EndsWith("/blockCustomer"));
+        string? sentNote = null;
+        if (block.Body is not null)
+            using (var doc = JsonDocument.Parse(block.Body))
+                sentNote = doc.RootElement.GetProperty("data").GetProperty("note").GetString();
+        r.Check(marked && block.Body?.Contains("\"fraud\":true") == true && block.Body.Contains("\"op\":\"block\"") && sentNote == "DOLANDIRICI · sahte dekont",
+            "Dolandırıcı: blockCustomer fraud:true + not “DOLANDIRICI · …” (eski Payda da tanır)", block.Body ?? "istek yok");
+        r.Check(fake.Calls.All(c => c.Url.StartsWith("https://europe-west1-payda-platform.cloudfunctions.net/") || c.Url.StartsWith("https://firestore.googleapis.com/")),
+            "istekler yalnız Payda uçlarına (sahte sunucuda yakalandı, ağa çıkmadı)");
+    }
+
+    /// <summary>Sahte GitHub: son sürüm yanıtı + paket. Ağa çıkılmaz.</summary>
+    sealed class FakeGitHub(byte[] package, string digest) : HttpMessageHandler
+    {
+        public readonly List<string> Urls = [];
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var url = request.RequestUri!.ToString();
+            Urls.Add(url);
+            if (url == ReleaseUpdate.LatestUrl.ToString())
+            {
+                var json = "{\"tag_name\":\"v99.0.0\",\"assets\":[{\"name\":\"Gozcu-Kurulum-99.0.0.exe\",\"browser_download_url\":"
+                    + "\"https://github.com/RelaxS1/gozcu-app/releases/download/v99.0.0/Gozcu-Kurulum-99.0.0.exe\",\"digest\":\"sha256:" + digest + "\"}]}";
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(package) });
+        }
+    }
+
+    static async Task UpdaterTest(Report r, string dir)
+    {
+        var package = Encoding.UTF8.GetBytes("sahte kurulum paketi " + Guid.NewGuid());
+        var good = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(package)).ToLowerInvariant();
+        var updater = new Updater(new FakeGitHub(package, good));
+        var result = await updater.CheckAsync();
+        r.Check(updater.Available is { Version: "99.0.0" } && result.Contains("99.0.0"), $"güncelleme: yeni sürüm görüldü ({Updater.CurrentVersion} → 99.0.0)", result);
+        var folder = Path.Combine(dir, "guncelleme");
+        var path = await updater.DownloadAsync(updater.Available!, folder);
+        r.Check(File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(package), "güncelleme: paket indirildi, SHA-256 tuttu", path);
+        var bad = new Updater(new FakeGitHub(package, new string('0', 64)));
+        await bad.CheckAsync();
+        var rejected = false;
+        try { await bad.DownloadAsync(bad.Available!, Path.Combine(dir, "guncelleme-bozuk")); }
+        catch (InvalidDataException) { rejected = true; }
+        r.Check(rejected && !File.Exists(Path.Combine(dir, "guncelleme-bozuk", "Gozcu-Kurulum-99.0.0.exe")), "güncelleme: SHA-256 tutmayan paket silindi, kurulmadı");
+        r.Check(Updater.InstallerArguments.Contains("/VERYSILENT") && Updater.InstallerArguments.Contains("/RELAUNCH=1"), "güncelleme: sessiz kurulum + yeniden açma bağımsız değişkenleri");
+        Directory.Delete(folder, true);
+    }
+
+    static readonly PaydaProjectConfig PreviewConfig = new("onizleme", "Gözcü Demo", ["Lara", "Mia"], ["Ziraat", "Akbank"],
+        ["Sexchat", "Fotoğraf", "Video", "Dominachat", "Bahşiş"], ["Samimi", "Resmi", "Arkadaşça"], ["Fiyat listesi 2026"]);
+
+    static ChatIdentity PreviewChat() => new("Ferdium", "Ferdium", "Ferdium - Mia - WhatsApp", IntPtr.Zero, "+41791234567", null);
+
+    static PaydaCustomer PreviewCustomer(bool fraud)
+    {
+        var now = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+        const long day = 86_400_000;
+        var fields = new Dictionary<string, object?>
+        {
+            ["count"] = 3L, ["totalTry"] = 9042.0,
+            ["purchases"] = new List<object?>
+            {
+                new Dictionary<string, object?> { ["atMs"] = now - 2 * day, ["cat"] = "Video", ["acc"] = "Mia", ["bank"] = "Akbank", ["amount"] = 70L, ["cur"] = "CHF" },
+                new Dictionary<string, object?> { ["atMs"] = now - 9 * day, ["cat"] = "Sexchat", ["acc"] = "Lara", ["bank"] = "Ziraat", ["amount"] = 55L, ["cur"] = "CHF" },
+                new Dictionary<string, object?> { ["atMs"] = now - 20 * day, ["cat"] = "Fotoğraf", ["acc"] = "Mia", ["bank"] = "Akbank", ["amount"] = 25L, ["cur"] = "CHF" },
+            },
+            ["touches"] = new List<object?>
+            {
+                new Dictionary<string, object?> { ["atMs"] = now - day, ["acc"] = "Lara", ["want"] = "Cam istiyor", ["outcome"] = "refused", ["bankSeen"] = true, ["bank"] = "Ziraat" },
+                new Dictionary<string, object?> { ["atMs"] = now - 5 * day, ["acc"] = "Mia", ["want"] = "Belirtmedi", ["outcome"] = "nofollow", ["bankSeen"] = false, ["bank"] = "" },
+            },
+        };
+        if (fraud)
+        {
+            // Eski Payda biçimi: "fraud" alanı yok, yalnız engel + işaretli not → kart yine kırmızı DOLANDIRICI.
+            fields["blocked"] = true;
+            fields["blockNote"] = "DOLANDIRICI · Sahte dekont gönderdi";
+            fields["blockedByName"] = "Ece";
+        }
+        return new PaydaCustomer("41791234567", fields);
+    }
+
+    static PaydaService PreviewService(bool fraud, string typed = "hallo schatz, zahlung bitte auf akbank")
+    {
+        var store = new MemorySessionStore();
+        store.Save("payda-live", JsonSerializer.Serialize(new PaydaClient.Session("uid", "ekip@ornek.test", "T", "R", DateTimeOffset.Now.AddHours(1))));
+        var service = new PaydaService(new AppSettings { ProjectId = "onizleme" }, Application.Current.Dispatcher, store, persists: false);
+        service.LoadPreview(PreviewConfig, PreviewChat(), PreviewCustomer(fraud));
+        service.RecordTypedForPreview(typed, "Fiyat listesi 2026", "Sexchat 30min 55.-\n12 videos und 25 bilder 70.-\nDickrating 25.-");
+        return service;
+    }
+
+    static async Task Previews(Report r, string dir, Window chatWindow)
+    {
+        var shots = new List<string>();
+        async Task Shot(string name, Window window)
+        {
+            window.Show();
+            await Task.Delay(350);
+            window.UpdateLayout();
+            if (window.Content is FrameworkElement content)
+            {
+                SavePng(content, Path.Combine(dir, name + ".png"));
+                shots.Add(name);
+            }
+        }
+
+        var normal = PreviewService(false);
+        var card = new CardWindow(normal) { PreviewMode = true, Left = 1040, Top = 40 };
+        await Shot("kart", card);
+        var rogue = PreviewService(true, "");
+        var rogueCard = new CardWindow(rogue) { PreviewMode = true, Left = 1040, Top = 40 };
+        await Shot("kart-dolandirici", rogueCard);
+
+        // Masaüstü görüntüsü: sahte sohbet + yanında kart (gerçek Windows çizimi, Fluent tema)
+        rogueCard.Hide();
+        card.Left = chatWindow.Left + chatWindow.Width + 8;
+        card.Top = chatWindow.Top;
+        card.Show();
+        await Task.Delay(500);
+        try
+        {
+            var bounds = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+            using var bitmap = new System.Drawing.Bitmap(bounds.Width, bounds.Height);
+            using (var g = System.Drawing.Graphics.FromImage(bitmap)) g.CopyFromScreen(bounds.Location, System.Drawing.Point.Empty, bounds.Size);
+            bitmap.Save(Path.Combine(dir, "masaustu.png"), System.Drawing.Imaging.ImageFormat.Png);
+            shots.Add("masaustu");
+        }
+        catch (Exception e) { r.Note("masaüstü görüntüsü alınamadı: " + e.Message); }
+        card.Close();
+        rogueCard.Close();
+
+        var form = PreviewService(false, "ok 70.- auf akbank bitte");
+        await Shot("form-gorusme", Ui.Dialog("Payda — kayıt", new FormContent(form, () => { }), 760));
+        await Shot("form-satis", Ui.Dialog("Payda — kayıt", new FormContent(form, () => { }, "70"), 760));
+        await Shot("dolandirici", Ui.Dialog("Payda", BlockContent.Build(form, BlockMode.Fraud, () => { }), 480));
+        await Shot("hatirlatma", Ui.Dialog("Hatırlatma", ReminderContent.Build(form, () => { }), 480));
+        await Shot("ses", Ui.Dialog("Sesli mesaj", VoiceContent.Build(form, () => { }, "Hallo Schatz, ich bin gleich wieder da"), 520));
+        var replies = new RepliesStore(Path.Combine(dir, "veri", "yanitlar-onizleme.json"), persists: false);
+        await Shot("aktar", Ui.Dialog("Hazır Yanıtlar’a ekle", new ImportContent(form, replies, () => { }), 680));
+
+        var host = new PreviewHost();
+        host.SeenWindows["ferdium|Mia"] = "Ferdium · Mia";
+        host.SeenWindows["whatsapp.root|"] = "WhatsApp";
+        var main = new MainWindow(form, replies, host);
+        main.RenderPayda();
+        for (var i = 0; i < 3; i++)
+        {
+            main.ShowTab(i);
+            await Shot(new[] { "ana-payda", "ana-yanitlar", "ana-genel" }[i], main);
+        }
+        main.Hide();
+        foreach (Window w in Application.Current.Windows) if (w != chatWindow && w != main) w.Hide();
+        r.Check(shots.Count >= 10, "ekran görüntüleri yazıldı", string.Join(", ", shots));
+    }
+
+    public static void SavePng(FrameworkElement element, string path)
+    {
+        element.UpdateLayout();
+        var dpi = VisualTreeHelper.GetDpi(element);
+        var width = Math.Max(1, element.ActualWidth);
+        var height = Math.Max(1, element.ActualHeight);
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(width * dpi.DpiScaleX), (int)Math.Ceiling(height * dpi.DpiScaleY),
+            dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            dc.DrawRectangle(Ui.Surface, null, new Rect(0, 0, width, height));
+            dc.DrawRectangle(new VisualBrush(element), null, new Rect(0, 0, width, height));
+        }
+        bitmap.Render(visual);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var file = File.Create(path);
+        encoder.Save(file);
+    }
+}

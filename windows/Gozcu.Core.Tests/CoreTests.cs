@@ -1,0 +1,300 @@
+using Gozcu.Core;
+using Xunit;
+
+namespace Gozcu.Core.Tests;
+
+public class PhoneTests
+{
+    [Fact] public void TurkishSpellingsCollapseToOneKey()
+    {
+        Assert.Equal("5551112233", PaydaPhone.Canonical("0555 111 22 33"));
+        Assert.Equal("5551112233", PaydaPhone.Canonical("+90 555 111 22 33"));
+        Assert.Equal("5551112233", PaydaPhone.Canonical("905551112233"));
+    }
+
+    [Fact] public void ForeignNumberKeepsCountryCode() => Assert.Equal("41761234567", PaydaPhone.Canonical("+41 76 123 45 67"));
+
+    [Fact] public void LookupTriesZeroZeroForm() =>
+        Assert.Equal(new[] { "41791234567", "0041791234567" }, PaydaPhone.LookupCandidates("+41 79 123 45 67"));
+
+    [Fact] public void DetectsHeaderNumbersOnly()
+    {
+        Assert.Equal("+41791234567", PaydaPhone.Detect("‪+41 79 123 45 67‬"));
+        Assert.Null(PaydaPhone.Detect("Anna"));
+        Assert.Null(PaydaPhone.Detect("12:45"));
+        Assert.Null(PaydaPhone.Detect("41+79 123 45 67"));
+    }
+
+    [Fact] public void HeaderSubjectDropsStatus() => Assert.Equal("+41 79 123 45 67", ChatHeader.Subject("‎+41 79 123 45 67, çevrimiçi"));
+
+    [Fact] public void MaskShowsLastFour() => Assert.Equal("…4567", PaydaPhone.Mask("+41 79 123 45 67"));
+}
+
+public class DetectorTests
+{
+    [Fact] public void FoldsTurkish() => Assert.Equal("is bankasi", TextFolding.Fold("İş Bankası"));
+
+    [Fact] public void LastBankWins() =>
+        Assert.Equal("Akbank", BankDetector.LastBank("ziraat olmazsa akbank'a at", ["Ziraat", "Akbank"]));
+
+    [Fact] public void BankMatchesWholeWordsOnly() => Assert.Null(BankDetector.LastBank("akbankası", ["Akbank"]));
+
+    [Theory]
+    [InlineData("ok 70.- auf akbank", 70, "CHF")]
+    [InlineData("55 CHF", 55, "CHF")]
+    [InlineData("€ 49,50 bitte", 49.5, "EUR")]
+    [InlineData("1.250 TL", 1250, "TL")]
+    [InlineData("$20", 20, "USD")]
+    public void Prices(string text, double amount, string currency)
+    {
+        var price = PriceDetector.LastPrice(text);
+        Assert.NotNull(price);
+        Assert.Equal(amount, price!.Amount);
+        Assert.Equal(currency, price.Currency);
+    }
+
+    [Fact] public void BareNumberIsNotAPrice() => Assert.Null(PriceDetector.LastPrice("ich bin 25 jahre alt"));
+
+    [Fact] public void LastPriceWins() => Assert.Equal(70, PriceDetector.LastPrice("50.- oder 70.-")!.Amount);
+
+    [Fact] public void CategoryFromPriceListLine()
+    {
+        var list = "6 videos und 10 bilder 50.-\nSexchat 30min 55.-\nDominachat 30min 60.-";
+        var categories = new[] { "Sexchat", "Video", "Fotoğraf", "Dominachat" };
+        Assert.Equal("Sexchat", CategoryGuesser.Guess(new DetectedPrice(55, "CHF", "55.-"), list, categories));
+        Assert.Equal("Dominachat", CategoryGuesser.Guess(new DetectedPrice(60, "CHF", "60.-"), list, categories));
+        Assert.Equal("Video", CategoryGuesser.Guess(new DetectedPrice(50, "CHF", "50.-"), list, categories));
+    }
+}
+
+public class DraftTests
+{
+    static readonly PaydaProjectConfig Project = new("p", "Demo", ["Lara", "Mia"], ["Ziraat", "Akbank"],
+        ["Sexchat", "Video", "Fotoğraf"], ["Samimi", "Resmi"], ["Fiyat listesi 2026"]);
+
+    [Fact] public void DraftComesFromOwnTyping()
+    {
+        var tracker = new ChatContextTracker();
+        tracker.RecordReply("Fiyat listesi 2026", "Sexchat 30min 55.-\n12 videos 70.-", "c1");
+        tracker.RecordTyped("ok 70.- auf akbank", "c1");
+        var draft = SaleDraftBuilder.Build("+41791234567", tracker.Context("c1"), Project, "Mia", null);
+        Assert.Equal("Mia", draft.Account!.Value);
+        Assert.Equal("Akbank", draft.Bank!.Value);
+        Assert.Equal("70", draft.Amount!.Value);
+        Assert.Equal("CHF", draft.Currency!.Value);
+        Assert.Equal("Video", draft.Category!.Value);
+        Assert.Equal("Fiyat listesi 2026", draft.PriceList.Value);
+        Assert.Equal("Samimi", draft.Tone!.Value);
+    }
+
+    [Fact] public void NoTypingMeansNotShownPriceList()
+    {
+        var draft = SaleDraftBuilder.Build(null, null, Project, null, null);
+        Assert.Equal(PaydaProjectConfig.NotShown, draft.PriceList.Value);
+        Assert.Null(draft.Amount);
+        Assert.Null(draft.Account);
+    }
+
+    [Fact] public void BackspaceEditsTail()
+    {
+        var tracker = new ChatContextTracker();
+        tracker.RecordTyped("abc", "c");
+        tracker.RecordTyped("\b", "c");
+        Assert.Equal("ab", tracker.Context("c")!.TypedTail);
+    }
+
+    [Fact] public void TouchOptionsMapToRequestCodes()
+    {
+        var options = PaydaCategories.TouchOptions(PaydaCategories.DefaultTouch);
+        Assert.Equal(new[] { "Cam istiyor", "Buluşma", "Tek kullanımlık" }, options.Select(o => o.Label));
+        Assert.Equal(new[] { "goruntulu", "bulusma", "" }, options.Select(o => o.Code));
+    }
+
+    [Fact] public void AccountMatchesFerdiumService()
+    {
+        Assert.Equal("Mia", PaydaAccountMatch.Match("mia", ["Lara", "Mia"]));
+        Assert.Equal("Lara", PaydaAccountMatch.Match("WhatsApp Lara", ["Lara", "Mia"]));
+        Assert.Null(PaydaAccountMatch.Match("", ["Lara"]));
+    }
+}
+
+public class StatusAndHistoryTests
+{
+    static readonly PaydaTouch Refused = new("Lara", "refused", "Cam istiyor", 1);
+
+    [Fact] public void ListStatus()
+    {
+        Assert.Equal(ListStatusKind.New, PaydaListStatus.Classify(false, 0, 0, [], false, false, 4).Kind);
+        Assert.Equal(new PaydaListStatus(ListStatusKind.Customer, 3), PaydaListStatus.Classify(true, 3, 3, [Refused], false, false, 4));
+        Assert.Equal(ListStatusKind.TimeWaster, PaydaListStatus.Classify(true, 0, 0, [Refused], false, false, 4).Kind);
+        Assert.Equal(ListStatusKind.BlockSuggested, PaydaListStatus.Classify(true, 0, 0, [Refused], false, false, 1).Kind);
+        Assert.Equal(ListStatusKind.Blocked, PaydaListStatus.Classify(true, 5, 5, [], true, false, 4).Kind);
+        Assert.Equal(ListStatusKind.Fraud, PaydaListStatus.Classify(true, 5, 5, [], true, true, 4).Kind);
+        Assert.Equal("DOLANDIRICI", new PaydaListStatus(ListStatusKind.Fraud).Label);
+    }
+
+    [Fact] public void HistoryShowsAccountAndBank()
+    {
+        var lines = PaydaHistory.Lines(
+            [new(3_000, "Mia", "Ziraat", 120, "CHF"), new(1_000, "", "", 49.5, "TL")],
+            [new("Lara", "refused", "Cam istiyor", 2_000, true, "Akbank"), new("Lara", "nofollow", "Belirtmedi", 4_000)], 3);
+        Assert.Equal(new[] { 4_000d, 3_000d, 2_000d }, lines.Select(l => l.AtMs));
+        Assert.Equal(("Mia", "Ziraat", "120 CHF"), (lines[1].Account, lines[1].BankText, lines[1].Detail));
+        Assert.Equal(("Akbank", "Almadı · Cam istiyor"), (lines[2].BankText, lines[2].Detail));
+        Assert.Equal(("banka görmedi", "Dönmedi"), (lines[0].BankText, lines[0].Detail));
+        var old = PaydaHistory.Lines([new(1, "", "", 49.5, "TL")], []);
+        Assert.Equal((PaydaRisk.NoAccount, "banka yazılmamış", "49.50 TL"), (old[0].Account, old[0].BankText, old[0].Detail));
+    }
+
+    [Fact] public void CustomerParsesFraudAndHistory()
+    {
+        var fields = new Dictionary<string, object?>
+        {
+            ["count"] = 1L, ["totalTry"] = 2530.0, ["blocked"] = true, ["fraud"] = true, ["blockNote"] = "sahte dekont",
+            ["purchases"] = new List<object?> { new Dictionary<string, object?> { ["atMs"] = 5L, ["acc"] = "Lara", ["bank"] = "Ziraat", ["amount"] = 55L, ["cur"] = "CHF" } },
+            ["touches"] = new List<object?> { new Dictionary<string, object?> { ["atMs"] = 9L, ["acc"] = "Mia", ["outcome"] = "refused", ["want"] = "video", ["bankSeen"] = true, ["bank"] = "Akbank" } },
+        };
+        var customer = new PaydaCustomer("41791234567", fields);
+        Assert.True(customer.Fraud && customer.Blocked);
+        Assert.Equal(ListStatusKind.Fraud, customer.Status(4).Kind);
+        var history = customer.History();
+        Assert.Equal(("Mia", "Akbank"), (history[0].Account, history[0].BankText));
+        Assert.Equal(("Lara", "Ziraat", "55 CHF"), (history[1].Account, history[1].BankText, history[1].Detail));
+        Assert.Equal(9d, customer.LastRecordMs);
+    }
+
+    [Fact] public void RiskNeedsThresholdDistinctAccounts()
+    {
+        var touches = new[] { new PaydaTouch("A", "refused", "x", 1), new PaydaTouch("B", "refused", "son istek", 2) };
+        var risk = PaydaRisk.Evaluate(0, 0, touches, 2);
+        Assert.True(risk.Warn);
+        Assert.Equal("son istek", risk.Reason);
+        Assert.False(PaydaRisk.Evaluate(1, 0, touches, 2).Warn);
+    }
+}
+
+public class SnippetReminderVoiceTests
+{
+    static readonly List<PaydaSnippet> Snippets =
+    [
+        new("Bankalar", "Ziraat IBAN", "Ziraat Bankası · TR00"),
+        new("Bankalar", "Akbank IBAN", "Akbank · TR11"),
+        new("Fiyatlar", "Fiyat listesi 2026", "6 videos 50.-"),
+    ];
+
+    [Fact] public void BankTypedSuggestsItsIban() =>
+        Assert.Equal("Akbank IBAN", PaydaSnippetMatcher.Suggestions(Snippets, "zahlung bitte auf akbank", ["Ziraat", "Akbank"]).Single().Title);
+
+    [Fact] public void PriceWordSuggestsPriceList() =>
+        Assert.Equal("Fiyat listesi 2026", PaydaSnippetMatcher.Suggestions(Snippets, "schick mir die preise", ["Ziraat"]).Single().Title);
+
+    [Fact] public void NothingTypedNothingSuggested() => Assert.Empty(PaydaSnippetMatcher.Suggestions(Snippets, "", ["Ziraat"]));
+
+    [Fact] public void ShortcutSuggestion()
+    {
+        Assert.Equal("/ziraat", ReadyReplyShortcut.Suggest("Ziraat IBAN", new HashSet<string>()));
+        Assert.Equal("/ziraatiban", ReadyReplyShortcut.Suggest("Ziraat IBAN", new HashSet<string> { "/ziraat" }));
+        Assert.Equal("/ziraat2", ReadyReplyShortcut.Suggest("Ziraat IBAN", new HashSet<string> { "/ziraat", "/ziraatiban" }));
+        Assert.Equal("/metin", ReadyReplyShortcut.Suggest("!!", new HashSet<string>()));
+        Assert.Equal("/fiyat", ReadyReplyShortcut.Suggest("Fiyat listesi 2026", new HashSet<string>()));
+    }
+
+    [Fact] public void ReminderDueOnceAndBelongsToChat()
+    {
+        var now = DateTimeOffset.FromUnixTimeMilliseconds(10_000);
+        var reminders = new[]
+        {
+            new PaydaReminder("a", "x", 5_000, "+41 79 123 45 67", "Mia", false),
+            new PaydaReminder("b", "y", 50_000, "", "", false),
+            new PaydaReminder("c", "z", 1_000, "", "", true),
+        };
+        Assert.Equal(new[] { "a" }, ReminderPresets.DueNow(reminders, now, new HashSet<string>()).Select(r => r.Id));
+        Assert.Empty(ReminderPresets.DueNow(reminders, now, new HashSet<string> { "a" }));
+        Assert.True(reminders[0].BelongsTo("0041791234567") || reminders[0].BelongsTo("+41791234567"));
+        Assert.False(reminders[1].BelongsTo("+41791234567"));
+        Assert.Equal(now.AddDays(1), ReminderPreset.Tomorrow.Due(now));
+        Assert.Equal("1 hafta", ReminderPreset.OneWeek.Label());
+    }
+
+    [Fact] public void UnfilledCountsOnlyChatsWithoutTodaysRecord()
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "Turkey Standard Time" : "Europe/Istanbul");
+        var now = new DateTimeOffset(2026, 12, 1, 20, 0, 0, TimeSpan.FromHours(3));
+        var chats = new UnfilledChats();
+        chats.Record("+41790000001", now, zone);
+        chats.Record("+41790000002", now, zone);
+        chats.Record("+41790000003", now, zone);
+        var today = now.AddHours(-2).ToUnixTimeMilliseconds();
+        var unfilled = chats.Unfilled(now, zone, key => key switch
+        {
+            "41790000001" => UnfilledChats.RecordState.None,
+            "41790000002" => UnfilledChats.RecordState.At(today),
+            _ => UnfilledChats.RecordState.Unknown,
+        });
+        Assert.Equal(new[] { "41790000001" }, unfilled);
+        Assert.False(chats.ShouldNotify(now, 23, 30, zone));
+        Assert.True(chats.ShouldNotify(now.AddHours(3).AddMinutes(30), 23, 30, zone));
+        chats.NotifiedDay = UnfilledChats.DayKey(now, zone);
+        Assert.False(chats.ShouldNotify(now.AddHours(3).AddMinutes(30), 23, 30, zone));
+        Assert.True(chats.Roll(now.AddDays(1), zone));
+        Assert.Empty(chats.Typed);
+    }
+
+    [Fact] public void VoicePick()
+    {
+        Assert.Equal("Sarah", VoiceAliasPicker.Pick("Mia", ["Sarah"], null));
+        Assert.Equal("Mia Ses", VoiceAliasPicker.Pick("Mia", ["Lara", "Mia Ses"], null));
+        Assert.Equal("Lara", VoiceAliasPicker.Pick("Lara", ["Lara", "Mia"], null));
+        Assert.Equal("Mia", VoiceAliasPicker.Pick("Lara", ["Lara", "Mia"], "mia"));
+        Assert.Null(VoiceAliasPicker.Pick("Zoe", ["Lara", "Mia"], null));
+    }
+}
+
+public class ReadyReplyTests
+{
+    static ReadyReply R(string abbreviation, string content) => new() { Abbreviation = abbreviation, Content = content };
+
+    [Fact] public void ExpandsOnLastCharacter() =>
+        Assert.Equal("merhaba Ziraat TR00 ", ReplyMatcher.Simulate("merhaba /zir ", [R("/zir", "Ziraat TR00")]));
+
+    [Fact] public void DoesNotFireInsideWord() => Assert.Equal("a/zir", ReplyMatcher.Simulate("a/zir", [R("/zir", "X")]));
+
+    [Fact] public void PrefixShortcutWaitsForBoundary()
+    {
+        ReadyReply[] replies = [R("/kap", "KISA"), R("/kapat", "UZUN")];
+        Assert.Equal("KISA.", ReplyMatcher.Simulate("/kap.", replies));
+        Assert.Equal("UZUN", ReplyMatcher.Simulate("/kapat", replies));
+    }
+
+    [Fact] public void BackspaceCancels() => Assert.Equal("/zi", ReplyMatcher.Simulate("/zix\b\b\bzi", [R("/zir", "X")]));
+
+    [Fact] public void LibraryValidationAndAllOrNothingImport()
+    {
+        var library = new ReadyReplyLibrary();
+        library.Replies.Add(R("/ziraat", "Ziraat TR00"));
+        Assert.Equal(ReadyReplyIssueKind.Duplicate, library.Issue(R("/ziraat", "x"))!.Kind);
+        Assert.Equal(ReadyReplyIssueKind.TooShort, library.Issue(R("/", "x"))!.Kind);
+        Assert.Equal(ReadyReplyIssueKind.WhitespaceInAbbreviation, library.Issue(R("/a b", "x"))!.Kind);
+        var failed = library.Import([("Akbank", "/akbank", "Akbank TR11"), ("Fiyat", "", "liste")]);
+        Assert.Null(failed[0]);
+        Assert.Equal(ReadyReplyIssueKind.EmptyAbbreviation, failed[1]!.Kind);
+        Assert.Single(library.Replies);
+        var ok = library.Import([("Akbank", "/akbank", "Akbank TR11"), ("Fiyat", "/fiyat", "liste")]);
+        Assert.All(ok, Assert.Null);
+        Assert.Equal(3, library.Replies.Count);
+        Assert.NotNull(library.Existing("  Akbank TR11 "));
+    }
+
+    [Fact] public void LibraryRoundTrip()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "gozcu-test-" + Guid.NewGuid() + ".json");
+        var library = new ReadyReplyLibrary { ExpansionEnabled = false };
+        library.Replies.Add(R("/x1", "içerik"));
+        library.Save(path);
+        var loaded = ReadyReplyLibrary.Load(path);
+        File.Delete(path);
+        Assert.False(loaded.ExpansionEnabled);
+        Assert.Equal("içerik", loaded.Replies.Single().Content);
+        Assert.Empty(loaded.ActiveReplies);
+    }
+}

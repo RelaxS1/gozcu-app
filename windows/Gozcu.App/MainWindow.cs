@@ -1,0 +1,325 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Gozcu.Core;
+
+namespace Gozcu.App;
+
+/// <summary>Hazır Yanıtlar kitaplığı + kancaya bildirme. Bozuk dosyanın üzerine yazmaz.</summary>
+public sealed class RepliesStore
+{
+    readonly string path;
+    readonly bool persists;
+    public ReadyReplyLibrary Library { get; private set; }
+    public string LoadError { get; } = "";
+    public event Action? Changed;
+
+    public RepliesStore(string path, bool persists = true)
+    {
+        this.path = path;
+        this.persists = persists;
+        try { Library = ReadyReplyLibrary.Load(path); }
+        catch (Exception e)
+        {
+            Library = new ReadyReplyLibrary();
+            LoadError = "Hazır Yanıtlar dosyası okunamadı; dosyaya dokunulmadı: " + e.Message;
+            this.persists = false;
+        }
+    }
+
+    public void Save()
+    {
+        if (persists) Library.Save(path);
+        Changed?.Invoke();
+    }
+
+    public List<ReadyReplyIssue?> Import(IReadOnlyList<(string, string, string)> items)
+    {
+        var issues = Library.Import(items);
+        if (issues.All(i => i is null)) Save();
+        return issues;
+    }
+}
+
+/// <summary>Ana pencerenin kabuktan istedikleri (önizlemede tepsisiz, kancasız bir yer tutucu kullanılır).</summary>
+public interface IShellHost
+{
+    Dictionary<string, string> SeenWindows { get; }
+    bool Exiting { get; }
+    Updater Updater { get; }
+    void UpdateCard();
+    void OpenVoice();
+    void InstallUpdate();
+}
+
+public sealed class PreviewHost : IShellHost
+{
+    public Dictionary<string, string> SeenWindows { get; } = new();
+    public bool Exiting => false;
+    public Updater Updater { get; } = new();
+    public void UpdateCard() { }
+    public void OpenVoice() { }
+    public void InstallUpdate() { }
+}
+
+/// <summary>Ana pencere: Payda (giriş, proje, hesap eşleme, kart ayarları, metinler, hatırlatma, ses), Hazır Yanıtlar, Genel.</summary>
+public sealed class MainWindow : Window
+{
+    readonly PaydaService service;
+    readonly RepliesStore replies;
+    readonly IShellHost shell;
+    readonly TabControl tabs = new();
+    readonly ContentControl paydaHost = new(), repliesHost = new(), generalHost = new();
+
+    public MainWindow(PaydaService service, RepliesStore replies, IShellHost shell)
+    {
+        this.service = service;
+        this.replies = replies;
+        this.shell = shell;
+        Title = "Gözcü";
+        Width = 760;
+        Height = 680;
+        MinWidth = 620;
+        MinHeight = 480;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        if (Application.Current?.Resources["GozcuIcon"] is ImageSource icon) Icon = icon;
+        tabs.Items.Add(new TabItem { Header = "Payda", Content = Scroll(paydaHost) });
+        tabs.Items.Add(new TabItem { Header = "Hazır Yanıtlar", Content = Scroll(repliesHost) });
+        tabs.Items.Add(new TabItem { Header = "Genel", Content = Scroll(generalHost) });
+        tabs.Margin = new Thickness(12, 8, 12, 12);
+        Content = tabs;
+        service.Changed += () => Dispatcher.BeginInvoke(() => { if (IsVisible && !IsKeyboardFocusWithin) RenderPayda(); });
+        replies.Changed += () => Dispatcher.BeginInvoke(RenderReplies);
+        Activated += (_, _) => { RenderPayda(); RenderGeneral(); };
+        RenderPayda();
+        RenderReplies();
+        RenderGeneral();
+    }
+
+    public void ShowTab(int index) => tabs.SelectedIndex = index;
+
+    static ScrollViewer Scroll(UIElement content) => new()
+    {
+        Content = new Border { Padding = new Thickness(18, 14, 18, 18), Child = content },
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+    };
+
+    static Border Section(string title, string? subtitle, params UIElement[] children)
+    {
+        var column = Ui.Column(4, Ui.Text(title, 15, FontWeights.SemiBold));
+        if (subtitle is not null) column.Children.Add(Ui.Caption(subtitle, wrap: true));
+        foreach (var child in children) Ui.Add(column, child, 10);
+        var box = Ui.Box(column, Ui.Layer, 10, new Thickness(16, 12, 16, 14));
+        box.Margin = new Thickness(0, 0, 0, 12);
+        return box;
+    }
+
+    // ---------- Payda ----------
+
+    public void RenderPayda()
+    {
+        var page = new StackPanel();
+        if (!service.IsSignedIn)
+        {
+            var email = new TextBox { Width = 280, HorizontalAlignment = HorizontalAlignment.Left };
+            var password = new PasswordBox { Width = 280, HorizontalAlignment = HorizontalAlignment.Left };
+            var message = Ui.Text(service.Message, 12, color: Ui.Orange, wrap: true);
+            var go = Ui.Button("Giriş yap", async () =>
+            {
+                if (await service.SignInAsync(email.Text, password.Password)) RenderPayda(); else message.Text = service.Message;
+            }, primary: true);
+            go.IsDefault = true;
+            go.HorizontalAlignment = HorizontalAlignment.Left;
+            page.Children.Add(Section("Payda’ya giriş", "Payda’daki e-posta ve şifrenle gir. Şifre saklanmaz; oturum bu bilgisayarda Windows şifrelemesiyle durur.",
+                Ui.Column(4, Ui.Caption("E-posta"), email), Ui.Column(4, Ui.Caption("Şifre"), password), go, message));
+            paydaHost.Content = page;
+            return;
+        }
+
+        var account = Ui.Row(10, Ui.Text("Giriş: " + (service.Client.SignedInEmail ?? ""), 13),
+            Ui.Button("Çıkış yap", () => { service.SignOut(); RenderPayda(); }, small: true));
+        var projectBox = Ui.Combo(service.Projects.Select(p => p.Name), service.Projects.FirstOrDefault(p => p.Id == service.Settings.ProjectId).Name,
+            name => { var id = service.Projects.First(p => p.Name == name).Id; if (id != service.Settings.ProjectId) _ = service.SelectProjectAsync(id); }, 280);
+        page.Children.Add(Section("Payda", service.Config is null ? "Proje seç." : $"Proje: {service.Config.Name} · {service.Config.Accounts.Count} hesap · {service.Config.Banks.Count} banka",
+            account, Ui.Row(8, Ui.Caption("Proje"), projectBox)));
+
+        if (service.Config is { } config)
+        {
+            var mapping = new StackPanel();
+            var windows = shell.SeenWindows.ToList();
+            if (windows.Count == 0) mapping.Children.Add(Ui.Caption("WhatsApp ya da Ferdium’da bir sohbet aç; pencere burada görünür ve Payda hesabıyla eşlenir.", wrap: true));
+            foreach (var (key, label) in windows)
+            {
+                var current = service.Settings.AccountMap.GetValueOrDefault(key);
+                var auto = current is null ? service.AccountFor(new ChatIdentity(key.Split('|')[0], label, AccountTitle(key), IntPtr.Zero, null, null)) : null;
+                var options = new List<string> { auto is null ? "— eşlenmedi —" : $"Otomatik: {auto}" };
+                options.AddRange(config.Accounts);
+                var combo = Ui.Combo(options, current ?? options[0], v => service.MapAccount(key, config.Accounts.Contains(v) ? v : null), 220);
+                var row = new DockPanel();
+                DockPanel.SetDock(combo, Dock.Right);
+                row.Children.Add(combo);
+                var name = Ui.Text(label, 13);
+                name.VerticalAlignment = VerticalAlignment.Center;
+                row.Children.Add(name);
+                Ui.Add(mapping, row, 6);
+            }
+            page.Children.Add(Section("Hesap eşleme", "Hangi sohbet penceresi hangi Payda hesabı? Ferdium’da servis adı hesap adıyla aynıysa kendiliğinden eşlenir.", mapping));
+
+            var s = service.Settings;
+            var minutes = new ComboBox { Width = 90 };
+            foreach (var t in new[] { "20:00", "21:00", "22:00", "22:30", "23:00", "23:30", "23:45" }) minutes.Items.Add(t);
+            minutes.SelectedItem = $"{s.EndOfDayMinutes / 60:00}:{s.EndOfDayMinutes % 60:00}";
+            if (minutes.SelectedItem is null) minutes.SelectedItem = "23:30";
+            minutes.SelectionChanged += (_, _) =>
+            {
+                if (minutes.SelectedItem is string t && TimeSpan.TryParse(t, out var span)) { s.EndOfDayMinutes = (int)span.TotalMinutes; s.Save(); }
+            };
+            page.Children.Add(Section("Müşteri kartı", "Sohbet açıkken sağ üstte durur; odak çalmaz. Sürükleyerek taşıyabilirsin.",
+                Ui.Check("Müşteri kartını göster", s.ShowCustomerCard, v => { s.ShowCustomerCard = v; s.Save(); shell.UpdateCard(); }),
+                Ui.Check("Yazdıklarımdan ipucu topla (banka → IBAN, fiyat → liste, tutar)", s.CollectHints, v => { s.CollectHints = v; s.Save(); }),
+                Ui.Check("Canlı yenileme (ekip kayıt girince kart 20 sn içinde tazelenir)", s.LiveRefresh, v => { s.LiveRefresh = v; s.Save(); }),
+                Ui.Row(8, Ui.Check("Gün sonu “doldurulmadı” hatırlatması", s.EndOfDay, v => { s.EndOfDay = v; s.Save(); }), minutes),
+                Ui.Caption(service.UnfilledPhones.Count == 0 ? "Bugün Payda’ya girilmemiş sohbet yok." : $"Bugün Payda’ya girilmemiş {service.UnfilledPhones.Count} sohbet var.")));
+
+            page.Children.Add(Section("Hazır metinler", "Payda’daki ortak metinler (IBAN, fiyat listesi). Kartta Kopyala ile ya da kısayolla kullan.",
+                new ImportContent(service, replies, null, compact: true)));
+
+            var reminders = new StackPanel();
+            if (service.Reminders.Count == 0) reminders.Children.Add(Ui.Caption("Açık hatırlatman yok. Karttaki saat düğmesinden eklenir; bildirim yalnız sana gelir."));
+            foreach (var r in service.Reminders)
+            {
+                var row = new DockPanel();
+                var done = Ui.Button("Tamamlandı", () => _ = service.CompleteReminderAsync(r.Id), small: true);
+                DockPanel.SetDock(done, Dock.Right);
+                row.Children.Add(done);
+                row.Children.Add(Ui.Text($"{r.Note} · {Ui.Ago(r.Due)}" + (r.Account.Length > 0 ? $" · {r.Account}" : "") + (r.Phone.Length > 0 ? " · " + PaydaPhone.Mask(r.Phone) : ""), 13));
+                Ui.Add(reminders, row, 6);
+            }
+            page.Children.Add(Section("Hatırlatmalarım", null, reminders));
+
+            var voice = new StackPanel();
+            if (service.VoiceAliases is null) Ui.Add(voice, Ui.Button("Sesleri yükle", () => _ = service.LoadVoicesAsync(), small: true), 0);
+            else
+            {
+                if (service.VoiceStatus.Length > 0) Ui.Add(voice, Ui.Text(service.VoiceStatus, 12, color: Ui.Orange, wrap: true), 0);
+                if (service.VoiceAliases.Count > 0)
+                {
+                    Ui.Add(voice, Ui.Caption("Payda’daki sesler: " + string.Join(", ", service.VoiceAliases)), 0);
+                    foreach (var acc in config.Accounts)
+                    {
+                        var picked = service.VoiceAlias(acc);
+                        var combo = Ui.Combo(service.VoiceAliases, picked, a => service.SetVoiceOverride(acc, a), 180);
+                        Ui.Add(voice, Ui.Row(8, Ui.Text(acc, 13), combo), 6);
+                    }
+                }
+                Ui.Add(voice, Ui.Button(Ui.IconLabel("", "Ses üret…"), () => shell.OpenVoice(), small: true), 8);
+            }
+            page.Children.Add(Section("Ses", "Tek ses varsa her hesapta o kullanılır; ses adı hesap adıyla aynıysa hesap kendi sesini alır.", voice));
+        }
+        if (service.Message.Length > 0) page.Children.Add(Ui.Caption(service.Message, wrap: true));
+        paydaHost.Content = page;
+    }
+
+    static string AccountTitle(string mapKey)
+    {
+        var parts = mapKey.Split('|');
+        return parts.Length > 1 && parts[1].Length > 0 ? $"Ferdium - {parts[1]} - WhatsApp" : "";
+    }
+
+    // ---------- Hazır Yanıtlar ----------
+
+    public void RenderReplies()
+    {
+        var library = replies.Library;
+        var page = new StackPanel();
+        if (replies.LoadError.Length > 0) page.Children.Add(Ui.Text(replies.LoadError, 12, color: Ui.Red, wrap: true));
+        page.Children.Add(Section("Hazır Yanıtlar", "Kısayolu yaz (ör. /ziraat) → Gözcü onu siler ve metni yapıştırır. Her uygulamada çalışır.",
+            Ui.Check("Kısayolları genişlet", library.ExpansionEnabled, v => { library.ExpansionEnabled = v; replies.Save(); }),
+            Editor(null)));
+        var list = new StackPanel();
+        foreach (var reply in library.Replies.OrderBy(r => r.Abbreviation, StringComparer.CurrentCulture))
+        {
+            var row = new DockPanel();
+            var buttons = Ui.Row(6,
+                Ui.Check("Açık", reply.Enabled, v => { reply.Enabled = v; replies.Save(); }),
+                Ui.Button("Düzenle", () => { repliesHost.Content = Ui.Column(10, Editor(reply), Ui.Button("Listeye dön", RenderReplies, small: true)); }, small: true),
+                Ui.Button("Sil", () =>
+                {
+                    if (MessageBox.Show(this, $"“{reply.DisplayTitle}” silinsin mi?", "Gözcü", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                    library.Replies.Remove(reply);
+                    replies.Save();
+                }, small: true));
+            DockPanel.SetDock(buttons, Dock.Right);
+            row.Children.Add(buttons);
+            row.Children.Add(Ui.Column(0, Ui.Text($"{reply.Abbreviation}  ·  {reply.DisplayTitle}", 13, FontWeights.Medium),
+                Ui.Text(reply.Content.Replace('\n', ' '), 11.5, color: Ui.Secondary)));
+            Ui.Add(list, row, 8);
+        }
+        if (library.Replies.Count == 0) list.Children.Add(Ui.Caption("Henüz hazır yanıt yok. Yukarıdan ekle ya da Payda bölümünden metinleri aktar."));
+        page.Children.Add(Section($"Yanıtlar ({library.Replies.Count})", null, list));
+        var tryBox = new TextBox { Width = 420, HorizontalAlignment = HorizontalAlignment.Left };
+        var tryResult = Ui.Caption("");
+        tryBox.TextChanged += (_, _) => tryResult.Text = "→ " + ReplyMatcher.Simulate(tryBox.Text, library.ActiveReplies);
+        page.Children.Add(Section("Dene", "Buraya yazdığın genişletilmiş hâliyle aşağıda görünür (gerçek uygulamaya bir şey gönderilmez).", tryBox, tryResult));
+        repliesHost.Content = page;
+    }
+
+    UIElement Editor(ReadyReply? editing)
+    {
+        var label = new TextBox { Text = editing?.Label ?? "", Width = 300, HorizontalAlignment = HorizontalAlignment.Left };
+        var abbreviation = new TextBox { Text = editing?.Abbreviation ?? "/", Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
+        var content = new TextBox { Text = editing?.Content ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 90, Width = 460, HorizontalAlignment = HorizontalAlignment.Left };
+        var message = Ui.Text("", 12, color: Ui.Red);
+        var save = Ui.Button(editing is null ? "Ekle" : "Kaydet", () =>
+        {
+            var candidate = new ReadyReply { Id = editing?.Id ?? Guid.NewGuid(), Label = label.Text.Trim(), Abbreviation = abbreviation.Text.Trim(), Content = content.Text };
+            if (replies.Library.Issue(candidate) is { } issue) { message.Text = issue.Message; return; }
+            if (editing is null) replies.Library.Replies.Add(candidate);
+            else { editing.Label = candidate.Label; editing.Abbreviation = candidate.Abbreviation; editing.Content = candidate.Content; editing.ModifiedAt = DateTimeOffset.Now; }
+            replies.Save();
+        }, primary: true, small: true);
+        var grid = new Ui.FormGrid(90);
+        grid.AddRow("Ad", label);
+        grid.AddRow("Kısayol", abbreviation);
+        grid.AddRow("Metin", content);
+        return Ui.Column(6, grid, Ui.Row(10, save, message));
+    }
+
+    // ---------- Genel ----------
+
+    public void RenderGeneral()
+    {
+        var page = new StackPanel();
+        page.Children.Add(Section("Başlangıç", "Gözcü bildirim alanında (saatin yanında) küçük bir simge olarak çalışır.",
+            Ui.Check("Windows oturumu açılınca Gözcü’yü başlat", Autostart.IsEnabled, v => { try { Autostart.Set(v); } catch (Exception e) { Log.Write("başlangıç: " + e.Message); } })));
+        page.Children.Add(Section("Gizlilik", null,
+            Ui.Caption("Gözcü sohbet içeriğini okumaz: yalnız açık sohbetin başlığındaki numarayı ve senin kendi yazdıklarını (bellekte, ipucu için) kullanır. " +
+                       "Payda’ya yalnız sen Kaydet / Hatırlat / Ses üret / İşaretle düğmesine basınca yazar.", wrap: true)));
+        var updater = shell.Updater;
+        var status = Ui.Caption(updater.Available is { } u ? $"Yeni sürüm hazır: {u.Version}" : "Yeni sürüm çıkınca burada ve saatin yanında uyarı görünür.", wrap: true);
+        if (updater.Available is not null) status.Foreground = Ui.Green;
+        var updateRow = Ui.Row(8);
+        if (updater.Available is { } available)
+            Ui.Add(updateRow, Ui.Button(updater.Busy ? "Güncelleniyor…" : $"Şimdi güncelle ({available.Version})", () => shell.InstallUpdate(), primary: true, small: true), 0);
+        Ui.Add(updateRow, Ui.Button("Güncellemeleri denetle", async () =>
+        {
+            status.Text = "Denetleniyor…";
+            status.Text = await updater.CheckAsync();
+            RenderGeneral();
+        }, small: true), updateRow.Children.Count > 0 ? 8 : 0);
+        page.Children.Add(Section("Güncelleme", $"Kurulu sürüm: {Updater.CurrentVersion}", Ui.Column(8, status, updateRow)));
+        page.Children.Add(Section("Hakkında", $"Gözcü for Windows {Updater.CurrentVersion}",
+            Ui.Row(8,
+                Ui.Button("Günlük klasörünü aç", () => Process.Start("explorer.exe", AppPaths.Root), small: true),
+                Ui.Button("Ses klasörünü aç", () => { Directory.CreateDirectory(AppPaths.VoiceFolder); Process.Start("explorer.exe", AppPaths.VoiceFolder); }, small: true))));
+        generalHost.Content = page;
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        // Kapat = gizle; Gözcü bildirim alanında çalışmaya devam eder (Çıkış tepsi menüsünde).
+        if (!shell.Exiting) { e.Cancel = true; Hide(); }
+        base.OnClosing(e);
+    }
+}

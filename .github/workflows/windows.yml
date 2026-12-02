@@ -1,0 +1,140 @@
+# Windows: her gönderimde derle, sına, kurulum paketini üret. Etiket (v*) gönderilince paket sürüm sayfasına yüklenir
+# ve terminal kurulum komutu (windows.ps1) yayımlanan sürümle uçtan uca sınanır.
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Sürüm
+        id: surum
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME.TrimStart('v') -ne $v) { throw "Etiket $env:GITHUB_REF_NAME, VERSION $v ile aynı değil" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Sürüm: $v"
+
+      - name: Çekirdek testleri
+        run: dotnet test windows/Gozcu.Core.Tests -c Release --logger "console;verbosity=normal"
+
+      - name: Yayınla (tek dosya, .NET kurulumu gerektirmez)
+        run: >
+          dotnet publish windows/Gozcu.App -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -p:DebugType=none
+          -p:Version=${{ steps.surum.outputs.version }} -o out
+
+      - name: Uygulama içi sınama
+        run: |
+          $kanit = Join-Path $PWD 'kanit'
+          $p = Start-Process -FilePath out\Gozcu.exe -ArgumentList '--self-test', "`"$kanit`"" -Wait -PassThru
+          Get-Content -Encoding utf8 (Join-Path $kanit 'sinama.txt')
+          exit $p.ExitCode
+
+      - name: Kurulum paketi (Inno Setup)
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DAppVersion=${{ steps.surum.outputs.version }}" "/DSourceDir=$PWD\out" "/DOutDir=$PWD\dist" windows\installer\gozcu.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path out\Gozcu.exe -DestinationPath "dist\Gozcu-Tasinabilir-${{ steps.surum.outputs.version }}.zip"
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Kurulum sınaması (sessiz kur → yeniden açılma → denetle → kaldır)
+        run: |
+          $setup = (Get-ChildItem dist\Gozcu-Kurulum-*.exe).FullName
+          # Uygulama içi güncellemenin kullandığı bağımsız değişkenlerin aynısı (Updater.InstallerArguments).
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RELAUNCH=1' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "kurulum çıkış kodu $($p.ExitCode)" }
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Gozcu\Gozcu.exe'
+          $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).'Gözcü'
+          $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Gözcü.lnk'
+          $calisan = $null
+          for ($i = 0; $i -lt 20 -and -not $calisan; $i++) { Start-Sleep -Milliseconds 500; $calisan = Get-Process Gozcu -ErrorAction SilentlyContinue }
+          $surum = (Get-Item $exe).VersionInfo.ProductVersion
+          Write-Host "exe: $(Test-Path $exe) · sürüm: $surum · başlangıç: $run · başlat menüsü: $(Test-Path $lnk) · yeniden açıldı: $([bool]$calisan)"
+          if (-not (Test-Path $exe)) { throw 'Gozcu.exe kurulmadı' }
+          if ($run -notlike '*Gozcu.exe*--tray*') { throw 'oturum açılınca başlatma kaydı yok' }
+          if (-not (Test-Path $lnk)) { throw 'Başlat menüsü kısayolu yok' }
+          if (-not $calisan) { throw 'sessiz kurulumdan sonra Gözcü yeniden açılmadı (/RELAUNCH=1)' }
+          if (-not $surum.StartsWith('${{ steps.surum.outputs.version }}')) { throw "kurulan sürüm $surum" }
+          # Açıkken üstüne kurulum (güncelleme): Gözcü kapanır, yenisi kurulur, yeniden açılır.
+          $eski = $calisan.Id
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RELAUNCH=1' -Wait -PassThru
+          $yeni = $null
+          for ($i = 0; $i -lt 20 -and -not $yeni; $i++) { Start-Sleep -Milliseconds 500; $yeni = Get-Process Gozcu -ErrorAction SilentlyContinue | Where-Object Id -ne $eski }
+          Write-Host "üstüne kurulum: çıkış $($p.ExitCode) · eski süreç $eski · yeni süreç $($yeni.Id)"
+          if ($p.ExitCode -ne 0 -or -not $yeni) { throw 'açıkken güncelleme yeniden açılmadı' }
+          Start-Process (Join-Path $env:LOCALAPPDATA 'Programs\Gozcu\unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          Start-Sleep -Seconds 3
+          $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).'Gözcü'
+          if (Test-Path $exe) { throw 'kaldırma Gozcu.exe dosyasını silmedi' }
+          if ($run) { throw 'kaldırma başlangıç kaydını silmedi' }
+          if (Get-Process Gozcu -ErrorAction SilentlyContinue) { throw 'kaldırma Gözcü sürecini kapatmadı' }
+          Write-Host 'KURULUM SINAMASI GEÇTİ'
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Gozcu-Windows-${{ steps.surum.outputs.version }}
+          path: |
+            dist/*
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kanit-${{ github.run_number }}
+          path: kanit/*
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Sürüm sayfasına yükle
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = (Get-ChildItem dist/*).FullName
+          gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -eq 0) { gh release upload $env:GITHUB_REF_NAME $files --clobber }
+          else { gh release create $env:GITHUB_REF_NAME $files --title "${{ steps.surum.outputs.version }}" --notes "Bakım sürümü." --latest }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Terminal kurulum komutu (yayımlanan sürümle uçtan uca)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: powershell
+        run: |
+          # Kullanıcıya verilen komutun aynısı; Windows PowerShell 5.1 ile, GitHub'daki gerçek sürümden indirir.
+          Get-Content -Raw windows.ps1 | Invoke-Expression
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Gozcu\Gozcu.exe'
+          $calisan = $null
+          for ($i = 0; $i -lt 20 -and -not $calisan; $i++) { Start-Sleep -Milliseconds 500; $calisan = Get-Process Gozcu -ErrorAction SilentlyContinue }
+          $surum = (Get-Item $exe).VersionInfo.ProductVersion
+          Write-Host "terminal kurulumu: sürüm $surum · çalışıyor: $([bool]$calisan)"
+          if (-not $surum.StartsWith('${{ steps.surum.outputs.version }}') -or -not $calisan) { throw 'terminal kurulumu doğrulanamadı' }
+          Start-Process (Join-Path $env:LOCALAPPDATA 'Programs\Gozcu\unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          Write-Host 'TERMİNAL KURULUMU GEÇTİ'

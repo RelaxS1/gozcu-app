@@ -1,0 +1,79 @@
+import AppKit
+
+let arguments = CommandLine.arguments
+if let i = arguments.firstIndex(of: "--anlik-goruntu"), i + 1 < arguments.count {
+    Snapshot.run(directory: arguments[i + 1])
+}
+
+if arguments.contains("--akis-sinamasi") {
+    FlowTest.run()
+}
+
+if let i = arguments.firstIndex(of: "--liste-onizleme"), i + 1 < arguments.count {
+    MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        PaydaListPreview.run(path: arguments[i + 1])
+    }
+    exit(0)
+}
+
+if let i = arguments.firstIndex(of: "--payda-form-onizleme"), i + 1 < arguments.count {
+    MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        PaydaFormPreview.run(directory: arguments[i + 1])
+    }
+    exit(0)
+}
+
+if let i = arguments.firstIndex(of: "--liste-sinama"), i + 1 < arguments.count {
+    // Sohbet listesinin görünen satırları (numaralar maskeli; yalnız sınama).
+    MainActor.assumeIsolated {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: arguments[i + 1]).first else { return }
+        var times: [Double] = []
+        var last: (window: CGRect, rows: [ChatListRow])?
+        for _ in 0..<5 {
+            let start = Date()
+            last = ChatIdentityReader.listRows(app)
+            times.append(Date().timeIntervalSince(start) * 1000)
+        }
+        let headerStart = Date()
+        _ = ChatIdentityReader.read(app)
+        print("liste okuma süreleri (ms): \(times.map { Int($0) }), başlık okuma: \(Int(Date().timeIntervalSince(headerStart) * 1000)) ms")
+        guard let result = last else { print("liste okunamadı"); return }
+        print("görünen satır: \(result.rows.count)")
+        for row in result.rows.prefix(12) {
+            print("  y=\(Int(row.frame.minY - result.window.minY)) …\(row.phone.suffix(2)) saat=\(row.time.map { $0.range(of: #"^\d"#, options: .regularExpression) != nil ? "99:99" : "gün" } ?? "yok")")
+        }
+    }
+    exit(0)
+}
+
+if let i = arguments.firstIndex(of: "--sohbet-sinama"), i + 1 < arguments.count {
+    // Öndeki/verilen uygulamanın sohbet kimliğini okur (yalnız sınama; hiçbir şey yazmaz).
+    MainActor.assumeIsolated {
+        let app = NSRunningApplication.runningApplications(withBundleIdentifier: arguments[i + 1]).first
+        let identity = app.flatMap { ChatIdentityReader.read($0) }
+        print("uygulama=\(identity?.appName ?? "-") numara=\(identity?.phone ?? "yok") kişi-adı=\(identity?.chatName == nil ? "yok" : "var (\(identity!.chatName!.count) karakter)") hesap-anahtarı=\(identity.map { $0.accountKey.isEmpty ? "yok" : "var (\($0.accountKey.count) karakter)" } ?? "-")")
+    }
+    exit(0)
+}
+
+if let i = arguments.firstIndex(of: "--payda-sinama"), i + 1 < arguments.count {
+    let seed = arguments[i + 1]
+    let done = DispatchSemaphore(value: 0)
+    nonisolated(unsafe) var code: Int32 = 1
+    Task { @MainActor in
+        code = await PaydaLiveCheck.run(seedPath: seed)
+        done.signal()
+    }
+    while done.wait(timeout: .now()) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    exit(code)
+}
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)   // Dock'ta görünmez; yalnız menü çubuğu
+    withExtendedLifetime(delegate) { app.run() }
+}

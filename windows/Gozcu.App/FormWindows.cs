@@ -1,0 +1,538 @@
+using System.Collections.Specialized;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using Gozcu.Core;
+
+namespace Gozcu.App;
+
+/// <summary>
+/// Sohbetten doldurulan kayıt formu (Mac'teki PaydaFormView). Her zaman GÖRÜŞME olarak açılır; Tutar girilince SATIŞ'a
+/// döner. Sahibin varsayılanları: para birimi CHF; görüşmede Belirtmedi · Görmedi · Göstermedim · Almadı.
+/// </summary>
+public sealed class FormContent : UserControl
+{
+    public const string UnspecifiedWant = "Belirtmedi";
+    static readonly (string Code, string Label)[] Outcomes = [("refused", "Almadı"), ("negative", "Olumsuz"), ("nofollow", "Dönmedi")];
+    static readonly string[] Currencies = ["CHF", "TL", "EUR", "USD"];
+
+    readonly PaydaService service;
+    readonly Action close;
+    readonly SaleDraft? draft;
+    readonly string clientTxnId = Guid.NewGuid().ToString();
+
+    string phone = "", account = "", bank = "", currency = "CHF", category = "", tone = "", priceList = PaydaProjectConfig.NotShown,
+        note = "", want = "", wantId = "", bankSeen = "yok", outcome = "refused";
+    readonly TextBox amountBox = new() { FontSize = 26, FontWeight = FontWeights.Bold, BorderThickness = new Thickness(0), Background = Brushes.Transparent, MinWidth = 90 };
+    readonly ContentControl left = new();
+    readonly TextBlock heading = Ui.Text("", 18, FontWeights.Bold);
+    readonly TextBlock subheading = Ui.Caption("");
+    readonly TextBlock error = Ui.Text("", 12.5, color: Ui.Orange, wrap: true);
+    readonly Button submit;
+    readonly StackPanel amountExtras = new();
+    readonly Border amountBox2;
+
+    double? Amount => double.TryParse(amountBox.Text.Replace(',', '.').Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : null;
+    bool IsSale => Amount is not null;
+
+    public FormContent(PaydaService service, Action close, string initialAmount = "")
+    {
+        this.service = service;
+        this.close = close;
+        draft = service.MakeDraft();
+        Fill();
+        amountBox.Text = initialAmount;
+        amountBox.TextChanged += (_, _) => Refresh();
+
+        submit = Ui.Button("Görüşmeyi kaydet", async () => await SubmitAsync(), primary: true);
+        submit.IsDefault = true;
+        var cancel = Ui.Button("Vazgeç", close);
+        cancel.IsCancel = true;
+
+        var accountInfo = Ui.Column(0, Ui.Caption("Görüşülen hesap"), Ui.Text("", 13, FontWeights.SemiBold));
+        accountInfo.HorizontalAlignment = HorizontalAlignment.Right;
+        var top = new DockPanel();
+        DockPanel.SetDock(accountInfo, Dock.Right);
+        top.Children.Add(accountInfo);
+        top.Children.Add(Ui.Column(0, heading, subheading));
+        this.accountInfo = accountInfo;
+
+        var currencyBox = Ui.Combo(Currencies, currency, c => { currency = c; Refresh(); }, 92);
+        amountBox2 = Ui.Box(Ui.Row(6, amountBox, currencyBox), null, 10, new Thickness(10, 6, 8, 6));
+        var right = Ui.Column(8, Ui.Text("Tutar", 12, FontWeights.SemiBold, Ui.Secondary), amountBox2, amountExtras);
+        right.Width = 240;
+        right.Margin = new Thickness(18, 0, 0, 0);
+
+        var body = new DockPanel();
+        DockPanel.SetDock(right, Dock.Right);
+        body.Children.Add(right);
+        body.Children.Add(left);
+
+        var footer = new DockPanel { LastChildFill = false };
+        var buttons = Ui.Row(8, cancel, submit);
+        DockPanel.SetDock(buttons, Dock.Right);
+        footer.Children.Add(buttons);
+        footer.Children.Add(Ui.Text("Kayıt Payda’nın kurallarından geçer; sen onaylamadan hiçbir şey gönderilmez.", 11, color: Ui.Tertiary));
+
+        Content = service.Config is null
+            ? Ui.Column(12, Ui.Text("Payda projesi yüklenmedi. Gözcü → Payda bölümünden giriş yapıp proje seç.", 13, wrap: true), cancel)
+            : Ui.Column(14, top, body, error, footer);
+        Refresh();
+    }
+
+    readonly StackPanel accountInfo;
+
+    void Fill()
+    {
+        if (draft is null) return;
+        phone = draft.Phone?.Value ?? "";
+        account = draft.Account?.Value ?? "";
+        bank = draft.Bank?.Value ?? "";
+        currency = draft.Currency?.Value ?? "CHF";
+        category = draft.Category?.Value ?? "";
+        tone = draft.Tone?.Value ?? "";
+        priceList = draft.PriceList.Value;
+        if (draft.Category is { } c && service.TouchOptions.FirstOrDefault(o => string.Equals(o.Label, c.Value, StringComparison.CurrentCultureIgnoreCase)) is { } option)
+            wantId = option.Id;
+        if (draft.Amount is { } a) want = $"{(draft.Category is null ? "" : draft.Category.Value + " · ")}{a.Value} {draft.Currency?.Value}";
+        bankSeen = draft.Bank?.Value ?? "yok";
+        ApplyCamRule();
+    }
+
+    /// <summary>"Cam istiyor" seçili: hiçbir şey gösterilmedi (banka Görmedi, liste Göstermedim, sonuç Almadı).</summary>
+    bool CamChosen => PaydaCategories.MeansNothingShown(service.TouchOptions.FirstOrDefault(o => o.Id == wantId)?.Code ?? "");
+
+    void ApplyCamRule()
+    {
+        if (!CamChosen) return;
+        bankSeen = "yok";
+        priceList = PaydaProjectConfig.NotShown;
+        outcome = "refused";
+    }
+
+    /// <summary>Sınama: "Ne istiyor?" kutusundan seçenek seçilmiş gibi.</summary>
+    public void SelectWantForTest(string label)
+    {
+        wantId = service.TouchOptions.FirstOrDefault(o => o.Label == label)?.Id ?? "";
+        ApplyCamRule();
+        Refresh();
+    }
+
+    void Refresh()
+    {
+        heading.Text = IsSale ? "Satış" : "Görüşme";
+        heading.Foreground = IsSale ? Ui.Green : Ui.Purple;
+        subheading.Text = IsSale ? "Tutar girildi; satış olarak kaydedilecek." : "Tutar girersen satışa döner.";
+        submit.Content = IsSale ? "Satışı kaydet" : "Görüşmeyi kaydet";
+        ((TextBlock)accountInfo.Children[1]).Text = account.Length == 0 ? "seçilmedi" : account;
+        ((TextBlock)accountInfo.Children[1]).Foreground = account.Length == 0 ? Ui.Orange : Ui.Primary;
+        amountBox2.Background = IsSale ? new SolidColorBrush(Color.FromArgb(0x22, 0x16, 0xA3, 0x4A)) : Ui.Layer;
+        BuildLeft();
+        BuildAmountExtras();
+    }
+
+    void BuildLeft()
+    {
+        if (service.Config is not { } config) return;
+        var grid = new Ui.FormGrid(128);
+        var phoneBox = new TextBox { Text = phone, Width = 240, HorizontalAlignment = HorizontalAlignment.Left };
+        phoneBox.TextChanged += (_, _) => phone = phoneBox.Text;
+        grid.AddRow("Müşteri", phoneBox, draft?.Phone?.Source);
+        grid.AddRow("Hesap", Pick(config.Accounts, account, v => { account = v; Refresh(); }), service.AccountSource(service.CurrentChat) ?? draft?.Account?.Source);
+        if (IsSale)
+        {
+            grid.AddRow("Banka", Pick(config.Banks, bank, v => bank = v, allowEmpty: config.Banks.Count <= 1), draft?.Bank?.Source);
+            var categories = service.SaleOptions;
+            var categoryBox = new ComboBox { Width = 240, HorizontalAlignment = HorizontalAlignment.Left };
+            if (category.Length == 0) categoryBox.Items.Add(new ComboBoxItem { Content = "—", Tag = "" });
+            foreach (var option in categories)
+                categoryBox.Items.Add(new ComboBoxItem { Content = option.DefinedInPayda ? option.Name : option.Name + " · Payda’da yok", Tag = option.Name });
+            categoryBox.SelectedItem = categoryBox.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == category);
+            categoryBox.SelectionChanged += (_, _) => { if (categoryBox.SelectedItem is ComboBoxItem i) category = (string)i.Tag; };
+            grid.AddRow("Kategori", categoryBox, draft?.Category?.Source);
+            grid.AddRow("Üslup", Pick(config.Tones, tone, v => tone = v), draft?.Tone?.Source);
+        }
+        else
+        {
+            var wantBox = new ComboBox { Width = 240, HorizontalAlignment = HorizontalAlignment.Left };
+            wantBox.Items.Add(new ComboBoxItem { Content = UnspecifiedWant, Tag = "" });
+            foreach (var option in service.TouchOptions) wantBox.Items.Add(new ComboBoxItem { Content = option.Label, Tag = option.Id });
+            wantBox.SelectedItem = wantBox.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == wantId) ?? wantBox.Items[0];
+            wantBox.SelectionChanged += (_, _) =>
+            {
+                if (wantBox.SelectedItem is not ComboBoxItem i || (string)i.Tag == wantId) return;
+                wantId = (string)i.Tag;
+                ApplyCamRule();
+                Dispatcher.BeginInvoke(BuildLeft);   // banka/liste kutuları kilitlensin
+            };
+            grid.AddRow("Ne istiyor?", wantBox, CamChosen ? "Cam istiyor: hiçbir şey gösterilmedi" : (wantId.Length > 0 ? "Sohbetten önerildi, düzeltebilirsin" : null));
+            var detail = new TextBox { Text = want, Width = 300, HorizontalAlignment = HorizontalAlignment.Left };
+            detail.TextChanged += (_, _) => want = detail.Text;
+            grid.AddRow("Açıklama", detail);
+            var outcomes = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var (code, label) in Outcomes)
+            {
+                var radio = new RadioButton { Content = label, GroupName = "sonuc-" + clientTxnId, IsChecked = outcome == code, Margin = new Thickness(0, 0, 8, 0) };
+                radio.Checked += (_, _) => outcome = code;
+                outcomes.Children.Add(radio);
+            }
+            grid.AddRow("Sonuç", outcomes);
+            var bankBox = new ComboBox { Width = 240, HorizontalAlignment = HorizontalAlignment.Left };
+            bankBox.Items.Add(new ComboBoxItem { Content = "Görmedi", Tag = "yok" });
+            foreach (var b in config.Banks) bankBox.Items.Add(new ComboBoxItem { Content = b, Tag = b });
+            bankBox.SelectedItem = bankBox.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == bankSeen) ?? bankBox.Items[0];
+            bankBox.SelectionChanged += (_, _) => { if (bankBox.SelectedItem is ComboBoxItem i) bankSeen = (string)i.Tag; };
+            bankBox.IsEnabled = !CamChosen;
+            grid.AddRow("Banka gördü mü?", bankBox, CamChosen ? null : draft?.Bank?.Source);
+        }
+        var lockList = !IsSale && CamChosen;
+        var listBox = Pick(config.PriceListTitles.Append(PaydaProjectConfig.NotShown).Distinct().ToList(), priceList, v => priceList = v);
+        listBox.IsEnabled = !lockList;
+        grid.AddRow("Fiyat listesi", listBox, lockList ? null : draft?.PriceList.Source);
+        if (IsSale)
+        {
+            var noteBox = new TextBox { Text = note, Width = 300, HorizontalAlignment = HorizontalAlignment.Left };
+            noteBox.TextChanged += (_, _) => note = noteBox.Text;
+            grid.AddRow("Not", noteBox);
+        }
+        left.Content = grid;
+    }
+
+    static ComboBox Pick(IReadOnlyList<string> options, string value, Action<string> changed, bool allowEmpty = false)
+    {
+        var items = (allowEmpty || value.Length == 0 ? new[] { "—" } : Array.Empty<string>()).Concat(options).ToList();
+        return Ui.Combo(items, value.Length == 0 ? "—" : value, v => changed(v == "—" ? "" : v), 240);
+    }
+
+    void BuildAmountExtras()
+    {
+        amountExtras.Children.Clear();
+        if (currency != "TL")
+        {
+            if (service.Rates?.TryGetValue(currency, out var rate) == true)
+                Ui.Add(amountExtras, Ui.Caption($"1 {currency} = {RateSource.Format(rate, 2)} TL" + (Amount is { } a ? $" → {RateSource.Format(a * rate, 0)} TL" : "")), 0);
+            else Ui.Add(amountExtras, Ui.Text("Canlı kur alınıyor…", 11.5, color: Ui.Orange), 0);
+        }
+        if (amountBox.Text.Length == 0 && draft?.Amount is { } suggested && draft.Currency is { } suggestedCurrency)
+        {
+            var button = Ui.Button($"＋ Sohbette yazdığın: {suggested.Value} {suggestedCurrency.Value}", () =>
+            {
+                currency = suggestedCurrency.Value;
+                amountBox.Text = suggested.Value;
+            }, small: true);
+            button.Foreground = Ui.Green;
+            Ui.Add(amountExtras, button, 6);
+        }
+        if (IsSale) Ui.Add(amountExtras, Ui.Button("↶ Tutarı sil (görüşmeye dön)", () => amountBox.Text = "", small: true), 6);
+    }
+
+    /// <summary>Sınama: formu kullanıcı Kaydet'e basmış gibi gönderir.</summary>
+    public Task<bool> SubmitForTestAsync() => SubmitAsync();
+
+    async Task<bool> SubmitAsync()
+    {
+        error.Text = "";
+        var number = PaydaPhone.Normalize(phone);
+        if (account.Length == 0) { error.Text = "Hesap seç."; return false; }
+        bool ok;
+        submit.IsEnabled = false;
+        try
+        {
+            if (Amount is { } amount)
+            {
+                if (category.Length == 0 || tone.Length == 0) { error.Text = "Kategori ve üslup seç."; return false; }
+                if (service.SaleOptions.FirstOrDefault(o => o.Name == category) is { DefinedInPayda: false })
+                {
+                    error.Text = $"“{category}” Payda’da satış kategorisi olarak tanımlı değil; Payda satışı reddeder. Payda → Ayarlar → Satış kategorilerine ekle.";
+                    return false;
+                }
+                ok = await service.SubmitSaleAsync(clientTxnId, number, account, bank, amount, currency, category, tone, priceList, note);
+            }
+            else
+            {
+                if (number.Length == 0) { error.Text = "Görüşme için müşteri numarası gerekli."; return false; }
+                var option = service.TouchOptions.FirstOrDefault(o => o.Id == wantId);
+                if (CamChosen) ApplyCamRule();   // sohbetten gelen öneri ezilse bile kayıt "hiçbir şey gösterilmedi"
+                var text = want.Trim();
+                ok = await service.SubmitTouchAsync(number, account, option?.Code ?? "", text.Length == 0 ? option?.Label ?? UnspecifiedWant : text,
+                    outcome, bankSeen, priceList);
+            }
+        }
+        finally { submit.IsEnabled = true; }
+        if (ok) close(); else error.Text = service.Message;
+        return ok;
+    }
+
+    protected override async void OnInitialized(EventArgs e)
+    {
+        base.OnInitialized(e);
+        await service.RefreshRatesAsync();
+        BuildAmountExtras();
+    }
+}
+
+/// <summary>Engelle / Dolandırıcı olarak işaretle / Engeli kaldır — Payda blockCustomer (numara bazında, TÜM hesaplarda).</summary>
+public static class BlockContent
+{
+    public static UIElement Build(PaydaService service, BlockMode mode, Action close)
+    {
+        var phone = service.CurrentChat?.Phone;
+        var title = mode switch { BlockMode.Fraud => "Dolandırıcı olarak işaretle", BlockMode.Block => "Engelle", _ => "Engeli kaldır" };
+        var explain = mode switch
+        {
+            BlockMode.Fraud => "Bu numara Payda’da DOLANDIRICI olarak işaretlenir ve TÜM hesaplarda engellenir. Ekipten kim bu numarayla yazışırsa kartında kırmızı “DOLANDIRICI” görür.",
+            BlockMode.Block => "Bu numara TÜM hesaplarda engellenir; başka hesaptan yazarsa da kartta ENGELLİ görünür.",
+            _ => "Engel (ve varsa Dolandırıcı işareti) kaldırılır. Payda bunu yalnız yönetici ve ortağa izin verir.",
+        };
+        var noteBox = new TextBox { Width = 400, HorizontalAlignment = HorizontalAlignment.Left };
+        var hint = mode == BlockMode.Fraud ? "Ne yaptı? (ör. sahte dekont, para gelmedi)" : "Neden? (kısa not — tüm ekip görür)";
+        var message = Ui.Text("", 12, color: Ui.Orange, wrap: true);
+        Button? go = null;
+        go = Ui.Button(mode == BlockMode.Fraud ? "Dolandırıcı olarak işaretle" : title, async () =>
+        {
+            if (phone is null) return;
+            go!.IsEnabled = false;
+            var ok = await service.SetBlockAsync(phone, mode != BlockMode.Unblock, mode == BlockMode.Fraud, noteBox.Text);
+            go.IsEnabled = true;
+            if (ok) close(); else message.Text = service.Message;
+        }, primary: mode == BlockMode.Unblock, tint: mode == BlockMode.Unblock ? null : Ui.Red);
+        go.IsDefault = true;
+        go.IsEnabled = phone is not null;
+        var cancel = Ui.Button("Vazgeç", close);
+        cancel.IsCancel = true;
+        var buttons = Ui.Row(8, cancel, go);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        var column = Ui.Column(12,
+            Ui.Row(10, Ui.Text(mode == BlockMode.Unblock ? "✋" : "⚠", 22, FontWeights.Bold, mode == BlockMode.Unblock ? Ui.Purple : Ui.Red),
+                Ui.Column(0, Ui.Text(title, 17, FontWeights.SemiBold), Ui.Caption(phone ?? "Numara okunamadı"))),
+            Ui.Text(explain, 13, wrap: true));
+        if (mode != BlockMode.Unblock)
+        {
+            Ui.Add(column, Ui.Caption(hint), 12);
+            Ui.Add(column, noteBox, 4);
+        }
+        Ui.Add(column, message, 8);
+        Ui.Add(column, buttons, 8);
+        return column;
+    }
+}
+
+/// <summary>Notlu hatırlatma (Payda setReminder). Bildirim yalnız ekleyene gelir.</summary>
+public static class ReminderContent
+{
+    public static UIElement Build(PaydaService service, Action close)
+    {
+        var noteBox = new TextBox { Text = "Tekrar yaz", Width = 400, HorizontalAlignment = HorizontalAlignment.Left };
+        var due = ReminderPreset.Tomorrow.Due(DateTimeOffset.Now);
+        var date = new DatePicker { SelectedDate = due.LocalDateTime.Date, Width = 160 };
+        var time = new TextBox { Text = due.LocalDateTime.ToString("HH:mm"), Width = 70 };
+        var presets = new WrapPanel();
+        foreach (var preset in ReminderPresets.All)
+        {
+            var p = preset;
+            var b = Ui.Button(p.Label(), () =>
+            {
+                var d = p.Due(DateTimeOffset.Now).LocalDateTime;
+                date.SelectedDate = d.Date;
+                time.Text = d.ToString("HH:mm");
+            }, small: true);
+            b.Margin = new Thickness(0, 0, 6, 0);
+            presets.Children.Add(b);
+        }
+        var message = Ui.Text("", 12, color: Ui.Orange, wrap: true);
+        var go = Ui.Button("Hatırlat", async () =>
+        {
+            if (date.SelectedDate is not { } day || !TimeSpan.TryParse(time.Text, CultureInfo.InvariantCulture, out var clock))
+            {
+                message.Text = "Tarih ve saati kontrol et (ör. 18:30).";
+                return;
+            }
+            var when = new DateTimeOffset(day.Date + clock, TimeZoneInfo.Local.GetUtcOffset(day.Date + clock));
+            if (await service.AddReminderAsync(when, noteBox.Text)) close(); else message.Text = service.Message;
+        }, primary: true);
+        go.IsDefault = true;
+        var cancel = Ui.Button("Vazgeç", close);
+        cancel.IsCancel = true;
+        var buttons = Ui.Row(8, cancel, go);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        var chat = service.CurrentChat;
+        return Ui.Column(12,
+            Ui.Row(10, Ui.Glyph("", 22, Ui.Orange), Ui.Column(0, Ui.Text("Hatırlatma", 17, FontWeights.SemiBold),
+                Ui.Caption(string.Join(" · ", new[] { chat?.Phone, service.AccountFor(chat) }.Where(s => s is not null))))),
+            noteBox, presets, Ui.Row(8, Ui.Caption("Zaman"), date, time),
+            Ui.Caption("Vakti gelince yalnız sana bildirim gelir; ekip görmez."), message, buttons);
+    }
+}
+
+/// <summary>Sesli mesaj: metni açık hesabın sesiyle seslendirir; dosya Müzik\Gözcü Ses'e yazılır ve panoya dosya olarak kopyalanır.</summary>
+public static class VoiceContent
+{
+    public static UIElement Build(PaydaService service, Action close, string initialText = "")
+    {
+        var account = service.AccountFor(service.CurrentChat);
+        var aliases = service.VoiceAliases ?? [];
+        var alias = service.VoiceAlias(account);
+        var aliasBox = Ui.Combo(aliases, alias, a => { alias = a; if (account is not null) service.SetVoiceOverride(account, a); }, 180);
+        var text = new TextBox
+        {
+            Text = initialText, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 110, Width = 460,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxLength = 2000,
+        };
+        var counter = Ui.Caption($"{text.Text.Length}/2000");
+        text.TextChanged += (_, _) => counter.Text = $"{text.Text.Length}/2000";
+        var status = Ui.Text(service.VoiceStatus, 12, color: Ui.Orange, wrap: true);
+        var result = new StackPanel();
+        var player = new MediaPlayer();
+        Button? go = null;
+        go = Ui.Button(Ui.IconLabel("", "Sesi üret"), async () =>
+        {
+            if (alias is null || text.Text.Trim().Length == 0) { status.Text = alias is null ? "Ses seç." : "Metin yaz."; return; }
+            go!.IsEnabled = false;
+            status.Text = "Üretiliyor…";
+            var path = await service.GenerateVoiceAsync(text.Text.Trim(), alias, account ?? "");
+            go.IsEnabled = true;
+            status.Text = service.VoiceStatus;
+            if (path is null) return;
+            CopyFile(path);
+            result.Children.Clear();
+            Ui.Add(result, Ui.Box(Ui.Column(6,
+                Ui.Text("✔ " + Path.GetFileName(path), 12.5, FontWeights.SemiBold),
+                Ui.Caption("Dosya panoda: sohbette Ctrl+V ile ekle ya da sürükle."),
+                Ui.Row(6,
+                    Ui.Button(Ui.IconLabel("", "Dinle", 12), () => { player.Open(new Uri(path)); player.Play(); }, small: true),
+                    Ui.Button(Ui.IconLabel("", "Durdur", 12), () => player.Stop(), small: true),
+                    Ui.Button(Ui.IconLabel("", "Tekrar kopyala", 12), () => CopyFile(path), small: true),
+                    Ui.Button(Ui.IconLabel("", "Klasörde göster", 12), () => System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\""), small: true))),
+                Ui.PurpleWash, 10, new Thickness(10, 8, 10, 8)), 0);
+        }, primary: true);
+        var cancel = Ui.Button("Kapat", close);
+        cancel.IsCancel = true;
+        var buttons = Ui.Row(8, cancel, go);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        if (service.VoiceAliases is null) _ = service.LoadVoicesAsync().ContinueWith(_ => Application.Current.Dispatcher.BeginInvoke(() =>
+        {
+            aliasBox.Items.Clear();
+            foreach (var a in service.VoiceAliases ?? []) aliasBox.Items.Add(a);
+            alias = service.VoiceAlias(account);
+            if (alias is not null) aliasBox.SelectedItem = alias;
+            status.Text = service.VoiceStatus;
+        }));
+        return Ui.Column(12,
+            Ui.Row(10, Ui.Glyph("", 22, Ui.Purple), Ui.Column(0, Ui.Text("Sesli mesaj", 17, FontWeights.SemiBold),
+                Ui.Caption(account is null ? "Hesap eşlenmedi — sesi kendin seç" : $"Hesap: {account} · ses kendiliğinden seçildi"))),
+            Ui.Row(8, Ui.Caption("Ses"), aliasBox), text, counter, status, result, buttons);
+    }
+
+    static void CopyFile(string path)
+    {
+        try { Clipboard.SetFileDropList(new StringCollection { path }); } catch { }
+    }
+}
+
+/// <summary>Payda'nın ortak metinlerini Hazır Yanıtlar'a aktarma; kısayol ZORUNLU (Gözcü önerir, kullanıcı değiştirir).</summary>
+public sealed class ImportContent : UserControl
+{
+    readonly PaydaService service;
+    readonly RepliesStore replies;
+    readonly Action? close;
+    readonly Dictionary<string, string> shortcuts = new();
+    readonly HashSet<string> selected = new();
+    readonly Dictionary<string, string> issues = new();
+    string result = "";
+
+    public ImportContent(PaydaService service, RepliesStore replies, Action? close, bool compact = false)
+    {
+        this.service = service;
+        this.replies = replies;
+        this.close = close;
+        Suggest();
+        foreach (var s in Importable()) selected.Add(s.Id);
+        Render(compact);
+    }
+
+    IEnumerable<PaydaSnippet> Importable() => service.Snippets.Where(s => replies.Library.Existing(s.Body) is null);
+
+    void Suggest()
+    {
+        var taken = replies.Library.Replies.Select(r => r.Abbreviation).ToHashSet();
+        foreach (var snippet in service.Snippets.Where(s => !shortcuts.ContainsKey(s.Id) && replies.Library.Existing(s.Body) is null))
+        {
+            var suggestion = ReadyReplyShortcut.Suggest(snippet.DisplayTitle, taken);
+            shortcuts[snippet.Id] = suggestion;
+            taken.Add(suggestion);
+        }
+    }
+
+    void Render(bool compact)
+    {
+        var column = new StackPanel();
+        if (!compact)
+            Ui.Add(column, Ui.Column(2, Ui.Text("Payda metinlerini Hazır Yanıtlar’a ekle", 17, FontWeights.SemiBold),
+                Ui.Caption("Her metne bir kısayol gerekir; yazınca metin yerine konur.")), 0);
+        if (!service.SnippetsAllowed) Ui.Add(column, Ui.Caption("Payda’daki rolün ortak metinleri okumaya izin vermiyor."), 10);
+        else if (service.Snippets.Count == 0) Ui.Add(column, Ui.Caption("Payda’da henüz ortak hazır metin yok (Payda → Hazır metinler)."), 10);
+        else
+        {
+            var rows = new StackPanel();
+            foreach (var snippet in service.Snippets) Ui.Add(rows, Row(snippet, compact), 4);
+            Ui.Add(column, new ScrollViewer { Content = rows, MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, 10);
+            var add = Ui.Button($"Seçilenleri ekle ({selected.Count})", () => Run(compact), primary: true);
+            add.IsEnabled = selected.Count > 0;
+            var all = Ui.Button("Hepsini seç", () => { foreach (var s in Importable()) selected.Add(s.Id); Render(compact); });
+            var bar = new DockPanel { LastChildFill = false };
+            var right = Ui.Row(8);
+            if (close is not null) { var c = Ui.Button("Kapat", close); c.IsCancel = true; right.Children.Add(c); }
+            Ui.Add(right, add, 8);
+            DockPanel.SetDock(right, Dock.Right);
+            bar.Children.Add(right);
+            bar.Children.Add(all);
+            Ui.Add(column, bar, 10);
+        }
+        if (result.Length > 0) Ui.Add(column, Ui.Caption(result, wrap: true), 6);
+        Content = column;
+    }
+
+    UIElement Row(PaydaSnippet snippet, bool compact)
+    {
+        var already = replies.Library.Existing(snippet.Body);
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var check = new CheckBox { IsChecked = selected.Contains(snippet.Id), IsEnabled = already is null, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 6, 0) };
+        check.Checked += (_, _) => selected.Add(snippet.Id);
+        check.Unchecked += (_, _) => selected.Remove(snippet.Id);
+        grid.Children.Add(check);
+        var texts = Ui.Column(1, Ui.Text(snippet.DisplayTitle, 13, FontWeights.Medium),
+            Ui.Text($"{snippet.Category} · {snippet.Body.Replace('\n', ' ')}", 11.5, color: Ui.Secondary));
+        if (issues.TryGetValue(snippet.Id, out var issue)) texts.Children.Add(Ui.Text(issue, 11.5, color: Ui.Red));
+        Grid.SetColumn(texts, 1);
+        grid.Children.Add(texts);
+        FrameworkElement side;
+        if (already is not null) side = Ui.Text("✔ Ekli: " + already.Abbreviation, 12, color: Ui.Green);
+        else
+        {
+            var box = new TextBox { Text = shortcuts.GetValueOrDefault(snippet.Id, ""), Width = compact ? 110 : 130, ToolTip = "Zorunlu. Gözcü önerdi; istediğin gibi değiştir." };
+            box.TextChanged += (_, _) => shortcuts[snippet.Id] = box.Text;
+            side = box;
+        }
+        side.Margin = new Thickness(8, 0, 0, 0);
+        side.VerticalAlignment = VerticalAlignment.Top;
+        Grid.SetColumn(side, 2);
+        grid.Children.Add(side);
+        return grid;
+    }
+
+    void Run(bool compact)
+    {
+        var chosen = service.Snippets.Where(s => selected.Contains(s.Id) && replies.Library.Existing(s.Body) is null).ToList();
+        var found = replies.Import(chosen.Select(s => (s.DisplayTitle, shortcuts.GetValueOrDefault(s.Id, ""), s.Body)).ToList());
+        issues.Clear();
+        for (var i = 0; i < chosen.Count; i++) if (found[i] is { } issue) issues[chosen[i].Id] = issue.Message;
+        if (issues.Count == 0) { result = $"{chosen.Count} metin Hazır Yanıtlar’a eklendi."; selected.Clear(); }
+        else result = "Hiçbiri eklenmedi: kırmızı kısayolları düzelt.";
+        Render(compact);
+    }
+}

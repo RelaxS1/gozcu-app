@@ -1,0 +1,81 @@
+using Gozcu.Core;
+using Xunit;
+
+namespace Gozcu.Core.Tests;
+
+/// <summary>Dolandırıcı notu, Cam istiyor kuralı ve yeni sürüm denetimi (Mac'teki GozcuTests ile aynı beklentiler).</summary>
+public class ReleaseTests
+{
+    [Fact] public void FraudNoteStartsWithMarker()
+    {
+        Assert.Equal("DOLANDIRICI · sahte dekont", PaydaFraud.Note("sahte dekont"));
+        Assert.Equal("DOLANDIRICI", PaydaFraud.Note("  "));
+        Assert.Equal("Dolandırıcı · para gelmedi", PaydaFraud.Note("Dolandırıcı · para gelmedi"));
+    }
+
+    [Fact] public void OldPaydaNoteMeansFraud()
+    {
+        Assert.True(PaydaFraud.IsFraud(false, true, "DOLANDIRICI · sahte dekont"));
+        Assert.True(PaydaFraud.IsFraud(false, true, "dolandırıcı"));
+        Assert.False(PaydaFraud.IsFraud(false, false, "DOLANDIRICI"));
+        Assert.False(PaydaFraud.IsFraud(false, true, "spam atıyor"));
+        Assert.True(PaydaFraud.IsFraud(true, true, ""));
+        Assert.Equal("sahte dekont", PaydaFraud.DisplayNote("DOLANDIRICI · sahte dekont"));
+        Assert.Equal("", PaydaFraud.DisplayNote("DOLANDIRICI"));
+        Assert.Equal("spam", PaydaFraud.DisplayNote("spam"));
+    }
+
+    [Fact] public void CustomerReadsOldPaydaFraud()
+    {
+        var card = new PaydaCustomer("+41790000006", new Dictionary<string, object?>
+        {
+            ["blocked"] = true, ["blockNote"] = "DOLANDIRICI · sahte dekont", ["blockedByName"] = "Ece",
+        });
+        Assert.True(card.Fraud);
+        Assert.Equal("sahte dekont", card.BlockNote);
+        Assert.Equal(ListStatusKind.Fraud, card.Status(4).Kind);
+    }
+
+    [Fact] public void CamMeansNothingShown()
+    {
+        var options = PaydaCategories.TouchOptions(PaydaCategories.DefaultTouch);
+        Assert.True(PaydaCategories.MeansNothingShown(options[0].Code));
+        Assert.False(PaydaCategories.MeansNothingShown(options[1].Code));
+        Assert.False(PaydaCategories.MeansNothingShown(""));
+    }
+
+    const string Json = """
+    {"tag_name":"v2.3.0","draft":false,"prerelease":false,"assets":[
+      {"name":"Gozcu-Mac-2.3.0.zip","browser_download_url":"https://github.com/RelaxS1/gozcu-app/releases/download/v2.3.0/Gozcu-Mac-2.3.0.zip","digest":"sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+      {"name":"Gozcu-Kurulum-2.3.0.exe","browser_download_url":"https://github.com/RelaxS1/gozcu-app/releases/download/v2.3.0/Gozcu-Kurulum-2.3.0.exe","digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]}
+    """;
+
+    [Fact] public void PicksPlatformAsset()
+    {
+        var win = ReleaseUpdate.Parse(Json, "Gozcu-Kurulum-", ".exe");
+        Assert.NotNull(win);
+        Assert.Equal("2.3.0", win!.Version);
+        Assert.EndsWith("Gozcu-Kurulum-2.3.0.exe", win.DownloadUrl.AbsoluteUri);
+        Assert.Equal("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", win.Sha256);
+        var mac = ReleaseUpdate.Parse(Json, "Gozcu-Mac-", ".zip");
+        Assert.Equal(new string('a', 64), mac!.Sha256);
+    }
+
+    [Fact] public void RejectsMissingOrForeignAssets()
+    {
+        Assert.Null(ReleaseUpdate.Parse(Json.Replace("Gozcu-Kurulum-2.3.0.exe\",\"browser", "Baska.exe\",\"browser"), "Gozcu-Kurulum-", ".exe"));
+        Assert.Null(ReleaseUpdate.Parse(Json.Replace("https://github.com/RelaxS1/gozcu-app/releases/download/v2.3.0/Gozcu-Kurulum", "https://kotu.example/Gozcu-Kurulum"), "Gozcu-Kurulum-", ".exe"));
+        Assert.Null(ReleaseUpdate.Parse(Json.Replace("\"prerelease\":false", "\"prerelease\":true"), "Gozcu-Kurulum-", ".exe"));
+        Assert.Null(ReleaseUpdate.Parse("{bozuk", "Gozcu-Kurulum-", ".exe"));
+        Assert.Null(ReleaseUpdate.Parse(Json.Replace("v2.3.0\"", "v2.x\""), "Gozcu-Kurulum-", ".exe"));
+    }
+
+    [Theory]
+    [InlineData("2.3.0", "2.2.0", true)]
+    [InlineData("2.10.0", "2.9.3", true)]
+    [InlineData("2.2", "2.2.0", false)]
+    [InlineData("2.2.0", "2.2.0.0", false)]
+    [InlineData("2.1.9", "2.2.0", false)]
+    [InlineData("bozuk", "2.2.0", false)]
+    public void ComparesVersions(string candidate, string current, bool newer) => Assert.Equal(newer, ReleaseUpdate.IsNewer(candidate, current));
+}
