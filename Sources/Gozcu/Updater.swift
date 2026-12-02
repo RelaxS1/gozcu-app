@@ -75,27 +75,11 @@ final class Updater {
         defer { busy = false; onChange?() }
         do {
             let work = FileManager.default.temporaryDirectory.appendingPathComponent("gozcu-guncelleme-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-            var request = URLRequest(url: update.downloadURL, timeoutInterval: 300)
-            request.setValue("Gozcu-Guncelleme", forHTTPHeaderField: "User-Agent")
-            let (downloaded, response) = try await URLSession.shared.download(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return "İndirme başarısız." }
-            let zip = work.appendingPathComponent(update.assetName)
-            try FileManager.default.moveItem(at: downloaded, to: zip)
-            if let expected = update.sha256 {
-                let actual = SHA256.hash(data: try Data(contentsOf: zip)).map { String(format: "%02x", $0) }.joined()
-                guard actual == expected else { return "İndirilen dosya bozuk (SHA-256 tutmadı); kurulmadı." }
+            let newApp: URL
+            switch await Self.prepare(update, in: work, sameSignatureAs: destination) {
+            case .failure(let problem): return problem.text
+            case .success(let app): newApp = app
             }
-            let unpacked = work.appendingPathComponent("paket")
-            guard Self.run("/usr/bin/ditto", ["-x", "-k", zip.path, unpacked.path]).status == 0 else { return "Paket açılamadı." }
-            let newApp = unpacked.appendingPathComponent("Gozcu.app")
-            guard FileManager.default.fileExists(atPath: newApp.path) else { return "Pakette Gozcu.app yok." }
-            guard Self.run("/usr/bin/codesign", ["--verify", "--strict", "--deep", newApp.path]).status == 0 else {
-                return "Yeni sürümün imzası geçersiz; kurulmadı."
-            }
-            // Aynı imza: Erişilebilirlik izni korunur ve başkasının imzaladığı paket kurulmaz.
-            let mine = Self.designatedRequirement(destination.path), theirs = Self.designatedRequirement(newApp.path)
-            guard let mine, mine == theirs else { return "Yeni sürüm farklı bir imzayla gelmiş; güvenlik için kurulmadı." }
             let script = work.appendingPathComponent("degistir.sh")
             try """
             #!/bin/bash
@@ -120,6 +104,56 @@ final class Updater {
             return nil
         } catch {
             return "Güncelleme başarısız: \(error.localizedDescription)"
+        }
+    }
+
+    struct Problem: Error { let text: String }
+
+    /// İndir → SHA-256 → aç → imza geçerli mi → kurulu uygulamayla AYNI imza mı. Kurulu uygulamaya dokunmaz.
+    static func prepare(_ update: ReleaseUpdate, in work: URL, sameSignatureAs installed: URL) async -> Result<URL, Problem> {
+        do {
+            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            var request = URLRequest(url: update.downloadURL, timeoutInterval: 300)
+            request.setValue("Gozcu-Guncelleme", forHTTPHeaderField: "User-Agent")
+            let (downloaded, response) = try await URLSession.shared.download(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return .failure(Problem(text: "İndirme başarısız.")) }
+            let zip = work.appendingPathComponent(update.assetName)
+            try FileManager.default.moveItem(at: downloaded, to: zip)
+            if let expected = update.sha256 {
+                let actual = SHA256.hash(data: try Data(contentsOf: zip)).map { String(format: "%02x", $0) }.joined()
+                guard actual == expected else { return .failure(Problem(text: "İndirilen dosya bozuk (SHA-256 tutmadı); kurulmadı.")) }
+            }
+            let unpacked = work.appendingPathComponent("paket")
+            guard run("/usr/bin/ditto", ["-x", "-k", zip.path, unpacked.path]).status == 0 else { return .failure(Problem(text: "Paket açılamadı.")) }
+            let newApp = unpacked.appendingPathComponent("Gozcu.app")
+            guard FileManager.default.fileExists(atPath: newApp.path) else { return .failure(Problem(text: "Pakette Gozcu.app yok.")) }
+            guard run("/usr/bin/codesign", ["--verify", "--strict", "--deep", newApp.path]).status == 0 else {
+                return .failure(Problem(text: "Yeni sürümün imzası geçersiz; kurulmadı."))
+            }
+            // Aynı imza: Erişilebilirlik izni korunur ve başkasının imzaladığı paket kurulmaz.
+            let mine = designatedRequirement(installed.path), theirs = designatedRequirement(newApp.path)
+            guard let mine, mine == theirs else { return .failure(Problem(text: "Yeni sürüm farklı bir imzayla gelmiş; güvenlik için kurulmadı.")) }
+            return .success(newApp)
+        } catch {
+            return .failure(Problem(text: "Güncelleme başarısız: \(error.localizedDescription)"))
+        }
+    }
+
+    /// `Gozcu --guncelleme-sinama [kurulu.app]`: GitHub'daki son Mac paketini gerçekten indirip doğrular, KURMAZ.
+    static func selfCheck(installed: URL) async -> Int32 {
+        var request = URLRequest(url: ReleaseUpdate.latestURL, timeoutInterval: 20)
+        request.setValue("Gozcu-Guncelleme", forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
+              let update = ReleaseUpdate.parse(data, assetPrefix: assetPrefix, assetSuffix: assetSuffix) else {
+            print("✗ son sürüm okunamadı ya da Mac paketi yok"); return 1
+        }
+        print("son sürüm \(update.version) · paket \(update.assetName) · sha256 \(update.sha256 == nil ? "yok" : "var")")
+        print("kurulu \(installed.path): yeni mi? \(ReleaseUpdate.isNewer(update.version, than: Bundle(url: installed)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0") ? "evet" : "hayır (güncel)")")
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("gozcu-guncelleme-sinama-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: work) }
+        switch await prepare(update, in: work, sameSignatureAs: installed) {
+        case .failure(let problem): print("✗ \(problem.text)"); return 1
+        case .success: print("✓ indirildi, SHA-256 tuttu, imza geçerli ve kurulu Gözcü ile aynı imza (kurulmadı)"); return 0
         }
     }
 
