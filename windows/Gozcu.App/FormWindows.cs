@@ -383,7 +383,7 @@ public static class VoiceContent
         var aliasBox = Ui.Combo(aliases, alias, a => { alias = a; if (account is not null) service.SetVoiceOverride(account, a); }, embedded ? 130 : 180);
         var text = new TextBox
         {
-            Text = initialText, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = embedded ? 84 : 110,
+            Text = initialText, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = embedded ? 70 : 110,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxLength = 2000,
         };
         if (!embedded) text.Width = 460;
@@ -430,7 +430,7 @@ public static class VoiceContent
         FillChips();
         tags.Children.Add(Ui.Caption("Duygu ara"));
         tags.Children.Add(search);
-        tags.Children.Add(new ScrollViewer { Content = chips, MaxHeight = embedded ? 170 : 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        tags.Children.Add(new ScrollViewer { Content = chips, MaxHeight = embedded ? 120 : 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         Ui.Add(tags, Ui.Caption("Etiketli metin ElevenLabs’in yeni (v3) sesiyle okunur.", wrap: true), 4);
         Button? tagToggle = null;
         tagToggle = Ui.Button(Ui.IconLabel("\uE76E", "Duygu ekle", 12), () =>

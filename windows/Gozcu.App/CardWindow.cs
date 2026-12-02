@@ -65,6 +65,7 @@ public sealed class CardWindow : Window
             Background = Ui.Surface, BorderBrush = Ui.Stroke, BorderThickness = new Thickness(1), Effect = Ui.Shadow(), Child = layers,
         };
         Content = shell;
+        SizeChanged += (_, _) => KeepOnScreen();
         service.Changed += () => Dispatcher.BeginInvoke(Render);
         service.ChatChanged += () => Dispatcher.BeginInvoke(() => { CloseVoice(); open = Drawer.None; confirmFraud = false; Render(); });
         MouseLeftButtonDown += (_, e) =>
@@ -75,6 +76,18 @@ public sealed class CardWindow : Window
             }
         };
         Render();
+    }
+
+    /// <summary>Kart aşağı uzayınca (ses bölümü) ekranın altına taşmasın: gerekirse yukarı kaydırılır.</summary>
+    void KeepOnScreen()
+    {
+        if (PreviewMode || !IsVisible) return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        var area = System.Windows.Forms.Screen.FromHandle(hwnd).WorkingArea;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double top = area.Top / dpi.DpiScaleY, bottom = area.Bottom / dpi.DpiScaleY;
+        if (Top + ActualHeight > bottom) Top = Math.Max(top, bottom - ActualHeight);
     }
 
     static Button? FindButton(DependencyObject? node)

@@ -127,7 +127,7 @@ struct PaydaVoiceView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: embedded ? 150 : 200)
+            .frame(maxHeight: embedded ? 120 : 200)
             Text("Etiketli metin ElevenLabs’in yeni (v3) sesiyle okunur.").font(.caption2).foregroundStyle(.tertiary)
         }
     }
