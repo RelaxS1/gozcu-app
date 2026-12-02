@@ -10,8 +10,9 @@ ana() {
   local os; os="$(sw_vers -productVersion)"
   if [ "${os%%.*}" -lt 14 ]; then echo "macOS 14 (Sonoma) ya da yenisi gerekir (bu Mac: $os)."; exit 1; fi
 
-  local tmp; tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' EXIT
+  GOZCU_TMP="$(mktemp -d)"
+  trap 'rm -rf "${GOZCU_TMP:-}"' EXIT
+  local tmp="$GOZCU_TMP"
   echo "Gözcü: son sürüm aranıyor…"
   curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: Gozcu-Kurulum" \
     "https://api.github.com/repos/$repo/releases/latest" -o "$tmp/surum.json"
@@ -36,7 +37,8 @@ ana() {
   ditto -x -k "$tmp/gozcu.zip" "$tmp/paket"
   codesign --verify --strict --deep "$tmp/paket/Gozcu.app" || { echo "Paket imzası geçersiz; kurulmadı."; exit 1; }
 
-  pkill -x Gozcu 2>/dev/null && sleep 1 || true
+  # Yalnız bu klasördeki Gözcü kapatılır (başka yerden çalışan kopyaya dokunulmaz).
+  pkill -f "$klasor/Gozcu.app/Contents/MacOS/Gozcu" 2>/dev/null && sleep 1 || true
   local sudo=""
   if [ ! -w "$klasor" ]; then sudo="sudo"; echo "$klasor klasörüne yazmak için Mac şifren istenecek."; fi
   $sudo rm -rf "$klasor/Gozcu.app"
