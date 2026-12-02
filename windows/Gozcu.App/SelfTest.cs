@@ -415,6 +415,10 @@ public static class SelfTest
         voiceCard.ToggleVoice(tagsOpen: true, initialText: "[heyecanlı] Hallo Schatz, bin gleich da ");
         await Shot("kart-ses", voiceCard);
         voiceCard.Close();
+        var confirmCard = new CardWindow(PreviewService(false, "")) { PreviewMode = true, Left = 1040, Top = 40 };
+        confirmCard.ShowFraudConfirm();
+        await Shot("kart-dolandirici-onay", confirmCard);
+        confirmCard.Close();
 
         // Masaüstü görüntüsü: sahte sohbet + yanında kart (gerçek Windows çizimi, Fluent tema)
         rogueCard.Hide();

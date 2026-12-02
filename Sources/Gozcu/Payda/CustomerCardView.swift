@@ -15,6 +15,8 @@ struct CustomerCardView: View {
     var keyboard: (Bool) -> Void = { _ in }
     /// Önizleme: ses bölümü açık çizilsin.
     var startWithVoice = false
+    /// Önizleme: Dolandırıcı onayı açık çizilsin.
+    var startWithFraudConfirm = false
 
     @State private var copiedID: String?
     @State private var voiceOpen = false
@@ -31,6 +33,7 @@ struct CustomerCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
+            fraudConfirm
             content
             reminders
             suggestions
@@ -60,31 +63,67 @@ struct CustomerCardView: View {
             withAnimation(.easeInOut(duration: 0.45)) { glow = true }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .onAppear { if startWithVoice { voiceOpen = true } }
+        .onAppear { if startWithVoice { voiceOpen = true }; if startWithFraudConfirm { confirmFraud = true } }
         .onChange(of: bridge.currentChat?.conversationKey) { confirmFraud = false; actionNote = nil }
         .background(GeometryReader { proxy in Color.clear.preference(key: CardSizeKey.self, value: proxy.size) })
         .onPreferenceChange(CardSizeKey.self) { size in MainActor.assumeIsolated { onResize(size) } }
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
             ToolIcon(symbol: "person.crop.rectangle.stack.fill", tint: .purple, size: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(bridge.currentChat?.phone ?? bridge.currentChat?.chatName ?? "Numara okunamadı").font(.callout.weight(.semibold).monospacedDigit())
                     .foregroundStyle(isFraud ? Color.red : Color.primary)
+                    .lineLimit(1).minimumScaleFactor(0.8)
                 Text([bridge.currentChat?.appName, bridge.account(for: bridge.currentChat).map { "Hesap: \($0)" } ?? "Hesap eşlenmedi"]
                         .compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
+            .layoutPriority(1)
             Spacer(minLength: 4)
-            if !bridge.unfilledPhones.isEmpty {
-                Label("\(bridge.unfilledPhones.count)", systemImage: "pencil.line")
-                    .font(.caption2.weight(.semibold).monospacedDigit())
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Color.purple.opacity(0.18), in: Capsule())
-                    .foregroundStyle(.purple)
-                    .help("Bugün yazıştığın ama Payda’ya girilmemiş sohbet sayısı. Gün sonunda bir kez hatırlatılır.")
+            VStack(alignment: .trailing, spacing: 3) {
+                // Sahip: Dolandırıcı vurgulu alan değil, sağ üstte küçük düğme (dokununca kart içinde tek onay).
+                if bridge.currentChat?.phone != nil, !isFraud, !confirmFraud {
+                    Button { confirmFraud = true } label: { Label("Dolandırıcı", systemImage: "exclamationmark.shield") }
+                        .buttonStyle(CardButtonStyle(color: .red, filled: false, compact: true)).fixedSize()
+                        .help("Dolandırıcı olarak işaretle: numara tüm hesaplarda engellenir, kart kırmızı yanar")
+                }
+                if !bridge.unfilledPhones.isEmpty {
+                    Label("\(bridge.unfilledPhones.count)", systemImage: "pencil.line")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.purple.opacity(0.18), in: Capsule())
+                        .foregroundStyle(.purple)
+                        .help("Bugün yazıştığın ama Payda’ya girilmemiş sohbet sayısı. Gün sonunda bir kez hatırlatılır.")
+                }
             }
+        }
+    }
+
+    /// Sağ üstteki Dolandırıcı'ya basılınca: kart içinde tek onay (çalışan geri alamaz, kaldırmayı yönetici/ortak yapar).
+    @ViewBuilder private var fraudConfirm: some View {
+        if confirmFraud, bridge.currentChat?.phone != nil, !isFraud {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Dolandırıcı olarak işaretlensin mi? Numara TÜM hesaplarda engellenir; kaldırmayı yalnız yönetici/ortak yapabilir.")
+                    .font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    Button {
+                        Task {
+                            let phone = PaydaPhone.normalize(bridge.currentChat?.phone ?? "")
+                            _ = await bridge.setBlock(phone: phone, block: true, fraud: true, note: "")
+                            confirmFraud = false
+                            actionNote = bridge.message
+                        }
+                    } label: { Label("Evet, işaretle", systemImage: "exclamationmark.shield.fill") }
+                        .buttonStyle(CardButtonStyle(color: .red, filled: true, compact: true)).fixedSize()
+                        .disabled(bridge.busy)
+                    Button("Vazgeç") { confirmFraud = false }
+                        .buttonStyle(CardButtonStyle(color: .secondary, filled: false, compact: true)).fixedSize()
+                }
+            }
+            .padding(8)
+            .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
         }
     }
 
@@ -250,55 +289,29 @@ struct CustomerCardView: View {
         keyboard(open)
     }
 
-    /// Tek dokunuş: Dolandırıcı (kart içinde tek onay; çalışan geri alamaz) ve Cam istiyor. Engelle düğmesi yok —
-    /// Payda 5 kez almayanda kendisi ENGELLE uyarısı veriyor (sahip). Engeli kaldır yalnız engelli numarada.
+    /// Tek dokunuş Cam istiyor. Engelle düğmesi yok — Payda 5 kez almayanda kendisi ENGELLE uyarısı veriyor (sahip).
+    /// Engeli kaldır yalnız engelli numarada. (Dolandırıcı: sağ üstte küçük düğme.)
     @ViewBuilder private var quickActions: some View {
         if bridge.currentChat?.phone != nil {
             let card: PaydaCustomer? = { if case .found(let card) = bridge.customer { return card } else { return nil } }()
             HStack(spacing: 6) {
                 // Kart odak almayan pencerede durur: sistem düğmeleri orada griye döner. Renk elle çizilir.
-                if card?.fraud != true {
-                    if confirmFraud {
-                        Button {
-                            Task {
-                                let phone = PaydaPhone.normalize(bridge.currentChat?.phone ?? "")
-                                _ = await bridge.setBlock(phone: phone, block: true, fraud: true, note: "")
-                                confirmFraud = false
-                                actionNote = bridge.message
-                            }
-                        } label: { Label("Evet, işaretle", systemImage: "exclamationmark.shield.fill") }
-                            .buttonStyle(CardButtonStyle(color: .red, filled: true)).fixedSize()
-                            .disabled(bridge.busy)
-                        Button("Vazgeç") { confirmFraud = false }
-                            .buttonStyle(CardButtonStyle(color: .secondary, filled: false)).fixedSize()
-                    } else {
-                        Button { confirmFraud = true } label: { Label("Dolandırıcı", systemImage: "exclamationmark.shield.fill") }
-                            .buttonStyle(CardButtonStyle(color: .red, filled: true)).fixedSize()
-                            .help("Dolandırıcı olarak işaretle: numara tüm hesaplarda engellenir, kart kırmızı yanar")
+                Button {
+                    Task {
+                        if bridge.account(for: bridge.currentChat) == nil { openForm(.cam); return }
+                        _ = await bridge.quickCam()
+                        actionNote = bridge.message
                     }
-                }
-                if !confirmFraud {
-                    Button {
-                        Task {
-                            if bridge.account(for: bridge.currentChat) == nil { openForm(.cam); return }
-                            _ = await bridge.quickCam()
-                            actionNote = bridge.message
-                        }
-                    } label: { Label("Cam istiyor", systemImage: "video.slash") }
-                        .buttonStyle(CardButtonStyle(color: .purple, filled: false)).fixedSize()
-                        .disabled(bridge.busy)
-                        .help("Tek dokunuşla görüşme: Cam istiyor · banka Görmedi · liste Göstermedim · Almadı")
-                    if card?.blocked == true {
-                        Button { openBlock(.unblock) } label: { Image(systemName: "lock.open") }
-                            .buttonStyle(CardButtonStyle(color: .secondary, filled: false)).fixedSize()
-                            .help("Engeli kaldır — Payda yalnız yönetici ya da ortağa izin verir")
-                    }
+                } label: { Label("Cam istiyor", systemImage: "video.slash") }
+                    .buttonStyle(CardButtonStyle(color: .purple, filled: false)).fixedSize()
+                    .disabled(bridge.busy)
+                    .help("Tek dokunuşla görüşme: Cam istiyor · banka Görmedi · liste Göstermedim · Almadı")
+                if card?.blocked == true {
+                    Button { openBlock(.unblock) } label: { Label("Engeli kaldır", systemImage: "lock.open") }
+                        .buttonStyle(CardButtonStyle(color: .secondary, filled: false)).fixedSize()
+                        .help("Payda yalnız yönetici ya da ortağa izin verir")
                 }
                 Spacer(minLength: 0)
-            }
-            if confirmFraud {
-                Text("Numara TÜM hesaplarda engellenir ve kart kırmızı yanar. Kaldırmayı yalnız yönetici/ortak yapabilir.")
-                    .font(.caption2).foregroundStyle(.red)
             }
         }
     }
@@ -341,12 +354,13 @@ struct CustomerCardView: View {
 private struct CardButtonStyle: ButtonStyle {
     var color: Color
     var filled: Bool
+    var compact = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.callout.weight(.semibold))
+            .font(compact ? .caption2.weight(.semibold) : .callout.weight(.semibold))
             .foregroundStyle(filled ? Color.white : color)
-            .padding(.horizontal, 10).padding(.vertical, 4)
+            .padding(.horizontal, compact ? 6 : 10).padding(.vertical, compact ? 2 : 4)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(filled ? color.opacity(configuration.isPressed ? 0.7 : 1) : color.opacity(configuration.isPressed ? 0.18 : 0.08)))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(color.opacity(filled ? 0 : 0.55), lineWidth: 1))

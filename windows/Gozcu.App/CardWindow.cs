@@ -97,6 +97,7 @@ public sealed class CardWindow : Window
     {
         var root = new StackPanel();
         Ui.Add(root, Header(), 0);
+        if (FraudConfirm() is { } confirm) Ui.Add(root, confirm, 8);
         Ui.Add(root, Body(), 10);
         if (Reminders() is { } reminders) Ui.Add(root, reminders, 10);
         if (Suggestions() is { } suggestions) Ui.Add(root, suggestions, 10);
@@ -149,53 +150,47 @@ public sealed class CardWindow : Window
         glow.BeginAnimation(OpacityProperty, pulse);
     }
 
+    /// <summary>Sağ üstteki Dolandırıcı'ya basılınca: kart içinde tek onay (çalışan geri alamaz, kaldırmayı yönetici/ortak yapar).</summary>
+    UIElement? FraudConfirm()
+    {
+        if (!confirmFraud || service.CurrentChat?.Phone is not { } phone || IsFraud) return null;
+        var yes = Ui.Button(Ui.Text("⚠ Evet, işaretle", 12, FontWeights.SemiBold, Brushes.White), async () =>
+        {
+            confirmFraud = false;
+            await service.SetBlockAsync(PaydaPhone.Normalize(phone), true, true, "");
+            Render();
+        }, tint: Ui.Red, small: true);
+        var no = Ui.Button("Vazgeç", () => { confirmFraud = false; Render(); }, small: true);
+        return Ui.Box(Ui.Column(6,
+            Ui.Text("Dolandırıcı olarak işaretlensin mi? Numara TÜM hesaplarda engellenir; kaldırmayı yalnız yönetici/ortak yapabilir.", 12, color: Ui.Red, wrap: true),
+            Ui.Row(6, yes, no)), Ui.RedWash, 8);
+    }
+
     /// <summary>
-    /// Tek dokunuş: Dolandırıcı (kart içinde tek onay; çalışan geri alamaz) ve Cam istiyor. Engelle düğmesi yok —
-    /// Payda 5 kez almayanda kendisi ENGELLE uyarısı veriyor (sahip). Engeli kaldır yalnız engelli numarada.
+    /// Tek dokunuş Cam istiyor. Engelle düğmesi yok — Payda 5 kez almayanda kendisi ENGELLE uyarısı veriyor (sahip).
+    /// Engeli kaldır yalnız engelli numarada. (Dolandırıcı: sağ üstte küçük düğme.)
     /// </summary>
     UIElement? QuickActions()
     {
-        if (service.CurrentChat?.Phone is not { } phone) return null;
+        if (service.CurrentChat?.Phone is null) return null;
         var card = service.CustomerState == CustomerState.Found ? service.Customer : null;
-        var column = new StackPanel();
         var row = new WrapPanel();
-        Button Red(string label, Action click, string? tip = null) =>
-            Ui.Button(Ui.Row(5, Ui.Text("⚠", 13, FontWeights.Bold, Brushes.White), Ui.Text(label, 12.5, FontWeights.SemiBold, Brushes.White)),
-                click, tint: Ui.Red, small: true, tip: tip);
-        if (card is not { Fraud: true })
+        var cam = Ui.Button("🎥 Cam istiyor", async () =>
         {
-            if (confirmFraud)
-            {
-                Ui.Add(row, Red("Evet, işaretle", async () =>
-                {
-                    confirmFraud = false;
-                    await service.SetBlockAsync(PaydaPhone.Normalize(phone), true, true, "");
-                    Render();
-                }), 0);
-                Ui.Add(row, Ui.Button("Vazgeç", () => { confirmFraud = false; Render(); }, small: true), 6);
-            }
-            else Ui.Add(row, Red("Dolandırıcı", () => { confirmFraud = true; Render(); },
-                "Dolandırıcı olarak işaretle: numara tüm hesaplarda engellenir, kart kırmızı yanar"), 0);
-        }
-        if (!confirmFraud)
-        {
-            var cam = Ui.Button("🎥 Cam istiyor", async () =>
-            {
-                if (service.AccountFor(service.CurrentChat) is null) { OpenCamForm?.Invoke(); return; }
-                await service.QuickCamAsync();
-            }, small: true, tip: "Tek dokunuşla görüşme: Cam istiyor · banka Görmedi · liste Göstermedim · Almadı");
-            cam.Foreground = Ui.Purple;
-            cam.BorderBrush = Ui.Purple;
-            cam.IsEnabled = !service.Busy;
-            Ui.Add(row, cam, row.Children.Count > 0 ? 6 : 0);
-            if (card is { Blocked: true })
-                Ui.Add(row, Ui.Button("Engeli kaldır", () => OpenBlock?.Invoke(BlockMode.Unblock), small: true, tip: "Payda yalnız yönetici ya da ortağa izin verir"), 6);
-        }
-        column.Children.Add(row);
-        if (confirmFraud)
-            Ui.Add(column, Ui.Text("Numara TÜM hesaplarda engellenir ve kart kırmızı yanar. Kaldırmayı yalnız yönetici/ortak yapabilir.", 11.5, color: Ui.Red, wrap: true), 4);
-        return column;
+            if (service.AccountFor(service.CurrentChat) is null) { OpenCamForm?.Invoke(); return; }
+            await service.QuickCamAsync();
+        }, small: true, tip: "Tek dokunuşla görüşme: Cam istiyor · banka Görmedi · liste Göstermedim · Almadı");
+        cam.Foreground = Ui.Purple;
+        cam.BorderBrush = Ui.Purple;
+        cam.IsEnabled = !service.Busy;
+        Ui.Add(row, cam, 0);
+        if (card is { Blocked: true })
+            Ui.Add(row, Ui.Button("Engeli kaldır", () => OpenBlock?.Invoke(BlockMode.Unblock), small: true, tip: "Payda yalnız yönetici ya da ortağa izin verir"), 6);
+        return row;
     }
+
+    /// <summary>Önizleme: Dolandırıcı onayı açık.</summary>
+    public void ShowFraudConfirm() { confirmFraud = true; Render(); }
 
     /// <summary>Ses bölümünü aç/kapat. Açıkken kart yazı alabilsin diye geçici olarak odak alır; kapanınca sohbete döner.</summary>
     public void ToggleVoice(bool tagsOpen = false, string initialText = "")
@@ -259,13 +254,26 @@ public sealed class CardWindow : Window
         titles.Margin = new Thickness(9, 0, 6, 0);
         Grid.SetColumn(titles, 1);
         grid.Children.Add(titles);
+        var right = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
+        // Sahip: Dolandırıcı vurgulu alan değil, sağ üstte küçük düğme (dokununca kart içinde tek onay).
+        if (chat?.Phone is not null && !IsFraud && !confirmFraud)
+        {
+            var fraud = Ui.Button(Ui.Text("⚠ Dolandırıcı", 11, FontWeights.SemiBold, Ui.Red), () => { confirmFraud = true; Render(); },
+                tip: "Dolandırıcı olarak işaretle: numara tüm hesaplarda engellenir, kart kırmızı yanar", small: true);
+            fraud.Padding = new Thickness(6, 1, 6, 2);
+            fraud.BorderBrush = Ui.Red;
+            fraud.HorizontalAlignment = HorizontalAlignment.Right;
+            right.Children.Add(fraud);
+        }
         if (service.UnfilledPhones.Count > 0)
         {
             var pill = Ui.Pill("✎ " + service.UnfilledPhones.Count, Ui.Purple, Ui.PurpleWash);
             pill.ToolTip = "Bugün yazıştığın ama Payda’ya girilmemiş sohbet sayısı. Gün sonunda bir kez hatırlatılır.";
-            Grid.SetColumn(pill, 2);
-            grid.Children.Add(pill);
+            pill.HorizontalAlignment = HorizontalAlignment.Right;
+            Ui.Add(right, pill, right.Children.Count > 0 ? 3 : 0);
         }
+        Grid.SetColumn(right, 2);
+        grid.Children.Add(right);
         return grid;
     }
 
