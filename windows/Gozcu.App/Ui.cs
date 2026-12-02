@@ -3,31 +3,97 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Markup;
 
 namespace Gozcu.App;
 
 /// <summary>Kodla kurulan arayüz için küçük yardımcılar. Renkler Windows 11 Fluent temasından okunur (açık/koyu uyumlu).</summary>
 public static class Ui
 {
-    public static readonly Brush Purple = Freeze(new SolidColorBrush(Color.FromRgb(0x7C, 0x3A, 0xED)));
-    public static readonly Brush PurpleWash = Freeze(new SolidColorBrush(Color.FromArgb(0x26, 0x7C, 0x3A, 0xED)));
-    public static readonly Brush Red = Freeze(new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26)));
-    public static readonly Brush RedWash = Freeze(new SolidColorBrush(Color.FromArgb(0x22, 0xDC, 0x26, 0x26)));
-    public static readonly Brush Green = Freeze(new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A)));
-    public static readonly Brush Orange = Freeze(new SolidColorBrush(Color.FromRgb(0xEA, 0x88, 0x0C)));
+    static readonly Brush LightPurple = Freeze(new SolidColorBrush(Color.FromRgb(0x7C, 0x3A, 0xED)));
+    static readonly Brush LightPurpleWash = Freeze(new SolidColorBrush(Color.FromArgb(0x26, 0x7C, 0x3A, 0xED)));
+    static readonly Brush LightRed = Freeze(new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26)));
+    static readonly Brush LightRedWash = Freeze(new SolidColorBrush(Color.FromArgb(0x22, 0xDC, 0x26, 0x26)));
+    static readonly Brush LightGreen = Freeze(new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A)));
+    static readonly Brush LightOrange = Freeze(new SolidColorBrush(Color.FromRgb(0xEA, 0x88, 0x0C)));
+
+    // Mac kartının (koyu "HUD" panel) renkleri: macOS koyu görünüm sistem renkleri.
+    static readonly Brush DarkPurple = Freeze(new SolidColorBrush(Color.FromRgb(0xBF, 0x5A, 0xF2)));
+    static readonly Brush DarkPurpleWash = Freeze(new SolidColorBrush(Color.FromArgb(0x2E, 0xBF, 0x5A, 0xF2)));
+    static readonly Brush DarkRed = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0x45, 0x3A)));
+    static readonly Brush DarkRedWash = Freeze(new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0x45, 0x3A)));
+    static readonly Brush DarkGreen = Freeze(new SolidColorBrush(Color.FromRgb(0x30, 0xD1, 0x58)));
+    static readonly Brush DarkOrange = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0x9F, 0x0A)));
+    static readonly Brush DarkText = Freeze(new SolidColorBrush(Color.FromRgb(0xF5, 0xF5, 0xF7)));
+    static readonly Brush DarkSecondary = Freeze(new SolidColorBrush(Color.FromRgb(0xA1, 0xA1, 0xA6)));
+    static readonly Brush DarkTertiary = Freeze(new SolidColorBrush(Color.FromRgb(0x6E, 0x6E, 0x73)));
+    static readonly Brush DarkSurface = Freeze(new SolidColorBrush(Color.FromArgb(0xF5, 0x24, 0x24, 0x28)));
+    static readonly Brush DarkLayer = Freeze(new SolidColorBrush(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF)));
+    static readonly Brush DarkStroke = Freeze(new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)));
+
+    /// <summary>Müşteri kartı Mac'teki gibi HEP koyu çizilir: kart kurulurken bu kapsam açılır, renkler ve düğmeler koyu olur.</summary>
+    [ThreadStatic] static bool dark;
+    public static bool IsDark => dark;
+    public static IDisposable DarkScope()
+    {
+        var previous = dark;
+        dark = true;
+        return new Restore(() => dark = previous);
+    }
+    sealed class Restore(Action action) : IDisposable { public void Dispose() => action(); }
+
+    public static Brush Purple => dark ? DarkPurple : LightPurple;
+    public static Brush PurpleWash => dark ? DarkPurpleWash : LightPurpleWash;
+    public static Brush Red => dark ? DarkRed : LightRed;
+    public static Brush RedWash => dark ? DarkRedWash : LightRedWash;
+    public static Brush Green => dark ? DarkGreen : LightGreen;
+    public static Brush Orange => dark ? DarkOrange : LightOrange;
     public static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+    /// <summary>Rengin saydam hâli (ör. düğme zemini %8, çerçeve %55).</summary>
+    public static Brush Wash(Brush brush, byte alpha)
+    {
+        var c = brush is SolidColorBrush solid ? solid.Color : Colors.Gray;
+        return Freeze(new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B)));
+    }
+
+    /// <summary>Kart düğmesi (Mac CardButtonStyle): yuvarlak köşe 6, ince renkli çerçeve, hafif renkli zemin.</summary>
+    // Tembel: şablon yalnız arayüz iş parçacığında (ilk kart düğmesinde) kurulur.
+    static ControlTemplate? cardButtonTemplate;
+    static ControlTemplate CardButtonTemplate => cardButtonTemplate ??= (ControlTemplate)XamlReader.Parse("""
+        <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Button">
+          <Border x:Name="b" CornerRadius="6" BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}"
+                  Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" TextElement.Foreground="{TemplateBinding Foreground}"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Opacity" Value="0.82"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="b" Property="Opacity" Value="0.65"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.45"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+        """);
+
+    /// <summary>Kart düğmesini renkli çerçeveli yapar (Cam istiyor mor, Buluşma turuncu, Dolandırıcı kırmızı).</summary>
+    public static void Outline(Button button, Brush color)
+    {
+        button.Foreground = color;
+        button.BorderBrush = Wash(color, 0x8C);
+        button.Background = Wash(color, 0x16);
+    }
 
     static Brush Freeze(SolidColorBrush brush) { brush.Freeze(); return brush; }
 
     static Brush Theme(string key, Color fallback) =>
         Application.Current?.TryFindResource(key) as Brush ?? Freeze(new SolidColorBrush(fallback));
 
-    public static Brush Primary => Theme("TextFillColorPrimaryBrush", Color.FromRgb(0x1B, 0x1B, 0x1F));
-    public static Brush Secondary => Theme("TextFillColorSecondaryBrush", Color.FromRgb(0x5F, 0x5F, 0x68));
-    public static Brush Tertiary => Theme("TextFillColorTertiaryBrush", Color.FromRgb(0x8A, 0x8A, 0x93));
-    public static Brush Surface => Theme("SolidBackgroundFillColorBaseBrush", Color.FromRgb(0xF7, 0xF7, 0xF9));
-    public static Brush Layer => Theme("CardBackgroundFillColorDefaultBrush", Color.FromArgb(0xB3, 0xFF, 0xFF, 0xFF));
-    public static Brush Stroke => Theme("CardStrokeColorDefaultBrush", Color.FromArgb(0x1F, 0x00, 0x00, 0x00));
+    public static Brush Primary => dark ? DarkText : Theme("TextFillColorPrimaryBrush", Color.FromRgb(0x1B, 0x1B, 0x1F));
+    public static Brush Secondary => dark ? DarkSecondary : Theme("TextFillColorSecondaryBrush", Color.FromRgb(0x5F, 0x5F, 0x68));
+    public static Brush Tertiary => dark ? DarkTertiary : Theme("TextFillColorTertiaryBrush", Color.FromRgb(0x8A, 0x8A, 0x93));
+    public static Brush Surface => dark ? DarkSurface : Theme("SolidBackgroundFillColorBaseBrush", Color.FromRgb(0xF7, 0xF7, 0xF9));
+    public static Brush Layer => dark ? DarkLayer : Theme("CardBackgroundFillColorDefaultBrush", Color.FromArgb(0xB3, 0xFF, 0xFF, 0xFF));
+    public static Brush Stroke => dark ? DarkStroke : Theme("CardStrokeColorDefaultBrush", Color.FromArgb(0x1F, 0x00, 0x00, 0x00));
 
     public static TextBlock Text(string text, double size = 13, FontWeight? weight = null, Brush? color = null, bool wrap = false, double maxWidth = double.PositiveInfinity)
     {
@@ -61,8 +127,20 @@ public static class Ui
             MinWidth = 0,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        if (primary && Application.Current?.TryFindResource("AccentButtonStyle") is Style accent) button.Style = accent;
-        if (tint is not null) { button.Background = tint; button.Foreground = Brushes.White; button.BorderBrush = tint; }
+        if (dark)
+        {
+            // Kartta Mac'teki düğme: renkliyse dolu, değilse nötr ince çerçeve (Kaydet… dahil; Mac'te mavi dolu düğme yok).
+            button.Template = CardButtonTemplate;
+            button.Padding = small ? new Thickness(8, 3, 8, 4) : new Thickness(10, 4, 10, 5);
+            button.Cursor = System.Windows.Input.Cursors.Hand;
+            if (tint is not null) { button.Background = tint; button.Foreground = Brushes.White; button.BorderBrush = Brushes.Transparent; }
+            else { button.Background = DarkLayer; button.BorderBrush = Wash(DarkText, 0x3A); button.Foreground = DarkText; }
+        }
+        else
+        {
+            if (primary && Application.Current?.TryFindResource("AccentButtonStyle") is Style accent) button.Style = accent;
+            if (tint is not null) { button.Background = tint; button.Foreground = Brushes.White; button.BorderBrush = tint; }
+        }
         if (tip is not null) button.ToolTip = tip;
         button.Click += (_, _) => onClick();
         return button;

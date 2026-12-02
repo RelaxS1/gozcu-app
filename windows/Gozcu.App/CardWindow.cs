@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -64,16 +65,23 @@ public sealed class CardWindow : Window
         Topmost = true;
         ShowActivated = false;
         ShowInTaskbar = false;
-        glow = new Border { CornerRadius = new CornerRadius(11), Background = Ui.Red, Opacity = 0, IsHitTestVisible = false };
-        body.Margin = new Thickness(14, 12, 14, 12);
-        var layers = new Grid();
-        layers.Children.Add(glow);
-        layers.Children.Add(body);
-        shell = new Border
+        // Sahip: "görsel arayüzü Mac'teki hâline benzet" → kart Mac'teki gibi HER ZAMAN koyu (HUD paneli), aynı renkler.
+        ThemeMode = ThemeMode.Dark;
+        using (Ui.DarkScope())
         {
-            Margin = new Thickness(8), CornerRadius = new CornerRadius(12),
-            Background = Ui.Surface, BorderBrush = Ui.Stroke, BorderThickness = new Thickness(1), Effect = Ui.Shadow(), Child = layers,
-        };
+            glow = new Border { CornerRadius = new CornerRadius(13), Background = Ui.Red, Opacity = 0, IsHitTestVisible = false };
+            body.Margin = new Thickness(14, 12, 14, 12);
+            var layers = new Grid();
+            layers.Children.Add(glow);
+            layers.Children.Add(body);
+            shell = new Border
+            {
+                Margin = new Thickness(8), CornerRadius = new CornerRadius(14),
+                Background = Ui.Surface, BorderBrush = Ui.Stroke, BorderThickness = new Thickness(1), Effect = Ui.Shadow(), Child = layers,
+            };
+            shell.SetValue(TextElement.ForegroundProperty, Ui.Primary);
+            shell.SetValue(TextElement.FontFamilyProperty, new FontFamily("Segoe UI Variable Text, Segoe UI"));
+        }
         Content = shell;
         // Boyu değişince (ses bölümü, başka müşteri) kart bağlı olduğu köşede kalır: "yer değiştirip durmaz".
         // Win32 pencere boyutu SizeChanged'den SONRA uygulanır: yerleşim düzen bitince, içeriğin kendi boyutuyla yapılır.
@@ -148,6 +156,7 @@ public sealed class CardWindow : Window
 
     public void Render()
     {
+        using var darkScope = Ui.DarkScope();
         var root = new StackPanel();
         Ui.Add(root, Handle(), 0);
         Ui.Add(root, Header(), 2);
@@ -236,8 +245,7 @@ public sealed class CardWindow : Window
                 if (service.AccountFor(service.CurrentChat) is null) { OpenWantForm?.Invoke(code); return; }
                 await submit();
             }, small: true, tip: $"Tek dokunuşla görüşme: {title} · banka Görmedi · liste Göstermedim · Almadı");
-            button.Foreground = color;
-            button.BorderBrush = color;
+            Ui.Outline(button, color);
             button.IsEnabled = !service.Busy;
             button.Margin = new Thickness(0, 0, 6, 6);
             return button;
@@ -261,7 +269,8 @@ public sealed class CardWindow : Window
     public void ToggleVoice(bool tagsOpen = false, string initialText = "")
     {
         if (open == Drawer.Voice) { CloseVoice(); open = Drawer.None; Render(); return; }
-        var parts = VoiceContent.Parts(service, () => { CloseVoice(); open = Drawer.None; Render(); }, initialText, embedded: true, tagsOpen);
+        (UIElement View, TextBox Text) parts;
+        using (Ui.DarkScope()) parts = VoiceContent.Parts(service, () => { CloseVoice(); open = Drawer.None; Render(); }, initialText, embedded: true, tagsOpen);
         voicePanel = parts.View;
         voiceText = parts.Text;
         open = Drawer.Voice;
@@ -360,7 +369,7 @@ public sealed class CardWindow : Window
             var fraud = Ui.Button(Ui.Text("⚠ Dolandırıcı", 11, FontWeights.SemiBold, Ui.Red), () => { confirmFraud = true; Render(); },
                 tip: "Dolandırıcı olarak işaretle: numara tüm hesaplarda engellenir, kart kırmızı yanar", small: true);
             fraud.Padding = new Thickness(6, 1, 6, 2);
-            fraud.BorderBrush = Ui.Red;
+            Ui.Outline(fraud, Ui.Red);
             fraud.HorizontalAlignment = HorizontalAlignment.Right;
             right.Children.Add(fraud);
         }
@@ -514,6 +523,7 @@ public sealed class CardWindow : Window
             Ui.Add(row, Toggle("", Drawer.Reminder, "Hatırlat — bildirim yalnız sana gelir"), 5);
         var voice = Ui.Button(Ui.Glyph("\uE720", 13, open == Drawer.Voice ? Ui.Purple : null), () => ToggleVoice(),
             tip: "Sesli mesaj üret (hesabın sesiyle) — kartın altında açılır", small: true);
+        if (open == Drawer.Voice) Ui.Outline(voice, Ui.Purple);
         Ui.Add(row, voice, 5);
         return row;
     }

@@ -77,8 +77,12 @@ public sealed class MainWindow : Window
     readonly PaydaService service;
     readonly RepliesStore replies;
     readonly IShellHost shell;
-    readonly TabControl tabs = new();
     readonly ContentControl paydaHost = new(), repliesHost = new(), sentenceHost = new(), generalHost = new();
+    /// <summary>Mac'teki gibi solda araç listesi; sağda seçili sayfa.</summary>
+    readonly List<(string Title, string Glyph, UIElement Page, Button Row)> pages = new();
+    readonly ContentControl pageHost = new();
+    readonly StackPanel nav = new();
+    int selected;
     /// <summary>Sekmelerin üstünde: yeni sürüm varken turuncu "Güncelle" şeridi.</summary>
     readonly ContentControl updateHost = new();
 
@@ -88,22 +92,52 @@ public sealed class MainWindow : Window
         this.replies = replies;
         this.shell = shell;
         Title = "Gözcü";
-        Width = 760;
-        Height = 680;
-        MinWidth = 620;
+        Width = 940;
+        Height = 700;
+        MinWidth = 760;
         MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         if (Application.Current?.Resources["GozcuIcon"] is ImageSource icon) Icon = icon;
-        tabs.Items.Add(new TabItem { Header = "Payda", Content = Scroll(paydaHost) });
-        tabs.Items.Add(new TabItem { Header = "Hazır Yanıtlar", Content = Scroll(repliesHost) });
-        tabs.Items.Add(new TabItem { Header = "Noktalama düzeltici", Content = Scroll(sentenceHost) });
-        tabs.Items.Add(new TabItem { Header = "Genel", Content = Scroll(generalHost) });
-        tabs.Margin = new Thickness(12, 8, 12, 12);
-        var root = new DockPanel();
+        // Sahip: "görsel arayüzü Mac'teki hâline benzet" → Mac Gözcü gibi solda marka + ARAÇLAR listesi, sağda sayfa.
+        AddPage("Payda", "\uE716", Scroll(paydaHost));
+        AddPage("Hazır Yanıtlar", "\uE8BD", Scroll(repliesHost));
+        AddPage("Noktalama düzeltici", "\uE8D2", Scroll(sentenceHost));
+        AddPage("Genel", "\uE713", Scroll(generalHost));
+        var brandIcon = new Border
+        {
+            Width = 34, Height = 34, CornerRadius = new CornerRadius(9), Background = Ui.Purple,
+            Child = new TextBlock { Text = "\uE7B3", FontFamily = Ui.Icons, FontSize = 18, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+        };
+        var brand = Ui.Row(10, brandIcon, Ui.Column(0, Ui.Text("Gözcü", 17, FontWeights.Bold), Ui.Caption("Windows araç kutusu")));
+        brand.Margin = new Thickness(6, 18, 6, 18);
+        var toolsHeader = Ui.Text("ARAÇLAR", 10.5, FontWeights.SemiBold, Ui.Tertiary);
+        toolsHeader.Margin = new Thickness(10, 0, 0, 6);
+        var sidebarContent = new DockPanel { LastChildFill = false };
+        DockPanel.SetDock(brand, Dock.Top);
+        DockPanel.SetDock(toolsHeader, Dock.Top);
+        DockPanel.SetDock(nav, Dock.Top);
+        sidebarContent.Children.Add(brand);
+        sidebarContent.Children.Add(toolsHeader);
+        sidebarContent.Children.Add(nav);
+        var version = Ui.Caption($"Sürüm {Updater.CurrentVersion}");
+        version.Margin = new Thickness(10, 0, 0, 4);
+        DockPanel.SetDock(version, Dock.Bottom);
+        sidebarContent.Children.Add(version);
+        var sidebar = new Border
+        {
+            Width = 224, Padding = new Thickness(12, 0, 12, 12), Child = sidebarContent,
+            Background = Ui.Layer, BorderBrush = Ui.Stroke, BorderThickness = new Thickness(0, 0, 1, 0),
+        };
+        var right = new DockPanel();
         DockPanel.SetDock(updateHost, Dock.Top);
-        root.Children.Add(updateHost);
-        root.Children.Add(tabs);
+        right.Children.Add(updateHost);
+        right.Children.Add(pageHost);
+        var root = new DockPanel();
+        DockPanel.SetDock(sidebar, Dock.Left);
+        root.Children.Add(sidebar);
+        root.Children.Add(right);
         Content = root;
+        ShowTab(0);
         service.Changed += () => Dispatcher.BeginInvoke(() => { if (IsVisible && !IsKeyboardFocusWithin) RenderPayda(); });
         replies.Changed += () => Dispatcher.BeginInvoke(RenderReplies);
         Activated += (_, _) => { RenderPayda(); RenderGeneral(); };
@@ -114,7 +148,33 @@ public sealed class MainWindow : Window
         RenderUpdate();
     }
 
-    public void ShowTab(int index) => tabs.SelectedIndex = index;
+    void AddPage(string title, string glyph, UIElement page)
+    {
+        var index = pages.Count;
+        var row = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 0, 0, 2), BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent, Content = Ui.Row(10, Ui.Glyph(glyph, 15), Ui.Text(title, 13.5)),
+        };
+        row.Click += (_, _) => ShowTab(index);
+        pages.Add((title, glyph, page, row));
+        nav.Children.Add(row);
+    }
+
+    public void ShowTab(int index)
+    {
+        if (index < 0 || index >= pages.Count) return;
+        selected = index;
+        pageHost.Content = pages[index].Page;
+        for (var i = 0; i < pages.Count; i++)
+        {
+            var on = i == index;
+            pages[i].Row.Background = on ? Ui.PurpleWash : Brushes.Transparent;
+            pages[i].Row.Content = Ui.Row(10, Ui.Glyph(pages[i].Glyph, 15, on ? Ui.Purple : null),
+                Ui.Text(pages[i].Title, 13.5, on ? FontWeights.SemiBold : FontWeights.Normal, on ? Ui.Purple : null));
+        }
+    }
 
     /// <summary>Sahip: güncelleme gelince görünür uyarı düğmesi (balon kaybolup gidiyordu).</summary>
     public void RenderUpdate()
