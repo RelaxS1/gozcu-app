@@ -213,10 +213,18 @@ public sealed class MainWindow : Window
                 "Ekranın köşesinde durur, sohbetten çıkınca da kalır; odak çalmaz. Üstündeki çizgiden sürükleyerek taşı (köşeye yaklaşınca oturur, yeri hatırlanır); × o sohbet için gizler.",
                 Ui.Row(8, Ui.Check("Müşteri kartını göster", s.ShowCustomerCard, v => { s.ShowCustomerCard = v; s.Save(); shell.UpdateCard(); }),
                     Ui.Button("Sağ üst köşeye al", shell.ResetCardPlace, small: true)),
+                Ui.Check("Sohbet listesinde işaretler", s.ShowListBadges, v => { s.ShowListBadges = v; s.Save(); }),
+                Ui.Caption("Yeşil Müşteri · N (alımı var) · Turuncu Boş yapıyor (görüşüldü, almadı) · Kırmızı ENGELLE / Engelli · Mavi Yeni (Payda’da kaydı yok) · Mor ✎ bugün yazıştın ama Payda’ya girilmedi.", wrap: true),
                 Ui.Check("Yazdıklarımdan ipucu topla (banka → IBAN, fiyat → liste, tutar)", s.CollectHints, v => { s.CollectHints = v; s.Save(); }),
                 Ui.Check("Canlı yenileme (ekip kayıt girince kart 20 sn içinde tazelenir)", s.LiveRefresh, v => { s.LiveRefresh = v; s.Save(); }),
                 Ui.Row(8, Ui.Check("Gün sonu “doldurulmadı” hatırlatması", s.EndOfDay, v => { s.EndOfDay = v; s.Save(); }), minutes),
                 Ui.Caption(service.UnfilledPhones.Count == 0 ? "Bugün Payda’ya girilmemiş sohbet yok." : $"Bugün Payda’ya girilmemiş {service.UnfilledPhones.Count} sohbet var.")));
+
+            // Numara yanlış/eksik okunursa: son okumanın maskeli özeti (numaranın yalnız son 2 rakamı) — kopyalayıp gönderilebilir.
+            var trace = Ui.Caption(ChatReader.LastTrace, wrap: true);
+            page.Children.Add(Section("Okuma tanısı", "Kart numarayı yanlış ya da hiç okumuyorsa: sohbete tıkla, sonra buraya dönüp Kopyala’ya bas ve gönder.",
+                trace,
+                Ui.Button("Kopyala", () => { try { Clipboard.SetText($"Gözcü {Updater.CurrentVersion} · {ChatReader.LastTrace}"); } catch { } }, small: true)));
 
             page.Children.Add(Section("Hazır metinler", "Payda’daki ortak metinler (IBAN, fiyat listesi). Kartta Kopyala ile ya da kısayolla kullan.",
                 new ImportContent(service, replies, null, compact: true)));

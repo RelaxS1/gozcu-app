@@ -20,6 +20,8 @@ public sealed class Shell : IDisposable, IShellHost
     public RepliesStore Replies { get; }
     readonly KeyboardWatcher keyboard;
     readonly CardWindow card;
+    /// <summary>Sohbet listesindeki Müşteri / Yeni / Boş yapıyor işaretleri (Mac ile aynı).</summary>
+    readonly ListOverlay overlay;
     MainWindow? main;
     Window? dialog;
     IntPtr returnTo;
@@ -85,6 +87,8 @@ public sealed class Shell : IDisposable, IShellHost
 
         CreateTray();
         Service.Start();
+        overlay = new ListOverlay(Service, () => Settings.ShowListBadges);
+        overlay.Start();
         StartWatcher();
         if (!Settings.FirstRunDone)
         {
@@ -294,6 +298,7 @@ public sealed class Shell : IDisposable, IShellHost
     public void Dispose()
     {
         stopping = true;
+        overlay.Stop();
         updateTimer?.Stop();
         sentences.Dispose();
         Service.Stop();

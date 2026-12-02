@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -128,6 +129,9 @@ public static class SelfTest
         // 6) Kart yeri: gerçek pencerede köşeye bağlı yerleşim, büyüyünce köşe sabit, sürükle-bırak
         await PlacementTest(r);
 
+        // 6b) WhatsApp Web kopyası (Edge, gerçek Chromium erişilebilirliği): başlık numarası, kayıtlı kişi, liste satırları ve işaretleri
+        await WebChatTest(r, dir);
+
         // 7) Ekranlar: ağsız örnek veriyle çizilir (PNG) ve masaüstü görüntüsü
         await Previews(r, dir, chatWindow);
         chatWindow.Close();
@@ -182,6 +186,139 @@ public static class SelfTest
         var free = Rect();
         r.Check(Near(free.Left, area.Left + 200) && Near(free.Top, area.Top + 100), "ortaya bırakılan kart orada kalır", $"{saved} · {Show(free)}");
         card.Close();
+    }
+
+    /// <summary>
+    /// WhatsApp Windows uygulaması, Ferdium ve tarayıcıdaki WhatsApp Web aynı sayfadır (Chromium). Kopya sayfa Edge'in
+    /// uygulama penceresinde açılır ve GERÇEK Chromium UI Automation ağacından okunur:
+    /// 1) başlıkta numara → o numara (başlığın hemen altındaki mesajdaki başka numara değil),
+    /// 2) kayıtlı kişi (başlıkta ad) → numara YOK, ad var (mesajdaki numara alınmaz — eski sürümün "yanlış numara" hatası),
+    /// 3) sohbet listesinin satırları (numara + saat/gün; adlı satır atlanır),
+    /// 4) liste işaretleri katmanı satırların üstüne çizilir (ekran görüntüsü: liste-isaretleri.png).
+    /// </summary>
+    static async Task WebChatTest(Report r, string dir)
+    {
+        var edge = new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) }
+            .Select(p => Path.Combine(p, "Microsoft", "Edge", "Application", "msedge.exe")).FirstOrDefault(File.Exists);
+        if (edge is null) { r.Check(false, "WhatsApp Web kopyası: Edge bulunamadı"); return; }
+        var work = Path.Combine(Path.GetTempPath(), "gozcu-wa-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(work);
+        var page = Path.Combine(work, "wa.html");
+        await using (var res = typeof(SelfTest).Assembly.GetManifestResourceStream("wa-sinama.html")!)
+        await using (var file = File.Create(page)) await res.CopyToAsync(file);
+        var started = DateTime.Now;
+
+        IntPtr FindEdge()
+        {
+            foreach (var p in Process.GetProcessesByName("msedge"))
+            {
+                try
+                {
+                    p.Refresh();
+                    if (p.MainWindowHandle != IntPtr.Zero && Native.WindowTitle(p.MainWindowHandle).Contains("WhatsApp", StringComparison.OrdinalIgnoreCase)) return p.MainWindowHandle;
+                }
+                catch { }
+            }
+            return IntPtr.Zero;
+        }
+        void CloseEdge()
+        {
+            foreach (var p in Process.GetProcessesByName("msedge"))
+                try { if (p.StartTime >= started.AddSeconds(-2)) p.Kill(true); } catch { }
+        }
+        async Task<IntPtr> Open(string hash, bool force)
+        {
+            CloseEdge();
+            await Task.Delay(600);
+            var args = $"--user-data-dir=\"{Path.Combine(work, "profil")}\" --no-first-run --no-default-browser-check --disable-sync " +
+                       "--window-position=0,0 --window-size=1280,820 " + (force ? "--force-renderer-accessibility " : "") +
+                       $"--app=\"{new Uri(page).AbsoluteUri}{hash}\"";
+            Process.Start(new ProcessStartInfo(edge, args) { UseShellExecute = false });
+            for (var i = 0; i < 60; i++)
+            {
+                await Task.Delay(250);
+                if (FindEdge() is var hwnd && hwnd != IntPtr.Zero) return hwnd;
+            }
+            return IntPtr.Zero;
+        }
+        static async Task<(string? Phone, string? Name)> ReadUntil(IntPtr hwnd, Func<(string? Phone, string? Name), bool> done)
+        {
+            (string? Phone, string? Name) last = (null, null);
+            for (var i = 0; i < 48; i++)
+            {
+                try { last = await Task.Run(() => ChatReader.ReadHeader(hwnd)); } catch { }
+                if (done(last)) return last;
+                await Task.Delay(250);
+            }
+            return last;
+        }
+        static string Canon(string? phone) => phone is null ? "" : PaydaPhone.Canonical(phone);
+
+        try
+        {
+            // 1) Kayıtsız kişi: başlıkta numara.
+            var force = false;
+            var hwnd = await Open("#kayitsiz", force);
+            r.Check(hwnd != IntPtr.Zero, "Edge'de WhatsApp Web kopyası açıldı", Native.WindowTitle(hwnd));
+            if (hwnd == IntPtr.Zero) return;
+            r.Check(ChatReader.ChatApp(hwnd) is { App: "WhatsApp Web" }, "tarayıcıdaki WhatsApp penceresi sohbet uygulaması sayıldı");
+            var unsaved = await ReadUntil(hwnd, h => h.Phone is not null);
+            if (unsaved.Phone is null)
+            {
+                r.Note("Edge erişilebilirliği kendiliğinden açılmadı; --force-renderer-accessibility ile yeniden deneniyor · " + ChatReader.LastTrace);
+                force = true;
+                hwnd = await Open("#kayitsiz", force);
+                unsaved = await ReadUntil(hwnd, h => h.Phone is not null);
+            }
+            r.Check(Canon(unsaved.Phone) == Canon("+41 79 841 79 53"), "başlıktaki numara okundu (mesajdaki başka numara değil)", ChatReader.LastTrace);
+
+            // 3) Liste satırları
+            (Rect Window, List<ChatListRow> Rows)? list = null;
+            for (var i = 0; i < 20 && (list?.Rows.Count ?? 0) < 5; i++) { list = await Task.Run(() => ChatReader.ListRows(hwnd)); await Task.Delay(200); }
+            var rows = list?.Rows ?? [];
+            var expected = new[] { "+41 78 907 03 82", "+41 79 666 40 13", "+90 505 995 58 41", "+41 79 256 53 46", "+41 78 679 98 01" }.Select(Canon).ToList();
+            r.Check(rows.Select(x => Canon(x.Phone)).SequenceEqual(expected), "sohbet listesi: 5 numaralı satır sırasıyla (adlı satır atlandı)",
+                string.Join(", ", rows.Select(x => $"…{x.Phone[^2..]} {x.Time} {(int)x.Frame.Height}px")));
+            r.Check(rows.Count == 5 && rows[1].Time == "14:02" && rows[2].Time == "dün" && rows[0].Time == "Cuma", "satırların saat/gün bilgisi okundu",
+                string.Join(", ", rows.Select(x => x.Time ?? "-")));
+
+            // 4) Liste işaretleri katmanı (ağsız: durumlar elle verilir)
+            if (list is { } l && rows.Count > 0)
+            {
+                var service = PreviewService(false);
+                var statuses = new[] { new PaydaListStatus(ListStatusKind.Customer, 3), new PaydaListStatus(ListStatusKind.New),
+                    new PaydaListStatus(ListStatusKind.TimeWaster, 1), new PaydaListStatus(ListStatusKind.Customer, 1), new PaydaListStatus(ListStatusKind.BlockSuggested, 2) };
+                for (var i = 0; i < rows.Count && i < statuses.Length; i++) service.SetListEntryForPreview(rows[i].Phone, statuses[i], null);
+                var overlay = new ListOverlay(service, () => true);
+                overlay.Apply(hwnd, l);
+                await Task.Delay(700);
+                var overlayHwnd = new WindowInteropHelper(overlay).Handle;
+                Native.GetWindowRect(overlayHwnd, out var orc);
+                r.Check(overlay.IsVisible && overlay.BadgeCount == Math.Min(rows.Count, statuses.Length)
+                        && Math.Abs(orc.Left - l.Window.X) <= 2 && Math.Abs(orc.Top - l.Window.Y) <= 2,
+                    "liste işaretleri satırların üstüne çizildi (tıklamayı geçiren katman)", $"{overlay.BadgeCount} işaret · katman {orc.Left},{orc.Top}");
+                try
+                {
+                    var bounds = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+                    using var bitmap = new System.Drawing.Bitmap(bounds.Width, bounds.Height);
+                    using (var g = System.Drawing.Graphics.FromImage(bitmap)) g.CopyFromScreen(bounds.Location, System.Drawing.Point.Empty, bounds.Size);
+                    bitmap.Save(Path.Combine(dir, "liste-isaretleri.png"), System.Drawing.Imaging.ImageFormat.Png);
+                }
+                catch (Exception e) { r.Note("liste görüntüsü alınamadı: " + e.Message); }
+                overlay.Close();
+            }
+
+            // 2) Kayıtlı kişi: başlıkta ad; başlığın altındaki mesajda numara var ama ALINMAMALI.
+            hwnd = await Open("#kayitli", force);
+            var saved = await ReadUntil(hwnd, h => h.Name is not null || h.Phone is not null);
+            r.Check(saved.Phone is null && saved.Name == "Anna Müller", "kayıtlı kişi: numara yok, ad okundu (mesajdaki numara alınmadı)",
+                $"numara {(saved.Phone is null ? "yok" : "…" + saved.Phone[^2..])} · ad {saved.Name ?? "yok"} · {ChatReader.LastTrace}");
+        }
+        finally
+        {
+            CloseEdge();
+            try { Directory.Delete(work, true); } catch { }
+        }
     }
 
     static (Window Window, StackPanel Header, TextBox Input) FakeChatWindow()

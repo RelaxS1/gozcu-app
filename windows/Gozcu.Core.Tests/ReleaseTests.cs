@@ -36,6 +36,18 @@ public class ReleaseTests
         Assert.Equal(ListStatusKind.Fraud, card.Status(4).Kind);
     }
 
+    [Fact] public void NeedsEntryOnlyForTodayWithoutRecord()
+    {
+        var now = new DateTime(2026, 12, 2, 18, 0, 0);
+        var todayMs = new DateTimeOffset(new DateTime(2026, 12, 2, 10, 0, 0)).ToUnixTimeMilliseconds();
+        var yesterdayMs = new DateTimeOffset(new DateTime(2026, 12, 1, 10, 0, 0)).ToUnixTimeMilliseconds();
+        Assert.True(PaydaListStatus.NeedsEntry("14:02", null, now));
+        Assert.True(PaydaListStatus.NeedsEntry("9.15", yesterdayMs, now));
+        Assert.False(PaydaListStatus.NeedsEntry("14:02", todayMs, now));
+        Assert.False(PaydaListStatus.NeedsEntry("dün", null, now));
+        Assert.False(PaydaListStatus.NeedsEntry(null, null, now));
+    }
+
     [Fact] public void CamMeansNothingShown()
     {
         var options = PaydaCategories.TouchOptions(PaydaCategories.DefaultTouch);

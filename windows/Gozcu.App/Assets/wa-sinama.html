@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>WhatsApp</title>
+<!-- YALNIZ SINAMA: WhatsApp Web'in erişilebilirlik yapısının kopyası (grid/row liste, başlık düğmesi, yazı kutusu).
+     Gerçek veri yok. Senaryo adresin # kısmından: #kayitsiz (başlıkta numara), #kayitli (başlıkta kişi adı). -->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px "Segoe UI", sans-serif; background: #111b21; color: #e9edef; height: 100vh; overflow: hidden; }
+  #app { display: flex; height: 100vh; }
+  nav { width: 64px; background: #202c33; flex: none; }
+  #side { width: 30%; min-width: 340px; max-width: 460px; display: flex; flex-direction: column; border-right: 1px solid #2a3942; flex: none; }
+  #side .head { height: 64px; padding: 14px 16px; }
+  #side h1 { margin: 0; font-size: 22px; }
+  .search { margin: 4px 12px 8px; height: 36px; border-radius: 8px; background: #202c33; padding: 8px 12px; color: #8696a0; }
+  .chips { height: 44px; padding: 4px 12px; }
+  .chips button { background: #202c33; color: #e9edef; border: 0; border-radius: 16px; padding: 6px 12px; margin-right: 6px; }
+  #pane-side { flex: 1; overflow-y: auto; }
+  .row { height: 72px; display: flex; align-items: center; padding: 0 14px; border-bottom: 1px solid #1f2c33; }
+  .av { width: 49px; height: 49px; border-radius: 50%; background: #3b4a54; margin-right: 14px; flex: none; }
+  .mid { flex: 1; min-width: 0; }
+  .top { display: flex; justify-content: space-between; align-items: baseline; }
+  .top span { font-size: 16px; }
+  .time { font-size: 12px; color: #8696a0; }
+  .prev { color: #8696a0; font-size: 13px; margin-top: 3px; }
+  #main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  header { height: 59px; display: flex; align-items: center; padding: 0 16px; background: #202c33; flex: none; }
+  header .av { width: 40px; height: 40px; }
+  header .info { flex: 1; }
+  #title { font-size: 16px; }
+  #status { font-size: 13px; color: #8696a0; }
+  .conv { flex: 1; padding: 6px 60px; background: #0b141a; }
+  .bubble { background: #005c4b; border-radius: 8px; padding: 6px 9px; margin: 3px 0; display: inline-block; }
+  footer { height: 62px; display: flex; align-items: center; padding: 0 16px; background: #202c33; flex: none; }
+  footer .tool { width: 40px; height: 40px; }
+  footer [role=textbox] { flex: 1; height: 42px; background: #2a3942; border-radius: 8px; padding: 10px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <nav aria-label="Gezinti"><div role="button" tabindex="0" aria-label="Sohbetler"></div></nav>
+  <div id="side">
+    <div class="head"><h1>Sohbetler</h1></div>
+    <div class="search"><div role="textbox" contenteditable="true" aria-label="Aratın veya yeni sohbet başlatın"></div></div>
+    <div class="chips" role="tablist"><button role="tab">Tümü</button><button role="tab">Okunmamış</button><button role="tab">Favoriler</button></div>
+    <div id="pane-side">
+      <div aria-label="Sohbet listesi" role="grid" aria-rowcount="6" id="list"></div>
+    </div>
+  </div>
+  <div id="main">
+    <header>
+      <div class="av" role="button" tabindex="0" aria-label="Profil ayrıntıları"></div>
+      <div class="info" role="button" tabindex="0">
+        <div><span dir="auto" id="title"></span></div>
+        <div><span id="status"></span></div>
+      </div>
+      <div role="button" tabindex="0" aria-label="Ara" style="width:40px;height:40px"></div>
+    </header>
+    <div class="conv" role="application">
+      <div><div class="bubble"><span dir="auto">Merhaba, numaram ‪+41 76 111 22 33‬ bunu da kaydet</span></div></div>
+      <div><div class="bubble"><span dir="auto">Video oder chat?</span></div></div>
+    </div>
+    <footer>
+      <div class="tool" role="button" tabindex="0" aria-label="Ekle"></div>
+      <div class="tool" role="button" tabindex="0" aria-label="İfadeler"></div>
+      <div role="textbox" contenteditable="true" aria-label="Bir mesaj yazın" data-tab="10" id="composer"></div>
+    </footer>
+  </div>
+</div>
+<script>
+  const rows = [
+    ['‪+41 78 907 03 82‬', 'Cuma', 'Oke alles klar'],
+    ['‪+41 79 666 40 13‬', '14:02', 'oke'],
+    ['‪+90 505 995 58 41‬', 'dün', 'Fotoğraf'],
+    ['Anna Müller', 'Perşembe', 'Trinkgeld'],
+    ['‪+41 79 256 53 46‬', '12.11.2026', 'Bu mesaj silindi'],
+    ['‪+41 78 679 98 01‬', '09:15', 'Wie gehts babe'],
+  ];
+  const list = document.getElementById('list');
+  rows.forEach(([name, time, preview], i) => {
+    const row = document.createElement('div');
+    row.setAttribute('role', 'row');
+    row.setAttribute('aria-rowindex', String(i + 1));
+    row.innerHTML = '<div role="gridcell" tabindex="-1"><div class="row"><div class="av"></div><div class="mid">' +
+      '<div class="top"><span dir="auto" title="' + name + '">' + name + '</span><div class="time">' + time + '</div></div>' +
+      '<div class="prev"><span title="' + preview + '">' + preview + '</span></div></div></div></div>';
+    list.appendChild(row);
+  });
+  const saved = location.hash === '#kayitli';
+  document.getElementById('title').textContent = saved ? 'Anna Müller' : '‪+41 79 841 79 53‬';
+  document.getElementById('status').textContent = saved ? 'son görülme bugün 14:02' : 'çevrimiçi';
+  document.title = 'WhatsApp';
+  document.getElementById('composer').focus();
+</script>
+</body>
+</html>

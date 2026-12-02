@@ -134,6 +134,18 @@ public sealed record PaydaListStatus(ListStatusKind Kind, int Count = 0)
         _ => "Yeni",
     };
 
+    /// <summary>
+    /// Listede son mesaj saati "14:02" gibiyse sohbet bugün; Payda'da bugün kayıt (satış/görüşme) yoksa "✎ doldurulmadı"
+    /// işareti gösterilir (Mac'teki PaydaListStatus.needsEntry ile aynı).
+    /// </summary>
+    public static bool NeedsEntry(string? rowTime, double? lastRecordMs, DateTime? now = null)
+    {
+        if (rowTime is null || !System.Text.RegularExpressions.Regex.IsMatch(rowTime, @"^\d{1,2}[:.]\d{2}$")) return false;
+        if (lastRecordMs is not { } last) return true;
+        var today = (now ?? DateTime.Now).Date;
+        return DateTimeOffset.FromUnixTimeMilliseconds((long)last).LocalDateTime.Date != today;
+    }
+
     public static PaydaListStatus Classify(bool exists, int count, int purchaseCount, IReadOnlyList<PaydaTouch> touches,
         bool blocked, bool fraud, int threshold)
     {

@@ -49,6 +49,8 @@ public sealed class AppSettings
     public string Environment { get; set; } = "live";
     public string? ProjectId { get; set; }
     public bool ShowCustomerCard { get; set; } = true;
+    /// <summary>Sohbet listesinde Müşteri / Yeni / Boş yapıyor işaretleri (Mac ile aynı; varsayılan açık).</summary>
+    public bool ShowListBadges { get; set; } = true;
     public bool CollectHints { get; set; } = true;
     public bool LiveRefresh { get; set; } = true;
     public bool EndOfDay { get; set; } = true;
@@ -178,6 +180,10 @@ public static class Native
     public const int GWL_EXSTYLE = -20;
     public const int WS_EX_NOACTIVATE = 0x08000000;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
+    public const int WS_EX_TRANSPARENT = 0x00000020;
+    public const int WS_EX_LAYERED = 0x00080000;
+    public static readonly IntPtr HWND_TOPMOST = new(-1);
+    public const uint SWP_SHOWWINDOW = 0x0040;
     public const int WH_KEYBOARD_LL = 13;
     public const int WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104;
     public const int VK_BACK = 0x08, VK_TAB = 0x09, VK_RETURN = 0x0D, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12,
@@ -258,6 +264,12 @@ public static class Native
     {
         var ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
         SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW));
+    }
+    /// <summary>Tıklamayı alttaki pencereye geçiren, odak almayan, görev çubuğunda görünmeyen katman (liste işaretleri).</summary>
+    public static void MakeClickThrough(IntPtr hwnd)
+    {
+        var ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+        SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_LAYERED));
     }
 
     public static TimeSpan IdleTime()

@@ -20,6 +20,7 @@ public sealed class PaydaService
     public PaydaClient Client { get; private set; }
     readonly Dispatcher ui;
     readonly bool persists;
+    readonly bool offline;
     readonly ChatContextTracker tracker = new();
     readonly Dictionary<string, (PaydaCustomer? Card, DateTime At)> cache = new();
     readonly HashSet<string> inFlight = new();
@@ -32,6 +33,51 @@ public sealed class PaydaService
 
     public event Action? Changed;
     public event Action? ChatChanged;
+    /// <summary>Liste işaretlerinden biri değişti (yeni durum geldi).</summary>
+    public event Action? ListChanged;
+
+    /// <summary>Sohbet listesindeki bir numaranın Payda durumu (2 dk taze sayılır).</summary>
+    public sealed record ListEntry(PaydaListStatus Status, double? LastRecordMs, DateTime FetchedAt);
+    readonly Dictionary<string, ListEntry> listEntries = new();
+    readonly HashSet<string> listInFlight = new();
+
+    /// <summary>
+    /// Görünen satırların numaraları için eksik/eskimiş durumları arka planda getirir (en çok 4 aynı anda; Mac ile aynı).
+    /// Arayüz iş parçacığından çağrılır.
+    /// </summary>
+    public void RequestListStatuses(IEnumerable<string> phones)
+    {
+        if (offline || !IsReady || Settings.ProjectId is not { } pid) return;
+        var stale = phones.Select(PaydaPhone.Canonical).Where(key => key.Length > 0 && !listInFlight.Contains(key)
+            && (!listEntries.TryGetValue(key, out var e) || DateTime.Now - e.FetchedAt > TimeSpan.FromMinutes(2))).Distinct()
+            .Take(Math.Max(0, 4 - listInFlight.Count)).ToList();
+        foreach (var key in stale)
+        {
+            listInFlight.Add(key);
+            var threshold = RiskThreshold;
+            _ = Task.Run(async () =>
+            {
+                PaydaCustomer? card = null;
+                var ok = true;
+                try { card = await Client.CustomerAsync(pid, key); } catch { ok = false; }
+                ui.BeginInvoke(() =>
+                {
+                    listInFlight.Remove(key);
+                    if (!ok) return;
+                    var status = card?.Status(threshold) ?? PaydaListStatus.Classify(false, 0, 0, [], false, false, threshold);
+                    var last = card is null ? (double?)null : card.Purchases.Select(p => p.AtMs).Concat(card.Touches.Select(t => t.AtMs)).DefaultIfEmpty().Max();
+                    listEntries[key] = new ListEntry(status, last is 0 ? null : last, DateTime.Now);
+                    ListChanged?.Invoke();
+                });
+            });
+        }
+    }
+
+    public ListEntry? ListEntryFor(string phone) => listEntries.TryGetValue(PaydaPhone.Canonical(phone), out var e) ? e : null;
+
+    /// <summary>Yalnız sınama/önizleme: ağsız liste durumu.</summary>
+    public void SetListEntryForPreview(string phone, PaydaListStatus status, double? lastRecordMs) =>
+        listEntries[PaydaPhone.Canonical(phone)] = new ListEntry(status, lastRecordMs, DateTime.Now);
     /// <summary>Bildirim: başlık, metin, hatırlatma kimliği (varsa).</summary>
     public Action<string, string, string?>? Notify { get; set; }
 
@@ -65,6 +111,8 @@ public sealed class PaydaService
         Settings = settings;
         this.ui = ui;
         this.persists = persists;
+        // Önizleme/sınama hizmeti (kalıcı değil, sahte sunucu da yok) hiçbir zaman ağa çıkmasın: liste durumu yalnız elle verilir.
+        offline = !persists && handler is null;
         Client = new PaydaClient(settings.PaydaEnvironment, store, handler);
         unfilled = persists ? LoadUnfilled() : new UnfilledChats();
     }
@@ -486,7 +534,11 @@ public sealed class PaydaService
         }
     }
 
-    void Invalidate(string phone) => cache.Remove(PaydaPhone.Canonical(phone));
+    void Invalidate(string phone)
+    {
+        cache.Remove(PaydaPhone.Canonical(phone));
+        listEntries.Remove(PaydaPhone.Canonical(phone));
+    }
 
     public async Task RefreshRatesAsync()
     {
