@@ -16,7 +16,7 @@ namespace Gozcu.App;
 /// `Gozcu.exe --self-test &lt;klasör&gt;`: Windows'ta (GitHub'ın Windows makinesinde) uygulamanın kendisini sınar.
 /// Ağa çıkmaz, kullanıcının ayarlarına/panosuna/başlangıç kaydına kalıcı dokunmaz. Sonuç: klasör\sinama.txt + PNG'ler.
 /// </summary>
-public static class SelfTest
+public static partial class SelfTest
 {
     sealed class Report
     {
@@ -128,6 +128,9 @@ public static class SelfTest
 
         // 6) Kart yeri: gerçek pencerede köşeye bağlı yerleşim, büyüyünce köşe sabit, sürükle-bırak
         await PlacementTest(r);
+
+        // 6a) Video Kırpıcı: ffmpeg gerçekten indirilip doğrulanır, otomatik atlama + kırpma + bölme + HDR ile dışa aktarılır (SelfTest.Video.cs)
+        await VideoTest(r, dir);
 
         // 6b) WhatsApp Web kopyası (Edge, gerçek Chromium erişilebilirliği): başlık numarası, kayıtlı kişi, liste satırları ve işaretleri
         RowNameTest(r);
