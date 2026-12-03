@@ -3,7 +3,7 @@ import ApplicationServices
 import GozcuCore
 
 /// Öndeki sohbet: uygulama, pencere başlığı ve (okunabildiyse) karşı tarafın numarası.
-struct ChatIdentity: Equatable {
+struct ChatIdentity: Equatable, Sendable {
     let bundleID: String
     let appName: String
     let windowTitle: String
@@ -20,8 +20,11 @@ struct ChatIdentity: Equatable {
     /// Hesap eşlemesi için pencereyi ayırt eden metin. Ferdium başlığı "Ferdium - <servis> - …" olduğundan
     /// servis adı (açık WhatsApp hesabı) alınır; diğer uygulamalarda boş (uygulamanın tümü).
     var accountKey: String {
-        let parts = windowTitle.components(separatedBy: " - ").map { $0.trimmingCharacters(in: .whitespaces) }
-        if bundleID == "org.ferdium.ferdium-app", parts.count >= 2, parts[0] == "Ferdium" { return parts[1] }
+        guard bundleID == "org.ferdium.ferdium-app" else { return "" }
+        let parts = windowTitle.components(separatedBy: " - ")
+        if parts.count >= 2, parts[0].trimmingCharacters(in: .whitespaces) == "Ferdium" {
+            return parts[1].trimmingCharacters(in: .whitespaces)
+        }
         return ""
     }
 
@@ -44,16 +47,21 @@ enum ChatIdentityReader {
     nonisolated(unsafe) private static var electronEnabled = Set<pid_t>()
     private static let electronLock = NSLock()
 
-    static func read(_ app: NSRunningApplication) -> ChatIdentity? {
-        guard let bundleID = app.bundleIdentifier else { return nil }
+    private static func focusedWindow(for app: NSRunningApplication) -> (root: AXUIElement, window: AXUIElement)? {
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.3)
         // Electron (Ferdium, Çoklu WhatsApp) web içeriğini ancak bu bayrakla erişilebilirliğe açar.
         electronLock.lock()
+        if electronEnabled.count >= 64, !electronEnabled.contains(app.processIdentifier) { electronEnabled.removeAll() }
         let needsEnable = electronEnabled.insert(app.processIdentifier).inserted
         electronLock.unlock()
         if needsEnable { AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue) }
-        guard let window = element(root, kAXFocusedWindowAttribute) ?? (array(root, kAXWindowsAttribute).first) else { return nil }
+        guard let window = element(root, kAXFocusedWindowAttribute) ?? array(root, kAXWindowsAttribute).first else { return nil }
+        return (root, window)
+    }
+
+    static func read(_ app: NSRunningApplication) -> ChatIdentity? {
+        guard let bundleID = app.bundleIdentifier, let (root, window) = focusedWindow(for: app) else { return nil }
         let title = string(window, kAXTitleAttribute) ?? ""
         let header = self.frame(window).map { self.header(in: window, root: root, windowFrame: $0) }
         return ChatIdentity(bundleID: bundleID, appName: app.localizedName ?? bundleID, windowTitle: title,
@@ -98,22 +106,23 @@ enum ChatIdentityReader {
         var name: String?
         var phones: [String] = []
         var visited = 0
-        let deadline = Date().addingTimeInterval(0.15)
-        while !queue.isEmpty, visited < 4_000, Date() < deadline {
-            let (node, depth) = queue.removeFirst()
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(150))
+        while visited < queue.count, visited < 4_000, ContinuousClock.now < deadline {
+            let (node, depth) = queue[visited]
             visited += 1
-            if let nodeFrame = frame(node), nodeFrame.height > 0, !nodeFrame.intersects(band) { continue }
-            for key in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] {
-                guard let text = string(node, key), let nodeFrame = frame(node),
-                      band.contains(CGPoint(x: nodeFrame.midX, y: nodeFrame.midY)) else { continue }
-                let subject = ChatHeader.subject(text)
-                if let phone = PaydaPhone.detect(in: subject) {
-                    if active != nil { return (phone, nil) }
-                    if !phones.contains(phone) { phones.append(phone) }
-                }
-                if name == nil, string(node, kAXRoleAttribute) == kAXButtonRole, text.contains(","),
-                   !subject.isEmpty, subject.count <= 60, PaydaPhone.detect(in: subject) == nil {
-                    name = subject
+            if let nodeFrame = frame(node) {
+                if nodeFrame.height > 0, !nodeFrame.intersects(band) { continue }
+                if band.contains(CGPoint(x: nodeFrame.midX, y: nodeFrame.midY)) {
+                    for text in strings(node, keys: [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute]) {
+                        let subject = ChatHeader.subject(text)
+                        if let phone = PaydaPhone.detect(in: subject) {
+                            if active != nil { return (phone, nil) }
+                            if !phones.contains(phone) { phones.append(phone) }
+                        } else if name == nil, text.contains(","), !subject.isEmpty, subject.count <= 60,
+                                  string(node, kAXRoleAttribute) == kAXButtonRole {
+                            name = subject
+                        }
+                    }
                 }
             }
             if depth < 45 { queue.append(contentsOf: array(node, kAXChildrenAttribute).map { ($0, depth + 1) }) }
@@ -124,36 +133,35 @@ enum ChatIdentityReader {
     /// Sohbet listesinin ekranda görünen satırları (yalnız açık hesabın listesi): numara, satır çerçevesi
     /// (erişilebilirlik koordinatı, sol üst köken) ve son mesaj saati. Mesaj önizlemesi okunmaz.
     static func listRows(_ app: NSRunningApplication) -> (window: CGRect, rows: [ChatListRow])? {
-        let root = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(root, 0.3)
-        guard let window = element(root, kAXFocusedWindowAttribute) ?? array(root, kAXWindowsAttribute).first,
-              let windowFrame = frame(window) else { return nil }
+        guard let (root, window) = focusedWindow(for: app), let windowFrame = frame(window) else { return nil }
         let scope = activeWebArea(root, windowFrame: windowFrame) ?? window
         guard let scopeFrame = frame(scope) else { return nil }
         // Liste: kapsamın sol %45'inde, en uzun tablo.
         var table: (AXUIElement, CGFloat)?
         var queue: [(AXUIElement, Int)] = [(scope, 0)]
         var visited = 0
-        let deadline = Date().addingTimeInterval(0.25)
-        while !queue.isEmpty, visited < 12_000, Date() < deadline {
-            let (node, depth) = queue.removeFirst()
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(250))
+        while visited < queue.count, visited < 12_000, ContinuousClock.now < deadline {
+            let (node, depth) = queue[visited]
             visited += 1
             // Sohbet bölmesi (sağ) taranmaz: liste solda.
-            if let nodeFrame = frame(node), nodeFrame.width > 0, nodeFrame.minX > scopeFrame.minX + scopeFrame.width * 0.45 { continue }
-            if string(node, kAXRoleAttribute) == kAXTableRole, let tableFrame = frame(node),
-               tableFrame.midX < scopeFrame.minX + scopeFrame.width * 0.45, tableFrame.height > (table?.1 ?? 200) {
-                table = (node, tableFrame.height)
-                continue
+            if let nodeFrame = frame(node) {
+                if nodeFrame.width > 0, nodeFrame.minX > scopeFrame.minX + scopeFrame.width * 0.45 { continue }
+                if nodeFrame.midX < scopeFrame.minX + scopeFrame.width * 0.45, nodeFrame.height > (table?.1 ?? 200),
+                   string(node, kAXRoleAttribute) == kAXTableRole {
+                    table = (node, nodeFrame.height)
+                    continue
+                }
             }
             if depth < 45 { queue.append(contentsOf: array(node, kAXChildrenAttribute).map { ($0, depth + 1) }) }
         }
         if ProcessInfo.processInfo.environment["GOZCU_LISTE_TANI"] != nil {
-            print("tanı: kapsam=\(string(scope, kAXRoleAttribute) ?? "?") gezilen=\(visited) tablo=\(table != nil) kuyruk=\(queue.count)")
+            print("tanı: kapsam=\(string(scope, kAXRoleAttribute) ?? "?") gezilen=\(visited) tablo=\(table != nil) kuyruk=\(queue.count - visited)")
         }
         guard let table = table?.0 else { return (windowFrame, []) }
         var rows: [ChatListRow] = []
-        let candidates = array(table, kAXVisibleRowsAttribute).isEmpty ? array(table, kAXRowsAttribute) + array(table, kAXChildrenAttribute)
-                                                                         : array(table, kAXVisibleRowsAttribute)
+        let visibleRows = array(table, kAXVisibleRowsAttribute)
+        let candidates = visibleRows.isEmpty ? array(table, kAXRowsAttribute) + array(table, kAXChildrenAttribute) : visibleRows
         var seenRows = Set<String>()
         for row in candidates {
             guard string(row, kAXRoleAttribute) == kAXRowRole, let rowFrame = frame(row),
@@ -162,16 +170,16 @@ enum ChatIdentityReader {
             var time: String?
             var stack: [(AXUIElement, Int)] = [(row, 0)]
             while let (node, depth) = stack.popLast() {
-                for key in [kAXValueAttribute, kAXTitleAttribute] {
-                    guard let text = string(node, key) else { continue }
+                for text in strings(node, keys: [kAXValueAttribute, kAXTitleAttribute]) {
                     let subject = ChatHeader.subject(text)
                     if phone == nil, let found = PaydaPhone.detect(in: subject) { phone = found }
-                    if time == nil, subject.range(of: #"^\d{1,2}[:.]\d{2}$"#, options: .regularExpression) != nil { time = subject }
-                    else if time == nil, subject.count <= 12, subject.range(of: #"^(dün|Dün|gestern|Gestern|yesterday|Yesterday|\d{1,2}[./]\d{1,2}[./]\d{2,4}|[A-Za-zÇĞİÖŞÜçğıöşü]{2,11})$"#, options: .regularExpression) != nil,
+                    if time == nil, matches(subject, clockPattern) { time = subject }
+                    else if time == nil, subject.count <= 12, matches(subject, dayPattern),
                             let nodeFrame = frame(node), nodeFrame.minX > rowFrame.minX + rowFrame.width * 0.7 {
                         time = subject
                     }
                 }
+                if phone != nil, time != nil { break }
                 if depth < 8 { stack.append(contentsOf: array(node, kAXChildrenAttribute).map { ($0, depth + 1) }) }
             }
             if let phone, seenRows.insert("\(phone)|\(Int(rowFrame.minY))").inserted {
@@ -200,14 +208,40 @@ enum ChatIdentityReader {
         return value as? String
     }
 
+    private static let clockPattern = try! NSRegularExpression(pattern: #"^\d{1,2}[:.]\d{2}$"#)
+    private static let dayPattern = try! NSRegularExpression(pattern: #"^(dün|Dün|gestern|Gestern|yesterday|Yesterday|\d{1,2}[./]\d{1,2}[./]\d{2,4}|[A-Za-zÇĞİÖŞÜçğıöşü]{2,11})$"#)
+
+    private static func matches(_ text: String, _ pattern: NSRegularExpression) -> Bool {
+        pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
+    private static func attributes(_ node: AXUIElement, _ keys: [String]) -> [Any]? {
+        var values: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(node, keys as CFArray, [], &values) == .success else { return nil }
+        return values as? [Any]
+    }
+
+    private static func strings(_ node: AXUIElement, keys: [String]) -> [String] {
+        if let values = attributes(node, keys) { return values.compactMap { $0 as? String } }
+        return keys.compactMap { string(node, $0) }
+    }
+
     private static func frame(_ node: AXUIElement) -> CGRect? {
+        if let values = attributes(node, [kAXPositionAttribute, kAXSizeAttribute]), values.count == 2 {
+            return frame(position: values[0] as CFTypeRef, size: values[1] as CFTypeRef)
+        }
         var positionRef: CFTypeRef?, sizeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(node, kAXPositionAttribute as CFString, &positionRef) == .success,
               AXUIElementCopyAttributeValue(node, kAXSizeAttribute as CFString, &sizeRef) == .success,
               let positionRef, let sizeRef else { return nil }
+        return frame(position: positionRef, size: sizeRef)
+    }
+
+    private static func frame(position: CFTypeRef, size sizeRef: CFTypeRef) -> CGRect? {
+        guard CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(sizeRef) == AXValueGetTypeID() else { return nil }
         var point = CGPoint.zero, size = CGSize.zero
-        AXValueGetValue(positionRef as! AXValue, .cgPoint, &point)
-        AXValueGetValue(sizeRef as! AXValue, .cgSize, &size)
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
+              AXValueGetValue(sizeRef as! AXValue, .cgSize, &size) else { return nil }
         return CGRect(origin: point, size: size)
     }
 }

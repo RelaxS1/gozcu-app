@@ -3,11 +3,12 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private static let reopenNotification = Notification.Name("com.sami.gozcu.goster")
-    private let store = Store()
+    private lazy var store = Store()
     private var statusPanel: StatusPanelController?
     private var pendingVideos: [URL] = []
     private let permissions = GozcuPermissions()
-    private let access = AccessController()
+    private lazy var access = AccessController()
+    private var startupGate: StartupGate?
     private(set) lazy var productivity = Productivity(permissions: permissions)
     private(set) lazy var hub = ToolHub(store: store, productivity: productivity, access: access,
                                       permissions: permissions)
@@ -22,6 +23,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         notifications.addObserver(self, selector: #selector(showFromOutside),
                                   name: Self.reopenNotification, object: nil)
 
+        let gate = StartupGate(permissions: permissions, updater: .shared) { [weak self] in
+            self?.startupGate = nil
+            self?.startTools()
+        }
+        startupGate = gate
+        gate.start()
+        if let index = CommandLine.arguments.firstIndex(of: "--kendini-cek"), index + 1 < CommandLine.arguments.count {
+            let path = CommandLine.arguments[index + 1]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.captureWindow(to: path) }
+        }
+    }
+
+    private func startTools() {
         connectTools()
         installMainMenu()
         hub.start()
@@ -54,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func connectTools() {
         let panel = StatusPanelController(
             store: store,
+            openTools: { [weak self] in self?.hub.show(.home) },
             onWillShow: { [weak self] in self?.productivity.dismiss(restoreFocus: false) },
             addToolItems: { [weak self] menu in self?.addToolItems(to: menu) }
         )
@@ -69,7 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { productivity.show() }
+        if let startupGate { startupGate.present() }
+        else if !flag, statusPanel != nil { hub.show(.home) }
         return false
     }
 
@@ -82,19 +98,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        guard let statusPanel else { return }
         DistributedNotificationCenter.default().removeObserver(self, name: Self.reopenNotification, object: nil)
+        startupGate?.stop()
+        guard let statusPanel else { return }
         statusPanel.shutdown()
         hub.shutdown()
     }
 
     @objc func openSearch(_ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
-        productivity.activateFromShortcut()
+        if let startupGate { startupGate.present() }
+        else if statusPanel != nil { productivity.activateFromShortcut() }
     }
 
-    @objc private func showFromOutside() { productivity.show() }
+    @objc private func showFromOutside() {
+        if let startupGate { startupGate.present() }
+        else if statusPanel != nil { hub.show(.home) }
+    }
 
     private func captureWindow(to path: String) {
+        if let window = startupGate?.visibleWindow {
+            WindowSnapshot.write(window: window, name: "açılış", statusFrame: nil, to: path)
+            return
+        }
+        guard statusPanel != nil else { return }
         let hubWindow = hub.visibleWindow
         guard let window = hubWindow ?? statusPanel?.window else { return }
         let name = hubWindow == nil ? "panel" : "araç=\(hub.section.rawValue)"
@@ -102,31 +128,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func applyLaunchOptions() {
-        if CommandLine.arguments.contains("--arama") {
-            DispatchQueue.main.async { self.productivity.show() }
+        let arguments = CommandLine.arguments
+        if arguments.contains("--arama") {
+            productivity.show()
+        } else if let index = arguments.firstIndex(of: "--araclar") {
+            let destination = arguments.dropFirst(index + 1).first.flatMap(HubSection.resolve) ?? .home
+            hub.show(destination)
+        } else if arguments.contains("--goster") {
+            statusPanel?.show()
+        } else if !arguments.contains("--arka-planda"), pendingVideos.isEmpty {
+            hub.show(.home)
         }
-        if let index = CommandLine.arguments.firstIndex(of: "--araclar") {
-            let destination = CommandLine.arguments.dropFirst(index + 1).first
-                .flatMap(HubSection.resolve) ?? .home
-            DispatchQueue.main.async { self.hub.show(destination) }
-        }
-        if CommandLine.arguments.contains("--sisteme-entegre") {
+        if arguments.contains("--sisteme-entegre") {
             store.setLaunchAtLogin(true)
             let log = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Gozcu-oturum.txt")
             try? "enabled=\(store.launchAtLogin)".write(to: log, atomically: true, encoding: .utf8)
-        }
-        // İlk kurulumda paneli bir kez göster ki menü çubuğundaki simge fark edilsin.
-        let key = "ilkAcilisGosterildi"
-        if !CommandLine.arguments.contains("--arka-planda"),
-           !UserDefaults.standard.bool(forKey: key) || CommandLine.arguments.contains("--goster") {
-            UserDefaults.standard.set(true, forKey: key)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.statusPanel?.show() }
-        }
-        // Geliştirici doğrulaması: gerçek panelin içeriğini (kendi penceremiz; ekran kaydı izni
-        // gerekmez) PNG'ye yaz. Arkadaki bulanıklık pencere sunucusunda oluştuğu için görünmez.
-        if let i = CommandLine.arguments.firstIndex(of: "--kendini-cek"), i + 1 < CommandLine.arguments.count {
-            let path = CommandLine.arguments[i + 1]
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.captureWindow(to: path) }
         }
     }
 }

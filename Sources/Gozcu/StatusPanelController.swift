@@ -18,12 +18,14 @@ final class StatusPanelController: NSObject {
     private let store: Store
     private let statusItem: NSStatusItem
     private let panel: WidgetPanel
+    private let openTools: () -> Void
     private let onWillShow: () -> Void
     private let addToolItems: (NSMenu) -> Void
     private var outsideMonitor: Any?
 
-    init(store: Store, onWillShow: @escaping () -> Void, addToolItems: @escaping (NSMenu) -> Void) {
+    init(store: Store, openTools: @escaping () -> Void, onWillShow: @escaping () -> Void, addToolItems: @escaping (NSMenu) -> Void) {
         self.store = store
+        self.openTools = openTools
         self.onWillShow = onWillShow
         self.addToolItems = addToolItems
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -126,7 +128,7 @@ final class StatusPanelController: NSObject {
             statusItem.menu = nil
             return
         }
-        togglePanel()
+        openTools()
     }
 
     @objc private func togglePanel() {

@@ -17,7 +17,7 @@ final class GozcuPermissions: ObservableObject {
 
         var purpose: String {
             switch self {
-            case .accessibility: return "Hazır Yanıtlar, OtoTıklayıcı, ⌃V cümle düzeltme ve yazı çevirisi"
+            case .accessibility: return "Sohbet okuma, kısayollar, Hazır Yanıtlar, OtoTıklayıcı ve yazı çevirisi"
             case .screenRecording: return "Ekran Çeviri"
             }
         }
@@ -36,16 +36,21 @@ final class GozcuPermissions: ObservableObject {
     private var timer: Timer?
     private var observer: NSObjectProtocol?
     var onAccessibilityRefresh: ((Bool) -> Void)?
+    var onRequirementChange: (() -> Void)?
+
+    var missing: [Permission] { Permission.allCases.filter { !isGranted($0) } }
 
     func start() {
-        guard timer == nil else { return }
         refresh()
+        guard timer == nil else { return }
         let timer = Timer(timeInterval: 2, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard let self else { timer.invalidate(); return }
-                self.refreshAccessibility()
+                if self.onRequirementChange != nil { self.refresh() }
+                else { self.refreshAccessibility() }
             }
         }
+        timer.tolerance = 0.4
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         observer = NotificationCenter.default.addObserver(
@@ -64,7 +69,10 @@ final class GozcuPermissions: ObservableObject {
 
     func refreshAccessibility() {
         let trusted = AXIsProcessTrusted()
-        if accessibilityGranted != trusted { accessibilityGranted = trusted }
+        if accessibilityGranted != trusted {
+            accessibilityGranted = trusted
+            onRequirementChange?()
+        }
         onAccessibilityRefresh?(trusted)
     }
 
@@ -75,7 +83,10 @@ final class GozcuPermissions: ObservableObject {
 
     func refreshScreenRecording() {
         let trusted = CGPreflightScreenCaptureAccess()
-        if screenRecordingGranted != trusted { screenRecordingGranted = trusted }
+        if screenRecordingGranted != trusted {
+            screenRecordingGranted = trusted
+            onRequirementChange?()
+        }
     }
 
     func setInputConnected(_ connected: Bool) {

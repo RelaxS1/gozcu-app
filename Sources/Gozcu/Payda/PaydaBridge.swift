@@ -47,6 +47,10 @@ final class PaydaBridge: ObservableObject {
     private var tracker = ChatContextTracker()
     private var timer: Timer?
     private var activationObserver: NSObjectProtocol?
+    private let chatReadQueue = DispatchQueue(label: "gozcu.payda.baslik", qos: .userInitiated)
+    private var chatReadInFlight = false
+    private var chatRevision = 0
+    private var pendingChatRead = false
     private var customerTask: Task<Void, Never>?
     var customerCache: [String: (state: CustomerState, at: Date)] = [:]
     var onChatChanged: (() -> Void)?
@@ -180,13 +184,21 @@ final class PaydaBridge: ObservableObject {
     // MARK: - Sohbet izleme
 
     func start() {
+        guard timer == nil else { return }
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.pollChat() } }
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.chatRevision += 1
+                self.pollChat()
+            }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pollChat() }
         }
         timer?.tolerance = 0.4
+        pollChat()
         startSync()
     }
 
@@ -196,6 +208,9 @@ final class PaydaBridge: ObservableObject {
         syncTimer?.invalidate()
         syncTimer = nil
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        activationObserver = nil
+        chatRevision += 1
+        pendingChatRead = false
     }
 
     private var frontChatApp: NSRunningApplication? {
@@ -208,7 +223,31 @@ final class PaydaBridge: ObservableObject {
         // Sahip: kart, sohbet uygulamasından çıkınca KAYBOLMAZ; son müşteri kartta kalır (yalnız × ile gizlenir).
         // Bu yüzden sohbet okunamayınca (başka uygulama öndeyken, sohbet listesindeyken) eski sohbet silinmez.
         guard AXIsProcessTrusted(), let app = frontChatApp else { return }
-        var identity = ChatIdentityReader.read(app)
+        if chatReadInFlight {
+            pendingChatRead = true
+            return
+        }
+        chatReadInFlight = true
+        let revision = chatRevision
+        let pid = app.processIdentifier
+        chatReadQueue.async { [weak self] in
+            let result = ChatIdentityReader.read(app)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.chatReadInFlight = false
+                let pending = self.pendingChatRead
+                self.pendingChatRead = false
+                guard self.timer != nil else { return }
+                if self.chatRevision == revision, self.frontChatApp?.processIdentifier == pid {
+                    self.applyChatRead(result)
+                }
+                if pending { self.pollChat() }
+            }
+        }
+    }
+
+    private func applyChatRead(_ result: ChatIdentity?) {
+        var identity = result
         if let read = identity, read.phone == nil, let key = read.nameKey, let known = settings.knownNumbers[key] {
             identity = read.with(phone: known)
         }

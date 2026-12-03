@@ -50,12 +50,8 @@ extension AppDelegate {
     }
 
     func addToolItems(to menu: NSMenu, homeShortcut: String = "") {
-        let pages: [(HubSection, String)] = [
-            (.home, "Tüm Araçlar"), (.tasks, HubSection.tasks.title), (.translation, HubSection.translation.title),
-            (.video, HubSection.video.title), (.replies, HubSection.replies.title),
-            (.repeater, HubSection.repeater.title), (.access, HubSection.access.title), (.permissions, "İzinler…")
-        ]
-        for (section, title) in pages {
+        for section in HubSection.navigation {
+            let title = section == .home ? "Tüm Araçlar" : section.title
             let item = menu.addItem(withTitle: title, action: #selector(showToolPage(_:)),
                                     keyEquivalent: section == .home ? homeShortcut : "")
             item.target = self

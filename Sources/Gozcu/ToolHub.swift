@@ -34,7 +34,13 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
         monitor.onLauncher = { [weak self] in DispatchQueue.main.async { self?.productivity.activateFromShortcut() } }
         return monitor
     }()
-    private let translation = EkranCeviriController()
+    private var translationIfLoaded: EkranCeviriController?
+    private var translation: EkranCeviriController {
+        if let controller = translationIfLoaded { return controller }
+        let controller = EkranCeviriController()
+        translationIfLoaded = controller
+        return controller
+    }
     private var videoIfLoaded: VideoKirpiciSession?
     private var window: NSWindow?
     var onWillPresent: (() -> Void)?
@@ -87,7 +93,8 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
         productivity.dismiss(restoreFocus: false)
         section = destination
         if window == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 780),
+            let layout = ToolboxStyle.layout
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: layout.windowWidth, height: layout.windowHeight),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
             window.title = "Gözcü"
@@ -95,7 +102,7 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
             window.titleVisibility = .hidden
             window.isMovableByWindowBackground = false
             window.setFrameAutosaveName("GozcuAraclar")
-            window.minSize = NSSize(width: 1040, height: 700)
+            window.minSize = NSSize(width: layout.minimumWidth, height: layout.minimumHeight)
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.contentView = NSHostingView(rootView: ToolHubView(hub: self))
@@ -145,7 +152,7 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
         translation.makeSettingsMenu().popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
-    func closeTranslation() { translation.closeOverlay() }
+    func closeTranslation() { translationIfLoaded?.closeOverlay() }
 
     private func prepareTranslation() -> Bool {
         do {
@@ -181,7 +188,7 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
         permissions.stop()
         inputMonitor.stop()
         repeater.shutdown()
-        translation.stop()
+        translationIfLoaded?.stop()
         videoIfLoaded?.shutdown()
         access.stopMonitoring()
         payda.stop()

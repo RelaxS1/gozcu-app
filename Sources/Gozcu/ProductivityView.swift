@@ -49,7 +49,7 @@ struct ProductivityView: View {
                 ForEach([HubSection.home] + HubSection.tools) { section in
                     Button { model.showHub(section) } label: {
                         HStack(spacing: 6) {
-                            ToolIcon(symbol: section.symbol, tint: section.tint, size: 20)
+                            ToolboxIcon(section: section, size: 20)
                             if section == .home { Text("Araçlar").font(.caption.weight(.medium)) }
                         }
                         .padding(.horizontal, 6).padding(.vertical, 4)

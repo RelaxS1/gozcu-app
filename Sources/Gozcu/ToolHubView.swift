@@ -9,19 +9,20 @@ struct ToolHubView: View {
     var body: some View {
         HStack(spacing: 0) {
             HubSidebar(hub: hub, permissions: hub.permissions)
-                .frame(width: Theme.sidebarWidth)
+                .frame(width: CGFloat(ToolboxStyle.layout.sidebarWidth))
             Divider()
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .windowBackgroundColor))
+                .background(ToolboxStyle.canvas)
         }
+        .preferredColorScheme(.dark)
         .ignoresSafeArea(.container, edges: .top)
     }
 
     @ViewBuilder private var content: some View {
         switch hub.section {
         case .home:
-            HomeView(hub: hub, repeater: hub.repeater, replies: hub.replies, access: hub.access, payda: hub.payda, store: hub.store)
+            HomeView { hub.section = $0 }
         case .tasks:
             VStack(alignment: .leading, spacing: 14) {
                 PageHeader(section: .tasks).padding(.horizontal, Theme.pagePadding).padding(.top, Theme.pagePadding)
@@ -54,6 +55,10 @@ struct ToolHubView: View {
         case .payda:
             PaydaPage(bridge: hub.payda, replies: hub.replies, openForm: { hub.paydaPanels.openForm($0) },
                       openVoice: { hub.paydaPanels.openVoice() })
+        case .sentence:
+            SentenceToolPage()
+        case .general:
+            GeneralToolPage(store: hub.store)
         case .permissions:
             VStack(alignment: .leading, spacing: 6) {
                 PageHeader(section: .permissions).padding([.horizontal, .top], Theme.pagePadding)

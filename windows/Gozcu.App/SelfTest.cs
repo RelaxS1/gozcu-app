@@ -547,7 +547,7 @@ public static partial class SelfTest
     }
 
     /// <summary>Sahte GitHub: son sürüm yanıtı + paket. Ağa çıkılmaz.</summary>
-    sealed class FakeGitHub(byte[] package, string digest) : HttpMessageHandler
+    sealed class FakeGitHub(byte[] package, string digest, string version = "99.0.0", bool online = true) : HttpMessageHandler
     {
         public readonly List<string> Urls = [];
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -556,8 +556,17 @@ public static partial class SelfTest
             Urls.Add(url);
             if (url == ReleaseUpdate.LatestUrl.ToString())
             {
-                var json = "{\"tag_name\":\"v99.0.0\",\"assets\":[{\"name\":\"Gozcu-Kurulum-99.0.0.exe\",\"browser_download_url\":"
-                    + "\"https://github.com/RelaxS1/gozcu-app/releases/download/v99.0.0/Gozcu-Kurulum-99.0.0.exe\",\"digest\":\"sha256:" + digest + "\"}]}";
+                if (!online) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+                var json = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    tag_name = $"v{version}",
+                    assets = new[]
+                    {
+                        new { name = $"Gozcu-Kurulum-{version}.exe",
+                            browser_download_url = $"https://github.com/RelaxS1/gozcu-app/releases/download/v{version}/Gozcu-Kurulum-{version}.exe",
+                            digest = $"sha256:{digest}" },
+                    },
+                });
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
             }
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(package) });
@@ -581,6 +590,7 @@ public static partial class SelfTest
         catch (InvalidDataException) { rejected = true; }
         r.Check(rejected && !File.Exists(Path.Combine(dir, "guncelleme-bozuk", "Gozcu-Kurulum-99.0.0.exe")), "güncelleme: SHA-256 tutmayan paket silindi, kurulmadı");
         r.Check(Updater.InstallerArguments.Contains("/VERYSILENT") && Updater.InstallerArguments.Contains("/RELAUNCH=1"), "güncelleme: sessiz kurulum + yeniden açma bağımsız değişkenleri");
+        await StartupGateTest(r, dir, package, good);
         Directory.Delete(folder, true);
     }
 

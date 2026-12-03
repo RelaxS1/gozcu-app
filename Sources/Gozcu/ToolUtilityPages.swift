@@ -1,0 +1,51 @@
+import GozcuCore
+import SwiftUI
+
+struct SentenceToolPage: View {
+    @AppStorage("noktalamaDuzelticiAcik") private var enabled = true
+    @State private var example = "ich glaube, dass Ich recht habe. kommst du auch?"
+
+    var body: some View {
+        Form {
+            Section("Noktalama düzeltici") {
+                Toggle("Noktalama düzeltici açık", isOn: $enabled)
+                LabeledContent("Kısayol", value: "⌃V")
+                Text(HubSection.sentence.detail ?? "").foregroundStyle(.secondary)
+            }
+            Section("Dene") {
+                TextEditor(text: $example).frame(minHeight: 70)
+                Text(GermanSentenceFormatter.format(example)).textSelection(.enabled)
+            }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+    }
+}
+
+struct GeneralToolPage: View {
+    @ObservedObject var store: Store
+    @ObservedObject private var updater = Updater.shared
+    @State private var updateStatus = ""
+
+    var body: some View {
+        Form {
+            Section("Başlangıç") {
+                Toggle("Oturum açılınca Gözcü’yü başlat", isOn: Binding(
+                    get: { store.launchAtLogin }, set: { store.setLaunchAtLogin($0) }))
+            }
+            Section("Güncelleme") {
+                LabeledContent("Kurulu sürüm", value: Updater.currentVersion)
+                UpdateButton()
+                Button("Güncellemeleri denetle") {
+                    Task {
+                        updateStatus = "Denetleniyor…"
+                        updateStatus = await updater.check(manual: true)
+                    }
+                }
+                if !updateStatus.isEmpty { Text(updateStatus).foregroundStyle(.secondary) }
+            }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+    }
+}

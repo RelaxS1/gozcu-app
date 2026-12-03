@@ -29,7 +29,7 @@ public sealed class Shell : IDisposable, IShellHost
     Thread? watcher;
     volatile bool stopping;
     public bool Exiting { get; private set; }
-    public Updater Updater { get; } = new();
+    public Updater Updater { get; }
     readonly SentenceFixer sentences;
     public Shortcut? ActiveSentenceShortcut => sentences.Active;
     public string? ApplySentence(bool enabled, Shortcut? shortcut) => sentences.Apply(enabled, shortcut);
@@ -39,10 +39,11 @@ public sealed class Shell : IDisposable, IShellHost
     /// <summary>Görülen sohbet pencereleri (hesap eşleme listesi): MapKey → etiket.</summary>
     public Dictionary<string, string> SeenWindows { get; } = new();
 
-    public Shell(Application app, bool startHidden)
+    public Shell(Application app, bool startHidden, Updater updater)
     {
         this.app = app;
         ui = app.Dispatcher;
+        Updater = updater;
         Settings = AppSettings.Load();
         Service = new PaydaService(Settings, ui, new DpapiSessionStore());
         Replies = new RepliesStore(AppPaths.Replies);
@@ -98,7 +99,6 @@ public sealed class Shell : IDisposable, IShellHost
         {
             Settings.FirstRunDone = true;
             Settings.Save();
-            try { if (!Autostart.IsEnabled) Autostart.Set(true); } catch (Exception e) { Log.Write("başlangıç kaydı: " + e.Message); }
             ShowMain();
             tray?.ShowBalloonTip(6000, "Gözcü çalışıyor", "Saatin yanındaki simgeden açılır. Payda’ya giriş yapınca sohbet açıkken müşteri kartı görünür.", WinForms.ToolTipIcon.Info);
         }
@@ -133,9 +133,7 @@ public sealed class Shell : IDisposable, IShellHost
                 Balloon($"Gözcü {u.Version} hazır", "Güncellemek için bu bildirime tıkla (ya da saatin yanındaki Gözcü simgesi → Güncelle).", update: true);
             }
         }
-        var first = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
-        first.Tick += (_, _) => { first.Stop(); Check(); };
-        first.Start();
+        // İlk denetim gövde kurulmadan önce Açılış denetiminde yapıldı.
         updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
         updateTimer.Tick += (_, _) => Check();
         updateTimer.Start();
@@ -344,19 +342,41 @@ public static class Program
         }
         var app = CreateApplication();
         app.DispatcherUnhandledException += (_, e) => { Log.Write("beklenmeyen hata: " + e.Exception); e.Handled = true; };
+        using var stopListener = new ManualResetEvent(false);
         Shell? shell = null;
+        StartupGate? gate = null;
+        Thread? listener = null;
+        var startHidden = args.Contains("--tray");
         app.Startup += (_, _) =>
         {
-            shell = new Shell(app, args.Contains("--tray"));
-            var listener = new Thread(() =>
+            var updater = new Updater();
+            gate = new StartupGate(updater, () =>
             {
-                while (showSignal.WaitOne()) app.Dispatcher.BeginInvoke(() => shell?.ShowMain());
+                gate = null;
+                shell = new Shell(app, startHidden, updater);
+            });
+            listener = new Thread(() =>
+            {
+                WaitHandle[] signals = [stopListener, showSignal];
+                while (WaitHandle.WaitAny(signals) == 1)
+                    app.Dispatcher.BeginInvoke(() =>
+                    {
+                        startHidden = false;
+                        if (shell is not null) shell.ShowMain();
+                        else gate?.Present();
+                    });
             }) { IsBackground = true };
             listener.Start();
+            _ = gate.VerifyAsync();
         };
         app.Exit += (_, _) => shell?.Dispose();
         try { return app.Run(); }
-        finally { mutex.ReleaseMutex(); }
+        finally
+        {
+            stopListener.Set();
+            listener?.Join();
+            mutex.ReleaseMutex();
+        }
     }
 
     public static Application CreateApplication()

@@ -6,9 +6,7 @@ using Gozcu.Core;
 namespace Gozcu.App;
 
 /// <summary>
-/// Yeni sürüm uyarısı: açılıştan 20 sn sonra ve 6 saatte bir GitHub'daki son sürüme bakar. Yeni kurulum paketi varsa
-/// bildirim (balon) gösterir; "Güncelle" paketi indirir, SHA-256'yı doğrular, sessiz kurar ve Gözcü'yü yeniden açar.
-/// Ağa yalnız bu sorgu ve indirme için çıkar.
+/// Açılış ve kullanım sırasında son kararlı sürümü denetler. Kurulum kullanıcı seçince başlar.
 /// </summary>
 public sealed class Updater
 {
@@ -18,6 +16,7 @@ public sealed class Updater
     public const string InstallerArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /RELAUNCH=1";
 
     readonly HttpClient http;
+    public bool VersionVerified { get; private set; }
     public ReleaseUpdate? Available { get; private set; }
     public bool Busy { get; private set; }
     public event Action? Changed;
@@ -32,24 +31,37 @@ public sealed class Updater
     public static string CurrentVersion => typeof(Updater).Assembly.GetName().Version?.ToString(3) ?? "0";
 
     /// <summary>Son sürümü sorar; yeniyse <see cref="Available"/> dolar.</summary>
-    public async Task<string> CheckAsync()
+    public async Task<string> CheckAsync(CancellationToken cancellationToken = default)
     {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, ReleaseUpdate.LatestUrl);
             request.Headers.Accept.ParseAdd("application/vnd.github+json");
-            using var response = await http.SendAsync(request);
-            if (!response.IsSuccessStatusCode) return "Güncelleme sunucusuna ulaşılamadı.";
-            var found = ReleaseUpdate.Parse(await response.Content.ReadAsStringAsync(), AssetPrefix, AssetSuffix);
-            Available = found is not null && ReleaseUpdate.IsNewer(found.Version, CurrentVersion) ? found : null;
-            Changed?.Invoke();
+            using var response = await http.SendAsync(request, timeout.Token);
+            if (!response.IsSuccessStatusCode) return Unverified("Güncelleme sunucusu yanıt vermedi. Biraz sonra tekrar denetle.");
+            var found = ReleaseUpdate.Parse(await response.Content.ReadAsStringAsync(timeout.Token), AssetPrefix, AssetSuffix);
+            if (found is null) return Unverified("Sürüm bilgisi doğrulanamadı. Biraz sonra tekrar denetle.");
+            Available = ReleaseUpdate.IsNewer(found.Version, CurrentVersion) ? found : null;
+            if (Available is { Sha256: null }) return Unverified($"Gözcü {found.Version} paketinin SHA-256 özeti henüz hazır değil.");
+            VersionVerified = true;
             return Available is { } u ? $"Yeni sürüm var: {u.Version}" : $"Gözcü güncel ({CurrentVersion}).";
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception e)
         {
             Log.Write("güncelleme denetimi: " + e.GetType().Name);
-            return "Güncelleme sunucusuna ulaşılamadı.";
+            return Unverified("Güncelleme sunucusuna ulaşılamadı. İnternet bağlantısını denetle.");
         }
+        finally { if (!cancellationToken.IsCancellationRequested) Changed?.Invoke(); }
+    }
+
+    string Unverified(string message)
+    {
+        Available = null;
+        VersionVerified = false;
+        return message;
     }
 
     /// <summary>Paketi indirir ve SHA-256'yı doğrular. Tutmazsa dosyayı siler ve hata fırlatır.</summary>
