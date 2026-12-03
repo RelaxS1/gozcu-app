@@ -74,6 +74,22 @@ if let i = arguments.firstIndex(of: "--sohbet-sinama"), i + 1 < arguments.count 
     exit(0)
 }
 
+if let i = arguments.firstIndex(of: "--izin-sinama"), i + 1 < arguments.count {
+    let path = arguments[i + 1]
+    let code: Int32 = MainActor.assumeIsolated {
+        let permissions = GozcuPermissions()
+        permissions.refresh()
+        let report = """
+        uygulama=\(permissions.applicationURL.path)
+        erişilebilirlik=\(permissions.accessibilityGranted)
+        ekranKaydı=\(permissions.screenRecordingGranted)
+        """
+        do { try report.write(toFile: path, atomically: true, encoding: .utf8); return 0 }
+        catch { return 1 }
+    }
+    exit(code)
+}
+
 if let i = arguments.firstIndex(of: "--guncelleme-sinama") {
     let installed = URL(fileURLWithPath: i + 1 < arguments.count ? arguments[i + 1] : "/Applications/Gozcu.app")
     let done = DispatchSemaphore(value: 0)

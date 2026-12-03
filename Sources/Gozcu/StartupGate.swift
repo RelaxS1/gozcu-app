@@ -8,6 +8,7 @@ final class StartupGate: NSObject, ObservableObject, NSWindowDelegate {
     let updater: Updater
     @Published private(set) var verification: Updater.Verification?
     @Published private(set) var installationError: String?
+    @Published private(set) var restartError: String?
 
     private var onReady: (() -> Void)?
     private var checkTask: Task<Void, Never>?
@@ -63,6 +64,12 @@ final class StartupGate: NSObject, ObservableObject, NSWindowDelegate {
             self.installationError = nil
             self.installationError = await self.updater.install()
         }
+    }
+
+    func restart() {
+        guard !updater.busy else { return }
+        do { try permissions.restart() }
+        catch { restartError = error.localizedDescription }
     }
 
     private func continueIfReady() {
@@ -122,6 +129,8 @@ private struct StartupGateView: View {
 
             updateRow
             if updater.canInstall {
+                PermissionApplicationRow(permissions: permissions)
+                    .disabled(updater.busy)
                 ForEach(GozcuPermissions.Permission.allCases, id: \.self) { permission in
                     let granted = permissions.isGranted(permission)
                     requirement(permission.title, detail: permission.purpose, verified: granted) {
@@ -132,8 +141,15 @@ private struct StartupGateView: View {
                     }
                 }
                 if !permissions.screenRecordingGranted {
-                    Text("Ekran Kaydı’nı açınca macOS isterse Gözcü’yü kapatıp yeniden aç.")
-                        .font(.callout).foregroundStyle(.secondary)
+                    HStack {
+                        Text("Ekran Kaydı’nı zaten açtıysan bu Gözcü kopyasını yeniden başlat.")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Button("Yeniden başlat") { gate.restart() }.disabled(updater.busy)
+                    }
+                    if let restartError = gate.restartError {
+                        Text(restartError).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             } else {
                 Link("Mac paketini aç", destination: URL(string: "https://github.com/RelaxS1/gozcu-app/releases/latest")!)
