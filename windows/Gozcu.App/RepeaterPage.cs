@@ -67,7 +67,13 @@ sealed class RepeaterPage : StackPanel
     {
         if (capture is null) return;
         args.Handled = true;
-        Assign(RepeaterInput.Mouse((int)args.ChangedButton));
+        var code = args.ChangedButton switch
+        {
+            MouseButton.Right => 1,
+            MouseButton.Middle => 2,
+            _ => (int)args.ChangedButton,
+        };
+        Assign(RepeaterInput.Mouse(code));
     }
 
     void Assign(RepeaterInput input)

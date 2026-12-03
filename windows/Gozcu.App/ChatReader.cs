@@ -62,7 +62,7 @@ public static class ChatReader
     {
         if (hwnd == IntPtr.Zero) return null;
         string name;
-        try { name = Process.GetProcessById((int)Native.ProcessId(hwnd)).ProcessName; } catch { return null; }
+        try { using var process = Process.GetProcessById((int)Native.ProcessId(hwnd)); name = process.ProcessName; } catch { return null; }
         var title = Native.WindowTitle(hwnd);
         if (ChatApps.TryGetValue(name, out var app)) return (name, app);
         if (name.StartsWith("WhatsApp", StringComparison.OrdinalIgnoreCase)) return (name, "WhatsApp");
@@ -71,13 +71,13 @@ public static class ChatReader
         return null;
     }
 
-    public static ChatIdentity? Read(IntPtr hwnd)
+    public static ChatIdentity? Read(IntPtr hwnd, bool refreshHeader = false)
     {
         var app = ChatApp(hwnd);
         if (app is null) return null;
         var title = Native.WindowTitle(hwnd);
         (string? Phone, string? Name) header = (null, null);
-        try { header = ReadHeader(hwnd); }
+        try { header = ReadHeader(hwnd, refreshHeader); }
         catch (Exception e) { Log.Write("başlık okunamadı: " + e.GetType().Name); }
         return new ChatIdentity(app.Value.Process, app.Value.App, title, hwnd, header.Phone, header.Phone is null ? header.Name : null);
     }
@@ -122,17 +122,17 @@ public static class ChatReader
     /// sağ kenarı arası); şerit sayfanın üstünden 90 px (ölçekli). Böylece ne soldaki liste ne de başlığın altındaki mesajlar
     /// (içlerinde başka numara olabilir) okunur. Numara varsa numara; yoksa başlıktaki kişi adı.
     /// </summary>
-    public static (string? Phone, string? Name) ReadHeader(IntPtr hwnd)
+    public static (string? Phone, string? Name) ReadHeader(IntPtr hwnd, bool refresh = false)
     {
         var trace = new StringBuilder();
-        var result = ReadHeaderCore(hwnd, trace);
+        var result = ReadHeaderCore(hwnd, trace, refresh);
         LastTrace = $"{DateTime.Now:HH:mm:ss} · {trace}→ numara {Mask(result.Phone)}, ad {(result.Name is null ? "yok" : "var")}";
         return result;
     }
 
     static readonly Dictionary<IntPtr, (DateTime At, (string? Phone, string? Name) Result)> slowHeader = new();
 
-    static (string? Phone, string? Name) ReadHeaderCore(IntPtr hwnd, StringBuilder trace)
+    static (string? Phone, string? Name) ReadHeaderCore(IntPtr hwnd, StringBuilder trace, bool refresh)
     {
         var root = AutomationElement.FromHandle(hwnd);
         var window = root.Current.BoundingRectangle;
@@ -150,9 +150,13 @@ public static class ChatReader
         // (Web sayfası olmayan küçük pencerelerde tek yol budur ve hızlıdır.)
         if (active is null) return SlowHeader(root, window, scale, active, trace);
         lock (slowHeader)
-            if (slowHeader.TryGetValue(hwnd, out var recent) && DateTime.Now - recent.At < TimeSpan.FromSeconds(3)) { trace.Append("(son tam tarama) "); return recent.Result; }
+            if (!refresh && slowHeader.TryGetValue(hwnd, out var recent) && DateTime.Now - recent.At < TimeSpan.FromSeconds(3)) { trace.Append("(son tam tarama) "); return recent.Result; }
         var slow = SlowHeader(root, window, scale, active, trace);
-        lock (slowHeader) slowHeader[hwnd] = (DateTime.Now, slow);
+        lock (slowHeader)
+        {
+            if (slowHeader.Count >= 32 && !slowHeader.ContainsKey(hwnd)) slowHeader.Clear();
+            slowHeader[hwnd] = (DateTime.Now, slow);
+        }
         return slow;
     }
 
@@ -586,6 +590,8 @@ public static class ChatSignals
 {
     public static readonly AutoResetEvent Header = new(false);
     public static readonly AutoResetEvent List = new(false);
+    static int revision;
+    public static int Revision => Volatile.Read(ref revision);
     static Native.WinEventProc? proc;
     static IntPtr foregroundHook, focusHook;
 
@@ -593,7 +599,15 @@ public static class ChatSignals
     public static void Install()
     {
         if (proc is not null) return;
-        proc = (_, _, hwnd, _, _, _, _) => { Header.Set(); List.Set(); };
+        proc = (_, _, hwnd, _, _, _, _) =>
+        {
+            var foreground = Native.GetForegroundWindow();
+            const uint root = 2; // GA_ROOT
+            if (hwnd == IntPtr.Zero || (hwnd != foreground && Native.GetAncestor(hwnd, root) != foreground)) return;
+            Interlocked.Increment(ref revision);
+            Header.Set();
+            List.Set();
+        };
         foregroundHook = Native.SetWinEventHook(Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, proc, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
         focusHook = Native.SetWinEventHook(Native.EVENT_OBJECT_FOCUS, Native.EVENT_OBJECT_FOCUS, IntPtr.Zero, proc, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
     }
@@ -603,5 +617,6 @@ public static class ChatSignals
         if (foregroundHook != IntPtr.Zero) Native.UnhookWinEvent(foregroundHook);
         if (focusHook != IntPtr.Zero) Native.UnhookWinEvent(focusHook);
         foregroundHook = focusHook = IntPtr.Zero;
+        proc = null;
     }
 }

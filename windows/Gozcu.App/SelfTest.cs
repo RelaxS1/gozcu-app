@@ -134,6 +134,7 @@ public static partial class SelfTest
 
         await AccessTest(r, dir);
         await VideoTest(r, dir);
+        await DesktopToolsTest(r, dir);
 
         // 6b) WhatsApp Web kopyası (Edge, gerçek Chromium erişilebilirliği): başlık numarası, kayıtlı kişi, liste satırları ve işaretleri
         RowNameTest(r);

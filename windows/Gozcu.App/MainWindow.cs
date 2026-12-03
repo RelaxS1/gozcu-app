@@ -119,17 +119,20 @@ public sealed class MainWindow : Window
         brand.Margin = new Thickness(6, 18, 6, 18);
         var toolsHeader = Ui.Text("ARAÇLAR", 10.5, FontWeights.SemiBold, Ui.Tertiary);
         toolsHeader.Margin = new Thickness(10, 0, 0, 6);
-        var sidebarContent = new DockPanel { LastChildFill = false };
+        var sidebarContent = new DockPanel();
         DockPanel.SetDock(brand, Dock.Top);
         DockPanel.SetDock(toolsHeader, Dock.Top);
-        DockPanel.SetDock(nav, Dock.Top);
         sidebarContent.Children.Add(brand);
         sidebarContent.Children.Add(toolsHeader);
-        sidebarContent.Children.Add(nav);
         var version = Ui.Caption($"Sürüm {Updater.CurrentVersion}");
         version.Margin = new Thickness(10, 0, 0, 4);
         DockPanel.SetDock(version, Dock.Bottom);
         sidebarContent.Children.Add(version);
+        sidebarContent.Children.Add(new ScrollViewer
+        {
+            Content = nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        });
         var sidebar = new Border
         {
             Width = 224, Padding = new Thickness(12, 0, 12, 12), Child = sidebarContent,

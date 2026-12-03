@@ -297,10 +297,8 @@ public sealed class Repeater : IDisposable
     {
         if (started) return;
         started = true;
-        using var ready = new ManualResetEventSlim();
-        hookThread = new Thread(() => HookLoop(ready)) { IsBackground = true, Name = "Gözcü OtoTıklayıcı kancası", Priority = ThreadPriority.Highest };
+        hookThread = new Thread(HookLoop) { IsBackground = true, Name = "Gözcü OtoTıklayıcı kancası", Priority = ThreadPriority.Highest };
         hookThread.Start();
-        ready.Wait(3000);
         try
         {
             SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -308,7 +306,6 @@ public sealed class Repeater : IDisposable
         }
         catch (Exception e) { Log.Write("OtoTıklayıcı oturum olayları: " + e.GetType().Name); }
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
-        Log.Write($"OtoTıklayıcı kancası {(mouseReady ? "kuruldu" : config.Enabled ? "KURULAMADI" : "kapalı")} (mod={(config.Mode == RepeaterMode.Hold ? "basili-tut" : "ac-kapa")})");
         Notify();
     }
 
@@ -423,13 +420,12 @@ public sealed class Repeater : IDisposable
 
     // ---------- Kanca iş parçacığı ----------
 
-    void HookLoop(ManualResetEventSlim ready)
+    void HookLoop()
     {
         hookThreadId = RepeaterNative.GetCurrentThreadId();
         RepeaterNative.PeekMessage(out _, IntPtr.Zero, 0, 0, 0);   // ileti kuyruğunu oluştur (PostThreadMessage için)
-        SyncHooks();
-        ready.Set();
-        while (RepeaterNative.GetMessage(out var message, IntPtr.Zero, 0, 0) > 0)
+        if (started) SyncHooks();
+        while (started && RepeaterNative.GetMessage(out var message, IntPtr.Zero, 0, 0) > 0)
             if (message.message == RepeaterNative.WM_APP_SYNC) SyncHooks();
         if (mouseHook != IntPtr.Zero) Native.UnhookWindowsHookEx(mouseHook);
         if (keyHook != IntPtr.Zero) Native.UnhookWindowsHookEx(keyHook);
