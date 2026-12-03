@@ -48,6 +48,9 @@ public sealed class CardWindow : Window
     /// <summary>Yeni sürüm (sürüm, kuruluyor mu); varsa kartın sol üstünde turuncu "Güncelle" düğmesi görünür.</summary>
     public Func<(string Version, bool Busy)?>? UpdateAvailable { get; set; }
     public Action? InstallUpdate { get; set; }
+    /// <summary>Eksik izin/ayar sayısı; varsa Güncelle'nin yanında "⚠ İzin" düğmesi (İzinler sayfasını açar).</summary>
+    public Func<int>? MissingRequirements { get; set; }
+    public Action? OpenPermissions { get; set; }
     public bool PreviewMode { get; set; }
     /// <summary>Kartın gölgesi için pencerenin kenarındaki saydam pay (DIP); yerleşimde görünen kart esas alınır.</summary>
     const double ShadowInset = 8;
@@ -337,6 +340,17 @@ public sealed class CardWindow : Window
             button.Cursor = Cursors.Arrow;
             button.IsEnabled = !update.Busy;
             grid.Children.Add(button);
+        }
+        if (MissingRequirements?.Invoke() is > 0 and var missing)
+        {
+            var label = Ui.Text("⚠ İzin gerekli", 11, FontWeights.SemiBold, Brushes.White);
+            var permission = Ui.Button(label, () => OpenPermissions?.Invoke(), tint: Ui.Red, small: true,
+                tip: $"Gözcü'nün tam çalışması için {missing} ayar eksik. Tıkla: İzinler sayfası açılır.");
+            permission.Padding = new Thickness(7, 1, 7, 2);
+            permission.HorizontalAlignment = HorizontalAlignment.Left;
+            permission.Cursor = Cursors.Arrow;
+            permission.Margin = new Thickness(UpdateAvailable?.Invoke() is null ? 0 : 86, 0, 0, 0);
+            grid.Children.Add(permission);
         }
         return grid;
     }

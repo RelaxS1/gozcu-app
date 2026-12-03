@@ -36,3 +36,36 @@ struct UpdateButtonStyle: ButtonStyle {
                         in: RoundedRectangle(cornerRadius: compact ? 7 : 9, style: .continuous))
     }
 }
+
+/// Sahip (2026-12-03): gerekli izinler eksikse Güncelle düğmesinin olduğu yerde "Gözcü'ye … izni ver" düğmesi görünsün.
+/// Tıklayınca macOS izni sorar / ilgili Sistem Ayarları bölümünü açar. İzin verilince kendiliğinden kaybolur.
+struct PermissionPrompts: View {
+    @ObservedObject var permissions: GozcuPermissions
+
+    var body: some View {
+        let missing = GozcuPermissions.Permission.allCases.filter { !permissions.isGranted($0) }
+        if !missing.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(missing, id: \.self) { permission in
+                    Button { permissions.request(permission) } label: {
+                        Label("Gözcü’ye \(permission.title) izni ver", systemImage: "lock.shield.fill")
+                            .font(.callout.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(PermissionButtonStyle(color: permission == .accessibility ? .red : .orange))
+                    .help("\(permission.purpose) için gerekli. Tıkla: macOS sorar ya da Sistem Ayarları açılır; Gözcü’yü listede aç.")
+                }
+            }
+        }
+    }
+}
+
+struct PermissionButtonStyle: ButtonStyle {
+    var color: Color
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(color.opacity(configuration.isPressed ? 0.75 : 1), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+}

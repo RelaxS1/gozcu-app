@@ -76,6 +76,8 @@ public sealed class Shell : IDisposable, IShellHost
             HideRequested = HideCard,
             UpdateAvailable = () => Updater.Available is { } u ? (u.Version, Updater.Busy) : null,
             InstallUpdate = InstallUpdate,
+            MissingRequirements = () => Requirements.Missing().Count,
+            OpenPermissions = () => { ShowMain(); main?.ShowPage("İzinler"); },
         };
         Service.ChatChanged += UpdateCard;
         Service.Changed += () => ui.BeginInvoke(UpdateCard);
@@ -87,6 +89,7 @@ public sealed class Shell : IDisposable, IShellHost
 
         CreateTray();
         Service.Start();
+        ChatSignals.Install();
         overlay = new ListOverlay(Service, () => Settings.ShowListBadges);
         overlay.Start();
         StartWatcher();
@@ -187,7 +190,7 @@ public sealed class Shell : IDisposable, IShellHost
         tray.BalloonTipClicked += (_, _) =>
         {
             if (balloonIsUpdate && Updater.Available is not null) { InstallUpdate(); return; }
-            ShowMain(); main?.ShowTab(0);
+            ShowMain(); main?.ShowPage("Payda");
         };
     }
 
@@ -224,7 +227,8 @@ public sealed class Shell : IDisposable, IShellHost
                     }
                 }
                 catch (Exception e) { Log.Write("izleyici: " + e.GetType().Name); }
-                Thread.Sleep(1000);
+                // Odak/ön pencere değişince hemen; değilse 300 ms'de bir (eskiden 1 sn — kart geç güncelleniyordu).
+                ChatSignals.Header.WaitOne(300);
             }
         }) { IsBackground = true, Name = "Gözcü sohbet izleyici" };
         watcher.SetApartmentState(ApartmentState.MTA);
@@ -299,6 +303,7 @@ public sealed class Shell : IDisposable, IShellHost
     {
         stopping = true;
         overlay.Stop();
+        ChatSignals.Uninstall();
         updateTimer?.Stop();
         sentences.Dispose();
         Service.Stop();
@@ -341,7 +346,8 @@ public static class Program
     public static Application CreateApplication()
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        app.ThemeMode = ThemeMode.System;   // Windows 11 Fluent görünüm, açık/koyu sisteme uyar
+        // Sahip: Mac'teki gibi aynı görüntü → Fluent KOYU tema (Mac Gözcü koyu görünümde); renkler Ui'de Mac renkleri.
+        app.ThemeMode = ThemeMode.Dark;
         try
         {
             app.Resources["GozcuIcon"] = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/gozcu-256.png", UriKind.Absolute));

@@ -62,7 +62,7 @@ public sealed class ListOverlay : Window
         Native.MakeClickThrough(new WindowInteropHelper(this).Handle);
     }
 
-    /// <summary>Arka planda (MTA) 0,8 sn'de bir öndeki sohbet penceresinin listesini okur.</summary>
+    /// <summary>Arka planda (MTA) öndeki sohbet penceresinin listesini okur: odak değişince hemen, yoksa 350 ms'de bir.</summary>
     public void Start()
     {
         if (reader is not null) return;
@@ -85,7 +85,7 @@ public sealed class ListOverlay : Window
                     });
                 }
                 catch (Exception e) { Log.Write("liste okuma: " + e.GetType().Name); }
-                Thread.Sleep(800);
+                ChatSignals.List.WaitOne(350);
             }
         }) { IsBackground = true, Name = "Gözcü liste işaretleri" };
         reader.SetApartmentState(ApartmentState.MTA);

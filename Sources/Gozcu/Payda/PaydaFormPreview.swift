@@ -66,7 +66,7 @@ enum PaydaFormPreview {
             ("kart-guncelleme", AnyView(CustomerCardView(bridge: bridge, openForm: { _ in })
                 .background(VisualEffectBackground(material: .hudWindow))
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)))),
-            ("kenar-guncelleme", AnyView(UpdateButton().padding(12).frame(width: 230))),
+            ("kenar-guncelleme", AnyView(VStack(spacing: 6) { UpdateButton(); PermissionPrompts(permissions: GozcuPermissions()) }.padding(12).frame(width: 230))),
         ]
         for (name, content) in views {
             if name == "kart-guncelleme" { Updater.shared.showPreviewUpdate(version: "9.9.9") }
