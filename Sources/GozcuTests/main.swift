@@ -20,6 +20,18 @@ func check(_ cond: @autoclosure () -> Bool, _ what: String, line: Int = #line) {
 
 func section(_ name: String) { print("• \(name)") }
 
+do {
+    section("kararlı sürüm bilgisi ve kurulum paketi")
+    let withoutPackage = Data(#"{"tag_name":"v3.0.0","assets":[]}"#.utf8)
+    let release = ReleaseUpdate.readPublished(withoutPackage, assetPrefix: "Gozcu-Mac-", assetSuffix: ".zip")
+    check(release?.version == "3.0.0" && release?.package == nil, "eksik paket kararlı sürüm etiketini geçersiz kılmaz")
+    check(ReleaseUpdate.parse(withoutPackage, assetPrefix: "Gozcu-Mac-", assetSuffix: ".zip") == nil,
+          "doğrulanacak paket yokken indirme adayı oluşmaz")
+    let draft = Data(#"{"tag_name":"v3.1.0","draft":true,"assets":[]}"#.utf8)
+    check(ReleaseUpdate.readPublished(draft, assetPrefix: "Gozcu-Mac-", assetSuffix: ".zip") == nil,
+          "taslak, kararlı sürüm olarak kabul edilmez")
+}
+
 /// MOCK — yalnız birim testinde: komutları çalıştırmaz, kaydeder.
 final class RecordingRunner: CommandRunner {
     var calls: [(cmds: [Cmd], admin: Bool)] = []
