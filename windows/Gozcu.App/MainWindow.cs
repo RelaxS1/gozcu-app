@@ -79,10 +79,9 @@ public sealed class MainWindow : Window
     readonly IShellHost shell;
     readonly ContentControl paydaHost = new(), repliesHost = new(), sentenceHost = new(), generalHost = new();
     /// <summary>Mac'teki gibi solda araç listesi; sağda seçili sayfa.</summary>
-    readonly List<(string Title, string Glyph, UIElement Page, Button Row)> pages = new();
+    readonly List<(string Title, UIElement Page, Button Row)> pages = new();
     readonly ContentControl pageHost = new();
     readonly StackPanel nav = new();
-    int selected;
     /// <summary>Sekmelerin üstünde: yeni sürüm varken turuncu "Güncelle" şeridi.</summary>
     readonly ContentControl updateHost = new();
     readonly ContentControl permissionsHost = new();
@@ -210,7 +209,7 @@ public sealed class MainWindow : Window
             Background = Brushes.Transparent, Content = Ui.Row(10, ToolIcon(glyph, tint ?? Brushes.SlateGray, 24), Ui.Text(title, 13.5)),
         };
         row.Click += (_, _) => ShowTab(index);
-        pages.Add((title, glyph, page, row));
+        pages.Add((title, page, row));
         nav.Children.Add(row);
     }
 
@@ -224,7 +223,6 @@ public sealed class MainWindow : Window
     public void ShowTab(int index)
     {
         if (index < 0 || index >= pages.Count) return;
-        selected = index;
         pageHost.Content = pages[index].Page;
         for (var i = 0; i < pages.Count; i++)
         {

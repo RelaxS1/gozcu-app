@@ -212,6 +212,7 @@ public sealed class Shell : IDisposable, IShellHost
         watcher = new Thread(() =>
         {
             var observedRevision = -1;
+            ChatIdentity? delivered = null;
             while (!stopping)
             {
                 try
@@ -223,10 +224,11 @@ public sealed class Shell : IDisposable, IShellHost
                         var chat = ChatReader.Read(foreground, refreshHeader: revision != observedRevision);
                         observedRevision = revision;
                         // Sahip: kart, sohbet uygulamasından çıkınca KAYBOLMAZ; son müşteri kartta kalır (yalnız × ile gizlenir).
-                        if (chat is not null)
+                        if (chat is not null && !chat.SameChat(Volatile.Read(ref delivered)))
                             ui.BeginInvoke(() =>
                             {
                                 if (ChatSignals.Revision != revision || Native.GetForegroundWindow() != foreground) return;
+                                Volatile.Write(ref delivered, chat);
                                 SeenWindows[chat.MapKey] = chat.AccountKey.Length > 0 ? $"{chat.AppName} · {chat.AccountKey}" : chat.AppName;
                                 Service.OnChat(chat);
                             });
