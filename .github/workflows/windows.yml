@@ -48,6 +48,9 @@ jobs:
           -p:Version=${{ steps.surum.outputs.version }} -o out
 
       - name: Uygulama içi sınama
+        env:
+          # Doğrulanmış zapret motorunun kopyası buraya bırakılır; kaldırıcı sınaması Aç'ı kurulu Gözcü ile bununla çalıştırır.
+          GOZCU_SINAMA_MOTOR: ${{ runner.temp }}\erisim-motor
         run: |
           $kanit = Join-Path $PWD 'kanit'
           $p = Start-Process -FilePath out\Gozcu.exe -ArgumentList '--self-test', "`"$kanit`"" -Wait -PassThru
@@ -90,13 +93,92 @@ jobs:
           for ($i = 0; $i -lt 20 -and -not $yeni; $i++) { Start-Sleep -Milliseconds 500; $yeni = Get-Process Gozcu -ErrorAction SilentlyContinue | Where-Object Id -ne $eski }
           Write-Host "üstüne kurulum: çıkış $($p.ExitCode) · eski süreç $eski · yeni süreç $($yeni.Id)"
           if ($p.ExitCode -ne 0 -or -not $yeni) { throw 'açıkken güncelleme yeniden açılmadı' }
-          Start-Process (Join-Path $env:LOCALAPPDATA 'Programs\Gozcu\unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          # Engelsiz Erişim hiç açılmamışken (öz-sınama Kaldır'la temizledi) kaldırıcı onun adımını atlamalı (UAC yok).
+          $kanit = Join-Path $PWD 'kanit'
+          New-Item -ItemType Directory -Force $kanit | Out-Null
+          $bos = Join-Path $kanit 'kaldirici-izsiz-gunluk.txt'
+          Start-Process (Join-Path $env:LOCALAPPDATA 'Programs\Gozcu\unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=`"$bos`"" -Wait
           Start-Sleep -Seconds 3
           $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).'Gözcü'
           if (Test-Path $exe) { throw 'kaldırma Gozcu.exe dosyasını silmedi' }
           if ($run) { throw 'kaldırma başlangıç kaydını silmedi' }
           if (Get-Process Gozcu -ErrorAction SilentlyContinue) { throw 'kaldırma Gözcü sürecini kapatmadı' }
+          $atlandi = Get-Content $bos -ErrorAction SilentlyContinue | Select-String 'Engelsiz Eri.*iz yok'
+          Write-Host "Engelsiz Erişim izi yokken kaldırma: $($atlandi.Line)"
+          if (-not $atlandi) { throw 'iz yokken kaldırıcı Engelsiz Erişim adımını atlamadı' }
           Write-Host 'KURULUM SINAMASI GEÇTİ'
+
+      - name: Kaldırıcı sınaması (Engelsiz Erişim açıkken kaldır → hizmet, sürücü, Program Files, DNS'te iz yok)
+        run: |
+          # Kullanıcı Engelsiz Erişim > Kaldır'a basmadan Gözcü'yü kaldırırsa kaldırıcı sistemdeki her şeyi geri almalı.
+          $kanit = Join-Path $PWD 'kanit'
+          New-Item -ItemType Directory -Force $kanit | Out-Null
+          $rapor = Join-Path $kanit 'kaldirici.txt'
+          function Yaz([string]$s) { Write-Host $s; Add-Content -Encoding utf8 -LiteralPath $rapor -Value $s }
+          # Bütün bağdaştırıcıların statik DNS'i (yoksa DHCP) ve DoH kayıt anahtarları: önce/sonra karşılaştırması için.
+          function DnsDurumu {
+            $satir = @(foreach ($aile in 'Tcpip', 'Tcpip6') {
+              Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Services\$aile\Parameters\Interfaces" -ErrorAction SilentlyContinue | ForEach-Object {
+                $ns = (Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction SilentlyContinue).NameServer
+                if ($ns) { "$aile $($_.PSChildName)=$ns" }
+              }
+            })
+            $doh = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters'
+            $satir += @(Get-ChildItem $doh -Recurse -ErrorAction SilentlyContinue | ForEach-Object { 'doh ' + ($_.Name -replace '^.*InterfaceSpecificParameters\\', '') })
+            if ($satir.Count -eq 0) { return '(statik DNS yok, DoH anahtarı yok)' }
+            ($satir | Sort-Object) -join ' | '
+          }
+          function HizmetVar([string]$ad) { $null = sc.exe query $ad; $LASTEXITCODE -ne 1060 }
+
+          $setup = (Get-ChildItem dist\Gozcu-Kurulum-*.exe).FullName
+          $k = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RELAUNCH=1' -PassThru; $null = $k.Handle; $k.WaitForExit()
+          if ($k.ExitCode -ne 0) { throw "kurulum çıkış kodu $($k.ExitCode)" }
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\Gozcu\Gozcu.exe'
+          $veri = Join-Path $env:APPDATA 'Gozcu'
+          $araclar = Join-Path $env:LOCALAPPDATA 'Gozcu\Araclar'
+          $erisim = Join-Path $env:ProgramFiles 'Gozcu\Erisim'
+          $motor = Join-Path $env:RUNNER_TEMP 'erisim-motor'
+          if (-not (Test-Path (Join-Path $motor 'zapret-*'))) { throw "öz-sınama doğrulanmış motoru bırakmadı ($motor)" }
+          New-Item -ItemType Directory -Force $araclar | Out-Null
+          Copy-Item -Path (Join-Path $motor '*') -Destination $araclar -Recurse -Force
+          $once = DnsDurumu
+          Yaz "DNS önce: $once"
+
+          # Sayfadaki Aç'ın yönetici adımı, kurulu Gözcü ve gerçek klasörlerle (sayfa da aynı komutu çalıştırır).
+          $a = Start-Process $exe -ArgumentList '--erisim-yonetici', 'ac', "`"$veri`"", "`"$araclar`"" -PassThru; $null = $a.Handle; $a.WaitForExit()
+          $sonuc = Get-Content -Raw -Encoding utf8 (Join-Path $veri 'erisim-sonuc.json') -ErrorAction SilentlyContinue
+          Yaz "Aç (kurulu Gözcü): çıkış $($a.ExitCode) · $sonuc"
+          $acik = DnsDurumu
+          $yedek = Test-Path (Join-Path $erisim 'dns-yedek.json')
+          $hizmet = HizmetVar 'GozcuErisim'
+          $surucu = HizmetVar 'WinDivert'
+          Yaz "Aç'tan sonra: hizmet $hizmet · WinDivert sürücüsü $surucu · Program Files $(Test-Path $erisim) · dns-yedek.json $yedek · winws $(@(Get-Process winws -ErrorAction SilentlyContinue).Count)"
+          Yaz "DNS Aç'tan sonra: $acik"
+          if (-not ($hizmet -and $surucu -and $yedek -and $acik -ne $once)) { throw 'Aç sistemi değiştirmedi; kaldırıcı sınanamaz' }
+
+          # Gözcü tepside açıkken (gerçek kullanım gibi) sessiz kaldırma. Kaldırıcı zaten yönetici: UAC sorulmamalı.
+          $gunluk = Join-Path $kanit 'kaldirici-gunluk.txt'
+          Start-Process (Join-Path $env:LOCALAPPDATA 'Programs\Gozcu\unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=`"$gunluk`"" -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path $exe); $i++) { Start-Sleep -Seconds 1 }
+          Start-Sleep -Seconds 3
+          $sonra = DnsDurumu
+          Yaz "DNS kaldırmadan sonra: $sonra"
+          Yaz 'Kaldırıcı günlüğü (Engelsiz Erişim satırları):'
+          $satirlar = @(Get-Content $gunluk -ErrorAction SilentlyContinue | Select-String 'Engelsiz Eri')
+          if ($satirlar.Count -eq 0) { Yaz '  (yok)' } else { $satirlar | ForEach-Object { Yaz "  $($_.Line)" } }
+          $kalan = @()
+          if (HizmetVar 'GozcuErisim') { $kalan += 'GozcuErisim hizmeti' }
+          if (HizmetVar 'WinDivert') { $kalan += 'WinDivert sürücüsü' }
+          if (Get-Process winws -ErrorAction SilentlyContinue) { $kalan += 'winws süreci' }
+          if (Test-Path $erisim) { $kalan += $erisim }
+          if ($sonra -ne $once) { $kalan += 'DNS/DoH eski hâline dönmedi' }
+          if (Test-Path (Join-Path $araclar 'zapret-*')) { $kalan += 'indirilen motor' }
+          if (Test-Path (Join-Path $veri 'erisim-sonuc.json')) { $kalan += 'erisim-sonuc.json' }
+          if (Test-Path $exe) { $kalan += 'Gozcu.exe' }
+          if (-not ($satirlar | Where-Object Line -match 'UAC sorulmad')) { $kalan += 'günlükte UAC sorulmadan çalışan yönetici adımı yok' }
+          if ($kalan.Count -gt 0) { Yaz "KALAN: $($kalan -join ', ')"; throw 'kaldırıcı Engelsiz Erişim izlerini temizlemedi' }
+          Yaz 'KALDIRICI SINAMASI GEÇTİ: hizmet, WinDivert sürücüsü, winws, Program Files\Gozcu\Erisim, DNS + DoH kayıtları ve indirilen motorda iz yok'
+          exit 0
 
       - uses: actions/upload-artifact@v4
         if: always()

@@ -54,6 +54,14 @@ public static partial class SelfTest
             r.Check(error is null && AccessEngine.VerifyDir(AccessEngine.EngineDir),
                 "erişim: zapret resmî GitHub sürümünden indirildi; paketin ve 8 dosyanın SHA-256’sı doğrulandı", error ?? $"{clock.ElapsedMilliseconds} ms");
             if (error is not null) return;
+            // Kaldırıcı sınaması (windows.yml) Aç'ı kurulu Gözcü ile çalıştırır: doğrulanmış motorun bir kopyası ona bırakılır.
+            if (Environment.GetEnvironmentVariable("GOZCU_SINAMA_MOTOR") is { Length: > 0 } keep)
+            {
+                var copy = Path.Combine(keep, Path.GetFileName(AccessEngine.EngineDir));
+                Directory.CreateDirectory(copy);
+                foreach (var f in AccessCatalog.Files) File.Copy(Path.Combine(AccessEngine.EngineDir, f.Name), Path.Combine(copy, f.Name), true);
+                r.Note("erişim: doğrulanmış motor kaldırıcı sınaması için bırakıldı → " + copy);
+            }
 
             var tampered = Path.Combine(dir, "erisim-bozuk");
             Directory.CreateDirectory(tampered);
