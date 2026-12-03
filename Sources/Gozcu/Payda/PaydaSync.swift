@@ -25,7 +25,7 @@ extension PaydaBridge {
         lastSnippetFetch = .distantPast
         voiceAliases = nil
         voiceStatus = ""
-        listEntries = [:]
+        resetCustomerReads()
     }
 
     /// Tek eşitleme turu. `full`: proje yeni yüklendi; metin ve hatırlatmaları beklemeden çek.

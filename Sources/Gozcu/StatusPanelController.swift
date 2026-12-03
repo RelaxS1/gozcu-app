@@ -17,17 +17,18 @@ private final class WidgetPanel: NSPanel {
 final class StatusPanelController: NSObject {
     private let store: Store
     private let statusItem: NSStatusItem
-    private let panel: WidgetPanel
+    private var panelIfVisibleOnce: WidgetPanel?
+    private let openTools: () -> Void
     private let onWillShow: () -> Void
     private let addToolItems: (NSMenu) -> Void
     private var outsideMonitor: Any?
 
-    init(store: Store, onWillShow: @escaping () -> Void, addToolItems: @escaping (NSMenu) -> Void) {
+    init(store: Store, openTools: @escaping () -> Void, onWillShow: @escaping () -> Void, addToolItems: @escaping (NSMenu) -> Void) {
         self.store = store
+        self.openTools = openTools
         self.onWillShow = onWillShow
         self.addToolItems = addToolItems
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        panel = Self.makePanel(store: store)
         super.init()
 
         if let button = statusItem.button {
@@ -38,23 +39,27 @@ final class StatusPanelController: NSObject {
             button.action = #selector(statusClicked)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
-        panel.onCancel = { [weak self] in
-            guard let self else { return }
-            if self.store.confirm != nil {
-                self.store.confirm = nil
-            } else {
-                self.hide()
-            }
-        }
         updateBadge(store.newCount)
-        updatePin(store.pinned)
     }
 
-    var window: NSWindow { panel }
+    var window: NSWindow? { panelIfVisibleOnce }
     var statusFrame: NSRect? { statusItem.button?.window?.frame }
 
+    private func loadPanel() -> WidgetPanel {
+        if let panelIfVisibleOnce { return panelIfVisibleOnce }
+        let panel = Self.makePanel(store: store)
+        panel.onCancel = { [weak self] in
+            guard let self else { return }
+            if self.store.confirm != nil { self.store.confirm = nil }
+            else { self.hide() }
+        }
+        panelIfVisibleOnce = panel
+        updatePin(store.pinned)
+        return panel
+    }
+
     func updatePin(_ pinned: Bool) {
-        panel.level = pinned ? .floating : .statusBar
+        panelIfVisibleOnce?.level = pinned ? .floating : .statusBar
     }
 
     func shutdown() {
@@ -115,7 +120,7 @@ final class StatusPanelController: NSObject {
     @objc private func statusClicked() {
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
-            menu.addItem(withTitle: panel.isVisible ? "Paneli Gizle" : "Paneli Göster",
+            menu.addItem(withTitle: panelIfVisibleOnce?.isVisible == true ? "Paneli Gizle" : "Paneli Göster",
                          action: #selector(togglePanel), keyEquivalent: "").target = self
             addToolItems(menu)
             menu.addItem(.separator())
@@ -126,16 +131,17 @@ final class StatusPanelController: NSObject {
             statusItem.menu = nil
             return
         }
-        togglePanel()
+        openTools()
     }
 
     @objc private func togglePanel() {
-        panel.isVisible ? hide() : show()
+        panelIfVisibleOnce?.isVisible == true ? hide() : show()
     }
 
     func show() {
         onWillShow()
-        if !store.pinned || !panel.isVisible { positionPanel() }
+        let panel = loadPanel()
+        if !store.pinned || !panel.isVisible { positionPanel(panel) }
         panel.makeKeyAndOrderFront(nil)
         store.setVisible(true)
         if outsideMonitor == nil {
@@ -149,7 +155,7 @@ final class StatusPanelController: NSObject {
     }
 
     func hide() {
-        panel.orderOut(nil)
+        panelIfVisibleOnce?.orderOut(nil)
         store.confirm = nil
         store.setVisible(false)
         if let m = outsideMonitor {
@@ -159,7 +165,7 @@ final class StatusPanelController: NSObject {
     }
 
     /// Menü çubuğu simgesinin hemen altına, ekran içinde kalacak şekilde yerleştir.
-    private func positionPanel() {
+    private func positionPanel(_ panel: WidgetPanel) {
         let size = NSSize(width: Layout.width, height: Layout.height)
         guard let button = statusItem.button, let bwin = button.window,
               let screen = bwin.screen ?? NSScreen.main else {

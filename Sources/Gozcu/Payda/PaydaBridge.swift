@@ -47,6 +47,10 @@ final class PaydaBridge: ObservableObject {
     private var tracker = ChatContextTracker()
     private var timer: Timer?
     private var activationObserver: NSObjectProtocol?
+    private let chatReadQueue = DispatchQueue(label: "gozcu.payda.baslik", qos: .userInitiated)
+    private var chatReadInFlight = false
+    private var chatRevision = 0
+    private var pendingChatRead = false
     private var customerTask: Task<Void, Never>?
     var customerCache: [String: (state: CustomerState, at: Date)] = [:]
     var onChatChanged: (() -> Void)?
@@ -59,6 +63,7 @@ final class PaydaBridge: ObservableObject {
     }
     @Published var listEntries: [String: ListEntry] = [:]
     private var listInFlight = Set<String>()
+    private var projectRevision = 0
 
     init(preview: Bool = false) {
         let loaded = preview ? PaydaSettings() : PaydaSettings.load()
@@ -69,7 +74,10 @@ final class PaydaBridge: ObservableObject {
         if !preview { Task { await refreshSession() } }
     }
 
-    var chatApps: [String: String] { ChatIdentityReader.defaultChatApps.merging(demoApps) { a, _ in a } }
+    var chatApps: [String: String] {
+        let demo = demoApps
+        return demo.isEmpty ? ChatIdentityReader.defaultChatApps : ChatIdentityReader.defaultChatApps.merging(demo) { a, _ in a }
+    }
 
     /// YALNIZ emülatörde ve `--payda-demo` ile: Safari'deki yerel test sohbetini sohbet uygulaması sayar
     /// (gerçek WhatsApp'a dokunmadan uçtan uca arayüz sınaması için). Kalıcı ayara yazılmaz.
@@ -180,13 +188,21 @@ final class PaydaBridge: ObservableObject {
     // MARK: - Sohbet izleme
 
     func start() {
+        guard timer == nil else { return }
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.pollChat() } }
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.chatRevision += 1
+                self.pollChat()
+            }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pollChat() }
         }
         timer?.tolerance = 0.4
+        pollChat()
         startSync()
     }
 
@@ -196,6 +212,9 @@ final class PaydaBridge: ObservableObject {
         syncTimer?.invalidate()
         syncTimer = nil
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        activationObserver = nil
+        chatRevision += 1
+        pendingChatRead = false
     }
 
     private var frontChatApp: NSRunningApplication? {
@@ -208,7 +227,31 @@ final class PaydaBridge: ObservableObject {
         // Sahip: kart, sohbet uygulamasından çıkınca KAYBOLMAZ; son müşteri kartta kalır (yalnız × ile gizlenir).
         // Bu yüzden sohbet okunamayınca (başka uygulama öndeyken, sohbet listesindeyken) eski sohbet silinmez.
         guard AXIsProcessTrusted(), let app = frontChatApp else { return }
-        var identity = ChatIdentityReader.read(app)
+        if chatReadInFlight {
+            pendingChatRead = true
+            return
+        }
+        chatReadInFlight = true
+        let revision = chatRevision
+        let pid = app.processIdentifier
+        chatReadQueue.async { [weak self] in
+            let result = ChatIdentityReader.read(app)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.chatReadInFlight = false
+                let pending = self.pendingChatRead
+                self.pendingChatRead = false
+                guard self.timer != nil else { return }
+                if self.chatRevision == revision, self.frontChatApp?.processIdentifier == pid {
+                    self.applyChatRead(result)
+                }
+                if pending { self.pollChat() }
+            }
+        }
+    }
+
+    private func applyChatRead(_ result: ChatIdentity?) {
+        var identity = result
         if let read = identity, read.phone == nil, let key = read.nameKey, let known = settings.knownNumbers[key] {
             identity = read.with(phone: known)
         }
@@ -246,14 +289,20 @@ final class PaydaBridge: ObservableObject {
             return
         }
         customer = .loading
+        let revision = projectRevision
         customerTask = Task { [weak self, client] in
             let state: CustomerState
             do {
                 if let card = try await client.customer(pid, phone: phone) { state = .found(card) } else { state = .notFound }
             } catch { state = .failed(error.localizedDescription) }
-            guard !Task.isCancelled, let self, self.currentChat?.phone == phone else { return }
+            guard !Task.isCancelled, let self, self.currentChat?.phone == phone, self.projectRevision == revision else { return }
             self.customer = state
             self.customerCache[phone] = (state, Date())
+            if self.customerCache.count > 512 {
+                for key in self.customerCache.sorted(by: { $0.value.at < $1.value.at }).prefix(64).map(\.key) {
+                    self.customerCache.removeValue(forKey: key)
+                }
+            }
         }
     }
 
@@ -262,6 +311,7 @@ final class PaydaBridge: ObservableObject {
     /// Görünen satırların numaraları için eksik/eskimiş durumları arka planda getirir (en çok 4 aynı anda).
     func requestListStatuses(_ phones: [String]) {
         guard isReady, let pid = settings.projectID else { return }
+        let revision = projectRevision
         let stale = phones.map(PaydaPhone.canonical).filter { key in
             guard !key.isEmpty, !listInFlight.contains(key) else { return false }
             guard let entry = listEntries[key] else { return true }
@@ -271,19 +321,35 @@ final class PaydaBridge: ObservableObject {
             listInFlight.insert(key)
             let threshold = riskThreshold
             Task { [weak self, client] in
-                let card = try? await client.customer(pid, phone: key)
-                await MainActor.run {
-                    guard let self else { return }
-                    self.listInFlight.remove(key)
-                    let status = PaydaListStatus.classify(exists: card != nil, count: card?.count ?? 0,
-                                                          purchaseCount: card?.purchases.count ?? 0, touches: card?.touches ?? [],
-                                                          blocked: card?.blocked ?? false, fraud: card?.fraud ?? false,
-                                                          threshold: threshold)
-                    let last = ((card?.purchases.map(\.atMs) ?? []) + (card?.touches.map(\.atMs) ?? [])).max()
-                    self.listEntries[key] = ListEntry(status: status, lastRecordMs: last, fetchedAt: Date())
+                let card: PaydaCustomer?
+                do { card = try await client.customer(pid, phone: key) }
+                catch {
+                    if let self, self.projectRevision == revision { self.listInFlight.remove(key) }
+                    return
+                }
+                guard let self, self.projectRevision == revision else { return }
+                self.listInFlight.remove(key)
+                let status = PaydaListStatus.classify(exists: card != nil, count: card?.count ?? 0,
+                                                      purchaseCount: card?.purchases.count ?? 0, touches: card?.touches ?? [],
+                                                      blocked: card?.blocked ?? false, fraud: card?.fraud ?? false,
+                                                      threshold: threshold)
+                let last = ((card?.purchases.map(\.atMs) ?? []) + (card?.touches.map(\.atMs) ?? [])).max()
+                self.listEntries[key] = ListEntry(status: status, lastRecordMs: last, fetchedAt: Date())
+                if self.listEntries.count > 512 {
+                    for key in self.listEntries.sorted(by: { $0.value.fetchedAt < $1.value.fetchedAt }).prefix(64).map(\.key) {
+                        self.listEntries.removeValue(forKey: key)
+                    }
                 }
             }
         }
+    }
+
+    func resetCustomerReads() {
+        projectRevision &+= 1
+        customerTask?.cancel()
+        listInFlight.removeAll()
+        listEntries.removeAll()
+        customer = .idle
     }
 
     func listEntry(for phone: String) -> ListEntry? { listEntries[PaydaPhone.canonical(phone)] }

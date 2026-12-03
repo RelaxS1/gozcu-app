@@ -1,0 +1,102 @@
+{
+  "layout": {
+    "windowWidth": 1120,
+    "windowHeight": 760,
+    "minimumWidth": 760,
+    "minimumHeight": 540,
+    "sidebarWidth": 228,
+    "pagePadding": 28,
+    "cardSize": 152,
+    "cardWidth": 230,
+    "gap": 14,
+    "radius": 14,
+    "background": "#1E1E22",
+    "sidebar": "#272A35",
+    "card": "#24252B",
+    "border": "#363843",
+    "selection": "#3B3E49",
+    "text": "#F0F0F4",
+    "secondary": "#B2B3BE",
+    "subheading": "Araç kutusu",
+    "subtitle": "Gözcü araçlarını tek yerden aç ve yönet."
+  },
+  "tools": [
+    {
+      "id": "home",
+      "title": "Başlangıç",
+      "detail": null,
+      "tint": "#6B7280",
+      "lines": [[4, 11, 12, 4, 20, 11, 20, 20, 15, 20, 15, 14, 9, 14, 9, 20, 4, 20, 4, 11]]
+    },
+    {
+      "id": "tasks",
+      "title": "Görev Yöneticisi",
+      "detail": "Uygulamaları, kaynak kullanımını ve başlangıç öğelerini yönet.",
+      "tint": "#007DEB",
+      "lines": [[3, 18, 3, 12, 6, 6, 12, 4, 18, 6, 21, 12, 21, 18, 3, 18], [12, 15, 17, 9]]
+    },
+    {
+      "id": "translation",
+      "title": "Ekran Çeviri",
+      "detail": "Ekrandan bölge seç ve çeviriyi aynı yerde gör.",
+      "tint": "#625DD4",
+      "lines": [[3, 3, 14, 3, 14, 13, 7, 13, 3, 17, 3, 3], [6, 10, 8, 6, 10, 10], [7, 9, 9, 9], [16, 9, 21, 9, 21, 20, 12, 20, 12, 16], [14, 13, 19, 13], [16, 12, 17, 17, 20, 18]]
+    },
+    {
+      "id": "video",
+      "title": "Video Kırpıcı",
+      "detail": "Videoları önizle, kırp, böl ve dışa aktar.",
+      "tint": "#DA2D59",
+      "lines": [[3, 5, 15, 5, 15, 19, 3, 19, 3, 5], [15, 10, 21, 6, 21, 18, 15, 14]]
+    },
+    {
+      "id": "replies",
+      "title": "Hazır Yanıtlar",
+      "detail": "Kısayol yazınca hazır yanıtı otomatik yerleştir.",
+      "tint": "#21833D",
+      "lines": [[3, 4, 21, 4, 21, 16, 10, 16, 4, 21, 4, 16, 3, 16, 3, 4], [7, 8, 17, 8], [7, 12, 14, 12]]
+    },
+    {
+      "id": "repeater",
+      "title": "OtoTıklayıcı",
+      "detail": "Tetik tuşunu ve tekrarlanacak girişi seç.",
+      "tint": "#CD6C03",
+      "lines": [[6, 4, 19, 12, 13, 13, 12, 20, 6, 4], [15, 3, 15, 6], [20, 6, 18, 8], [21, 17, 18, 17]]
+    },
+    {
+      "id": "access",
+      "title": "Engelsiz Erişim",
+      "detail": "Desteklenen uygulamalar için bağlantı ve şifreli DNS’i yönet.",
+      "tint": "#007F86",
+      "lines": [[12, 3, 20, 6, 20, 12, 18, 17, 12, 21, 6, 17, 4, 12, 4, 6, 12, 3], [8, 12, 11, 15, 16, 9]]
+    },
+    {
+      "id": "payda",
+      "title": "Payda",
+      "detail": "Müşteri kartını, satış formunu ve sohbet araçlarını yönet.",
+      "tint": "#873ACC",
+      "lines": [[3, 5, 21, 5, 21, 19, 3, 19, 3, 5], [6, 15, 7, 12, 11, 12, 12, 15], [7, 8, 11, 8, 11, 10, 7, 10, 7, 8], [15, 9, 18, 9], [15, 13, 18, 13]]
+    },
+    {
+      "id": "sentence",
+      "title": "Noktalama düzeltici",
+      "detail": "Seçili metni Almanca cümle kurallarına göre düzelt.",
+      "tint": "#4E5A89",
+      "lines": [[4, 20, 7, 13, 16, 4, 20, 8, 11, 17, 4, 20], [13, 7, 17, 11], [13, 20, 20, 20]]
+    },
+    {
+      "id": "general",
+      "title": "Genel",
+      "detail": null,
+      "tint": "#646C7A",
+      "lines": [[3, 6, 21, 6], [3, 12, 21, 12], [3, 18, 21, 18], [8, 4, 8, 8], [15, 10, 15, 14], [11, 16, 11, 20]]
+    },
+    {
+      "id": "permissions",
+      "title": "İzinler",
+      "detail": "Gözcü’nün bu bilgisayardaki çalışma koşullarını yönet.",
+      "tint": "#646C7A",
+      "lines": [[5, 10, 19, 10, 19, 20, 5, 20, 5, 10], [8, 10, 8, 6, 10, 4, 14, 4, 16, 6, 16, 10], [12, 14, 12, 16]]
+    }
+  ]
+}

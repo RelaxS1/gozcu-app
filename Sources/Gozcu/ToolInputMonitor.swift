@@ -115,7 +115,8 @@ final class ToolInputMonitor {
             let key = event.getIntegerValueField(.keyboardEventKeycode)
             if key == kVK_ANSI_V, flags.contains(.maskControl),
                !flags.contains(.maskCommand), !flags.contains(.maskAlternate), !flags.contains(.maskShift),
-               !LauncherHotkey.terminalBundleIDs.contains(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "") {
+               !LauncherHotkey.terminalBundleIDs.contains(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""),
+               UserDefaults.standard.object(forKey: "noktalamaDuzelticiAcik") as? Bool ?? true {
                 if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
                     onSentenceFix?()
                 }

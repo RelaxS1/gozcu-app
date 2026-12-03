@@ -6,6 +6,7 @@
     <RootNamespace>Gozcu.Core</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../Sources/GozcuCore/Resources/Toolbox.json" LogicalName="Gozcu.Toolbox.json" />
     <InternalsVisibleTo Include="Gozcu.Core.Tests" />
   </ItemGroup>
 </Project>

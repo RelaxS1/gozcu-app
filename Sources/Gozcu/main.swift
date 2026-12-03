@@ -25,6 +25,14 @@ if arguments.contains("--kart-yeri-sinama") {
     exit(code)
 }
 
+if let i = arguments.firstIndex(of: "--arac-kutusu-onizleme"), i + 1 < arguments.count {
+    let success = MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        return ToolboxPreview.write(arguments[i + 1])
+    }
+    exit(success ? 0 : 1)
+}
+
 if let i = arguments.firstIndex(of: "--payda-form-onizleme"), i + 1 < arguments.count {
     MainActor.assumeIsolated {
         _ = NSApplication.shared
@@ -64,6 +72,22 @@ if let i = arguments.firstIndex(of: "--sohbet-sinama"), i + 1 < arguments.count 
         print("uygulama=\(identity?.appName ?? "-") numara=\(identity?.phone ?? "yok") kişi-adı=\(identity?.chatName == nil ? "yok" : "var (\(identity!.chatName!.count) karakter)") hesap-anahtarı=\(identity.map { $0.accountKey.isEmpty ? "yok" : "var (\($0.accountKey.count) karakter)" } ?? "-")")
     }
     exit(0)
+}
+
+if let i = arguments.firstIndex(of: "--izin-sinama"), i + 1 < arguments.count {
+    let path = arguments[i + 1]
+    let code: Int32 = MainActor.assumeIsolated {
+        let permissions = GozcuPermissions()
+        permissions.refresh()
+        let report = """
+        uygulama=\(permissions.applicationURL.path)
+        erişilebilirlik=\(permissions.accessibilityGranted)
+        ekranKaydı=\(permissions.screenRecordingGranted)
+        """
+        do { try report.write(toFile: path, atomically: true, encoding: .utf8); return 0 }
+        catch { return 1 }
+    }
+    exit(code)
 }
 
 if let i = arguments.firstIndex(of: "--guncelleme-sinama") {

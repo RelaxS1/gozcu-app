@@ -1,0 +1,131 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using Gozcu.Core;
+
+namespace Gozcu.App;
+
+public sealed partial class MainWindow
+{
+    public void RenderPayda()
+    {
+        var page = new StackPanel();
+        if (!service.IsSignedIn)
+        {
+            var email = new TextBox { Width = 280, HorizontalAlignment = HorizontalAlignment.Left };
+            var password = new PasswordBox { Width = 280, HorizontalAlignment = HorizontalAlignment.Left };
+            var message = Ui.Text(service.Message, 12, color: Ui.Orange, wrap: true);
+            var go = Ui.Button("Giriş yap", async () =>
+            {
+                if (await service.SignInAsync(email.Text, password.Password)) RenderPayda(); else message.Text = service.Message;
+            }, primary: true);
+            go.IsDefault = true;
+            go.HorizontalAlignment = HorizontalAlignment.Left;
+            page.Children.Add(Section("Payda’ya giriş", "Payda’daki e-posta ve şifrenle gir. Şifre saklanmaz; oturum bu bilgisayarda Windows şifrelemesiyle durur.",
+                Ui.Column(4, Ui.Caption("E-posta"), email), Ui.Column(4, Ui.Caption("Şifre"), password), go, message));
+            paydaHost.Content = page;
+            return;
+        }
+
+        var account = Ui.Row(10, Ui.Text("Giriş: " + (service.Client.SignedInEmail ?? ""), 13),
+            Ui.Button("Çıkış yap", () => { service.SignOut(); RenderPayda(); }, small: true));
+        var projectBox = Ui.Combo(service.Projects.Select(p => p.Name), service.Projects.FirstOrDefault(p => p.Id == service.Settings.ProjectId).Name,
+            name => { var id = service.Projects.First(p => p.Name == name).Id; if (id != service.Settings.ProjectId) _ = service.SelectProjectAsync(id); }, 280);
+        page.Children.Add(Section("Payda", service.Config is null ? "Proje seç." : $"Proje: {service.Config.Name} · {service.Config.Accounts.Count} hesap · {service.Config.Banks.Count} banka",
+            account, Ui.Row(8, Ui.Caption("Proje"), projectBox)));
+
+        if (service.Config is { } config)
+        {
+            var mapping = new StackPanel();
+            var windows = shell.SeenWindows.ToList();
+            if (windows.Count == 0) mapping.Children.Add(Ui.Caption("WhatsApp ya da Ferdium’da bir sohbet aç; pencere burada görünür ve Payda hesabıyla eşlenir.", wrap: true));
+            foreach (var (key, label) in windows)
+            {
+                var current = service.Settings.AccountMap.GetValueOrDefault(key);
+                var auto = current is null ? service.AccountFor(new ChatIdentity(key.Split('|')[0], label, AccountTitle(key), IntPtr.Zero, null, null)) : null;
+                var options = new List<string> { auto is null ? "— eşlenmedi —" : $"Otomatik: {auto}" };
+                options.AddRange(config.Accounts);
+                var combo = Ui.Combo(options, current ?? options[0], v => service.MapAccount(key, config.Accounts.Contains(v) ? v : null), 220);
+                var row = new DockPanel();
+                DockPanel.SetDock(combo, Dock.Right);
+                row.Children.Add(combo);
+                var name = Ui.Text(label, 13);
+                name.VerticalAlignment = VerticalAlignment.Center;
+                row.Children.Add(name);
+                Ui.Add(mapping, row, 6);
+            }
+            page.Children.Add(Section("Hesap eşleme", "Hangi sohbet penceresi hangi Payda hesabı? Ferdium’da servis adı hesap adıyla aynıysa kendiliğinden eşlenir.", mapping));
+
+            var s = service.Settings;
+            var minutes = new ComboBox { Width = 90 };
+            foreach (var t in new[] { "20:00", "21:00", "22:00", "22:30", "23:00", "23:30", "23:45" }) minutes.Items.Add(t);
+            minutes.SelectedItem = $"{s.EndOfDayMinutes / 60:00}:{s.EndOfDayMinutes % 60:00}";
+            if (minutes.SelectedItem is null) minutes.SelectedItem = "23:30";
+            minutes.SelectionChanged += (_, _) =>
+            {
+                if (minutes.SelectedItem is string t && TimeSpan.TryParse(t, out var span)) { s.EndOfDayMinutes = (int)span.TotalMinutes; s.Save(); }
+            };
+            page.Children.Add(Section("Müşteri kartı",
+                "Ekranın köşesinde durur, sohbetten çıkınca da kalır; odak çalmaz. Üstündeki çizgiden sürükleyerek taşı (köşeye yaklaşınca oturur, yeri hatırlanır); × o sohbet için gizler.",
+                Ui.Row(8, Ui.Check("Müşteri kartını göster", s.ShowCustomerCard, v => { s.ShowCustomerCard = v; s.Save(); shell.UpdateCard(); }),
+                    Ui.Button("Sağ üst köşeye al", shell.ResetCardPlace, small: true)),
+                Ui.Check("Sohbet listesinde işaretler", s.ShowListBadges, v => { s.ShowListBadges = v; s.Save(); }),
+                Ui.Caption("Yeşil Müşteri · N (alımı var) · Turuncu Boş yapıyor (görüşüldü, almadı) · Kırmızı ENGELLE / Engelli · Mavi Yeni (Payda’da kaydı yok) · Mor ✎ bugün yazıştın ama Payda’ya girilmedi.", wrap: true),
+                Ui.Check("Yazdıklarımdan ipucu topla (banka → IBAN, fiyat → liste, tutar)", s.CollectHints, v => { s.CollectHints = v; s.Save(); }),
+                Ui.Check("Canlı yenileme (ekip kayıt girince kart 20 sn içinde tazelenir)", s.LiveRefresh, v => { s.LiveRefresh = v; s.Save(); }),
+                Ui.Row(8, Ui.Check("Gün sonu “doldurulmadı” hatırlatması", s.EndOfDay, v => { s.EndOfDay = v; s.Save(); }), minutes),
+                Ui.Caption(service.UnfilledPhones.Count == 0 ? "Bugün Payda’ya girilmemiş sohbet yok." : $"Bugün Payda’ya girilmemiş {service.UnfilledPhones.Count} sohbet var.")));
+
+            // Numara yanlış/eksik okunursa: son okumanın maskeli özeti (numaranın yalnız son 2 rakamı) — kopyalayıp gönderilebilir.
+            var trace = Ui.Caption(ChatReader.LastTrace, wrap: true);
+            page.Children.Add(Section("Okuma tanısı", "Kart numarayı yanlış ya da hiç okumuyorsa: sohbete tıkla, sonra buraya dönüp Kopyala’ya bas ve gönder.",
+                trace,
+                Ui.Button("Kopyala", () => { try { Clipboard.SetText($"Gözcü {Updater.CurrentVersion} · {ChatReader.LastTrace}"); } catch { } }, small: true)));
+
+            page.Children.Add(Section("Hazır metinler", "Payda’daki ortak metinler (IBAN, fiyat listesi). Kartta Kopyala ile ya da kısayolla kullan.",
+                new ImportContent(service, replies, null, compact: true)));
+
+            var reminders = new StackPanel();
+            if (service.Reminders.Count == 0) reminders.Children.Add(Ui.Caption("Açık hatırlatman yok. Karttaki saat düğmesinden eklenir; bildirim yalnız sana gelir."));
+            foreach (var r in service.Reminders)
+            {
+                var row = new DockPanel();
+                var done = Ui.Button("Tamamlandı", () => _ = service.CompleteReminderAsync(r.Id), small: true);
+                DockPanel.SetDock(done, Dock.Right);
+                row.Children.Add(done);
+                row.Children.Add(Ui.Text($"{r.Note} · {Ui.Ago(r.Due)}" + (r.Account.Length > 0 ? $" · {r.Account}" : "") + (r.Phone.Length > 0 ? " · " + PaydaPhone.Mask(r.Phone) : ""), 13));
+                Ui.Add(reminders, row, 6);
+            }
+            page.Children.Add(Section("Hatırlatmalarım", null, reminders));
+
+            var voice = new StackPanel();
+            if (service.VoiceAliases is null) Ui.Add(voice, Ui.Button("Sesleri yükle", () => _ = service.LoadVoicesAsync(), small: true), 0);
+            else
+            {
+                if (service.VoiceStatus.Length > 0) Ui.Add(voice, Ui.Text(service.VoiceStatus, 12, color: Ui.Orange, wrap: true), 0);
+                if (service.VoiceAliases.Count > 0)
+                {
+                    Ui.Add(voice, Ui.Caption("Payda’daki sesler: " + string.Join(", ", service.VoiceAliases)), 0);
+                    foreach (var acc in config.Accounts)
+                    {
+                        var picked = service.VoiceAlias(acc);
+                        var combo = Ui.Combo(service.VoiceAliases, picked, a => service.SetVoiceOverride(acc, a), 180);
+                        Ui.Add(voice, Ui.Row(8, Ui.Text(acc, 13), combo), 6);
+                    }
+                }
+                Ui.Add(voice, Ui.Button(Ui.IconLabel("", "Ses üret…"), () => shell.OpenVoice(), small: true), 8);
+            }
+            page.Children.Add(Section("Ses", "Tek ses varsa her hesapta o kullanılır; ses adı hesap adıyla aynıysa hesap kendi sesini alır.", voice));
+        }
+        if (service.Message.Length > 0) page.Children.Add(Ui.Caption(service.Message, wrap: true));
+        paydaHost.Content = page;
+    }
+
+    static string AccountTitle(string mapKey)
+    {
+        var parts = mapKey.Split('|');
+        return parts.Length > 1 && parts[1].Length > 0 ? $"Ferdium - {parts[1]} - WhatsApp" : "";
+    }
+}

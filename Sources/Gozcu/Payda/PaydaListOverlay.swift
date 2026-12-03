@@ -15,6 +15,7 @@ final class PaydaListOverlay {
     init(bridge: PaydaBridge) { self.bridge = bridge }
 
     func start() {
+        guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
@@ -48,19 +49,22 @@ final class PaydaListOverlay {
     }
 
     private func apply(_ result: (window: CGRect, rows: [ChatListRow])?, front: NSRunningApplication) {
-        guard let result, !result.rows.isEmpty, NSWorkspace.shared.frontmostApplication == front else {
+        guard timer != nil, bridge.settings.listBadgesEnabled, bridge.isReady,
+              let result, !result.rows.isEmpty, NSWorkspace.shared.frontmostApplication == front else {
             window?.orderOut(nil)
             return
         }
         bridge.requestListStatuses(result.rows.map(\.phone))
-        model.badges = result.rows.compactMap { row in
+        let badges: [ListBadge] = result.rows.compactMap { row in
             guard let entry = bridge.listEntry(for: row.phone) else { return nil }
             return ListBadge(id: "\(row.phone)|\(Int(row.frame.minY))",
                              frame: row.frame.offsetBy(dx: -result.window.minX, dy: -result.window.minY),
                              status: entry.status,
                              needsEntry: PaydaListStatus.needsEntry(rowTime: row.time, lastRecordMs: entry.lastRecordMs))
         }
-        place(over: result.window)
+        if model.badges != badges { model.badges = badges }
+        if badges.isEmpty { window?.orderOut(nil) }
+        else { place(over: result.window) }
     }
 
     private func place(over axFrame: CGRect) {
@@ -79,7 +83,7 @@ final class PaydaListOverlay {
             window = overlay
         }
         if window?.frame != frame { window?.setFrame(frame, display: true) }
-        window?.orderFrontRegardless()
+        if let window, !window.isVisible { window.orderFrontRegardless() }
     }
 }
 

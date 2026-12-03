@@ -7,7 +7,7 @@ struct PageHeader<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
-            ToolIcon(symbol: section.symbol, tint: section.tint, size: 40)
+            ToolboxIcon(section: section, size: 40)
             VStack(alignment: .leading, spacing: 3) {
                 Text(section.title).font(.system(size: 22, weight: .bold, design: .rounded))
                 if let detail = section.detail {

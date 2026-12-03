@@ -12,7 +12,7 @@ let package = Package(
         .package(path: "../OtoTiklayici"),
     ],
     targets: [
-        .target(name: "GozcuCore"),
+        .target(name: "GozcuCore", resources: [.process("Resources")]),
         .executableTarget(name: "Gozcu", dependencies: [
             "GozcuCore",
             .product(name: "VideoKirpiciKit", package: "VideoKirpici"),

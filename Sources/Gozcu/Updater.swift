@@ -3,14 +3,19 @@ import CryptoKit
 import GozcuCore
 import SwiftUI
 
-/// Yeni sürüm uyarısı: açılıştan 20 sn sonra ve 6 saatte bir GitHub'daki son sürüme bakar. Yeni Mac paketi varsa
-/// bildirim gösterir; "Güncelle" paketi indirir, SHA-256 ve imzayı (kurulu Gözcü ile AYNI imza) doğrular, uygulamayı
-/// kapatıp yenisini yerine koyar ve yeniden açar. Ağa yalnız bu sorgu ve indirme için çıkar.
+/// Açılışta ve uygulama çalışırken GitHub'daki kararlı Mac sürümünü denetler. İndirme, kullanıcı
+/// güncellemeyi seçtiğinde başlar. Mevcut paket yalnız bütünlük ve imza doğrulamasından sonra değiştirilir.
 @MainActor
 final class Updater: ObservableObject {
     static let shared = Updater()
-    static let assetPrefix = "Gozcu-Mac-"
-    static let assetSuffix = ".zip"
+    nonisolated static let assetPrefix = "Gozcu-Mac-"
+    nonisolated static let assetSuffix = ".zip"
+
+    enum Verification {
+        case current
+        case updateRequired(ReleaseUpdate)
+        case unavailable(String)
+    }
 
     /// Arayüz (kart, ana pencere) bunu izler: yeni sürüm varken turuncu "Güncelle" düğmesi görünür.
     @Published private(set) var available: ReleaseUpdate?
@@ -33,35 +38,63 @@ final class Updater: ObservableObject {
 
     func start() {
         guard canInstall, timer == nil, !CommandLine.arguments.contains("--guncelleme-yok") else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { Task { await self.check(manual: false) } }
         timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in
             Task { @MainActor in await Updater.shared.check(manual: false) }
         }
+        timer?.tolerance = 60
     }
 
     @discardableResult
     func check(manual: Bool) async -> String {
-        var request = URLRequest(url: ReleaseUpdate.latestURL, timeoutInterval: 20)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("Gozcu-Guncelleme", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200 else {
-            return "Güncelleme sunucusuna ulaşılamadı."
-        }
-        let found = ReleaseUpdate.parse(data, assetPrefix: Self.assetPrefix, assetSuffix: Self.assetSuffix)
-        if let found, ReleaseUpdate.isNewer(found.version, than: Self.currentVersion) {
-            available = found
-            onChange?()
+        switch await verify() {
+        case .updateRequired(let found):
             if manual || notifiedVersion != found.version {
                 notifiedVersion = found.version
                 notify?("gozcu-guncelleme-\(found.version)", "Gözcü \(found.version) hazır",
                         "Güncellemek için bu bildirime tıkla (ya da menü çubuğundaki Gözcü simgesine sağ tıkla → Güncelle).")
             }
             return "Yeni sürüm var: \(found.version)"
+        case .current:
+            return "Gözcü güncel (\(Self.currentVersion))."
+        case .unavailable(let message):
+            return message
         }
-        available = nil
-        onChange?()
-        return "Gözcü güncel (\(Self.currentVersion))."
+    }
+
+    /// Açılışta yalnız yeni sürüm bilgisi alınır. Ulaşılamayan ya da geçersiz yanıt açılışa izin vermez.
+    func verify() async -> Verification {
+        switch await Self.fetchRelease() {
+        case .failure(let problem):
+            return .unavailable(problem.text)
+        case .success(let found):
+            let newer = ReleaseUpdate.isNewer(found.version, than: Self.currentVersion)
+            if newer && found.sha256 == nil {
+                available = nil
+                onChange?()
+                return .unavailable("Gözcü \(found.version) paketinin SHA-256 özeti henüz hazır değil.")
+            }
+            let next = newer ? found : nil
+            if next != available {
+                available = next
+                onChange?()
+            }
+            return newer ? .updateRequired(found) : .current
+        }
+    }
+
+    private nonisolated static func fetchRelease() async -> Result<ReleaseUpdate, Problem> {
+        var request = URLRequest(url: ReleaseUpdate.latestURL,
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("Gozcu-Guncelleme", forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else {
+            return .failure(Problem(text: "Güncelleme sunucusuna ulaşılamadı. İnternet bağlantısını denetleyip yeniden dene."))
+        }
+        guard let release = ReleaseUpdate.parse(data, assetPrefix: assetPrefix, assetSuffix: assetSuffix) else {
+            return .failure(Problem(text: "Kararlı Mac sürümü doğrulanamadı. Daha sonra yeniden dene."))
+        }
+        return .success(release)
     }
 
     /// İndir → doğrula → kapat → değiştir → yeniden aç. Hata olursa kurulu uygulamaya dokunulmaz.
@@ -75,33 +108,58 @@ final class Updater: ObservableObject {
         busy = true
         onChange?()
         defer { busy = false; onChange?() }
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("gozcu-guncelleme-\(UUID().uuidString)")
+        var handedOff = false
+        defer { if !handedOff { try? FileManager.default.removeItem(at: work) } }
         do {
-            let work = FileManager.default.temporaryDirectory.appendingPathComponent("gozcu-guncelleme-\(UUID().uuidString)")
             let newApp: URL
             switch await Self.prepare(update, in: work, sameSignatureAs: destination) {
             case .failure(let problem): return problem.text
             case .success(let app): newApp = app
             }
+
+            // Hedefle aynı diskte doğrulamayı ve kopyalamayı tamamla. Çalışan sürüm ancak
+            // yer değiştirme başlayınca taşınır. Başarısız taşımada çalışan sürümü geri getir.
+            let staging = destination.deletingLastPathComponent()
+                .appendingPathComponent(".gozcu-guncelleme-\(UUID().uuidString)")
+            let stagedApp = staging.appendingPathComponent("Gozcu.app")
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+            defer { if !handedOff { try? FileManager.default.removeItem(at: staging) } }
+            let copy = await Task.detached(priority: .utility) {
+                Self.run("/usr/bin/ditto", [newApp.path, stagedApp.path]).status == 0
+                && Self.run("/usr/bin/codesign", ["--verify", "--strict", "--deep", stagedApp.path]).status == 0
+            }.value
+            guard copy else { return "Yeni paket kurulum klasörüne güvenle hazırlanamadı." }
+
             let script = work.appendingPathComponent("degistir.sh")
-            try """
+            try #"""
             #!/bin/bash
-            while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done
-            DEST='\(destination.path)'
-            rm -rf "$DEST.eski"
-            if mv "$DEST" "$DEST.eski" && /usr/bin/ditto '\(newApp.path)' "$DEST"; then
-              rm -rf "$DEST.eski"
+            while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+            destination=$2
+            staging=$3
+            work=$4
+            if /bin/mv "$destination" "$staging/Onceki.app"; then
+              if /bin/mv "$staging/Gozcu.app" "$destination"; then
+                /bin/rm -rf "$staging"
+              elif /bin/mv "$staging/Onceki.app" "$destination"; then
+                /bin/rm -rf "$staging"
+              else
+                /usr/bin/open "$staging/Onceki.app" --args --arka-planda
+                exit 1
+              fi
             else
-              rm -rf "$DEST"; mv "$DEST.eski" "$DEST"
+              /bin/rm -rf "$staging"
             fi
-            /usr/bin/open "$DEST" --args --arka-planda
-            rm -rf '\(work.path)'
-            """.write(to: script, atomically: true, encoding: .utf8)
+            /usr/bin/open "$destination" --args --arka-planda
+            /bin/rm -rf "$work"
+            """#.write(to: script, atomically: true, encoding: .utf8)
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/bash")
-            process.arguments = [script.path]
+            process.arguments = [script.path, String(getpid()), destination.path, staging.path, work.path]
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
             try process.run()
+            handedOff = true
             NSApp.terminate(nil)
             return nil
         } catch {
@@ -127,10 +185,10 @@ final class Updater: ObservableObject {
         }
     }
 
-    struct Problem: Error { let text: String }
+    struct Problem: Error, Sendable { let text: String }
 
     /// İndir → SHA-256 → aç → imza geçerli mi → kurulu uygulamayla AYNI imza mı. Kurulu uygulamaya dokunmaz.
-    static func prepare(_ update: ReleaseUpdate, in work: URL, sameSignatureAs installed: URL) async -> Result<URL, Problem> {
+    nonisolated static func prepare(_ update: ReleaseUpdate, in work: URL, sameSignatureAs installed: URL) async -> Result<URL, Problem> {
         do {
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
             var request = URLRequest(url: update.downloadURL, timeoutInterval: 300)
@@ -140,13 +198,20 @@ final class Updater: ObservableObject {
             let zip = work.appendingPathComponent(update.assetName)
             try FileManager.default.moveItem(at: downloaded, to: zip)
             if let expected = update.sha256 {
-                let actual = SHA256.hash(data: try Data(contentsOf: zip)).map { String(format: "%02x", $0) }.joined()
+                let file = try FileHandle(forReadingFrom: zip)
+                defer { try? file.close() }
+                var hash = SHA256()
+                while let block = try file.read(upToCount: 1024 * 1024), !block.isEmpty { hash.update(data: block) }
+                let actual = hash.finalize().map { String(format: "%02x", $0) }.joined()
                 guard actual == expected else { return .failure(Problem(text: "İndirilen dosya bozuk (SHA-256 tutmadı); kurulmadı.")) }
             }
             let unpacked = work.appendingPathComponent("paket")
             guard run("/usr/bin/ditto", ["-x", "-k", zip.path, unpacked.path]).status == 0 else { return .failure(Problem(text: "Paket açılamadı.")) }
             let newApp = unpacked.appendingPathComponent("Gozcu.app")
             guard FileManager.default.fileExists(atPath: newApp.path) else { return .failure(Problem(text: "Pakette Gozcu.app yok.")) }
+            guard Bundle(url: newApp)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == update.version else {
+                return .failure(Problem(text: "Paketin sürümü yayımlanan sürümle eşleşmiyor; kurulmadı."))
+            }
             guard run("/usr/bin/codesign", ["--verify", "--strict", "--deep", newApp.path]).status == 0 else {
                 return .failure(Problem(text: "Yeni sürümün imzası geçersiz; kurulmadı."))
             }
@@ -161,11 +226,10 @@ final class Updater: ObservableObject {
 
     /// `Gozcu --guncelleme-sinama [kurulu.app]`: GitHub'daki son Mac paketini gerçekten indirip doğrular, KURMAZ.
     static func selfCheck(installed: URL) async -> Int32 {
-        var request = URLRequest(url: ReleaseUpdate.latestURL, timeoutInterval: 20)
-        request.setValue("Gozcu-Guncelleme", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
-              let update = ReleaseUpdate.parse(data, assetPrefix: assetPrefix, assetSuffix: assetSuffix) else {
-            print("✗ son sürüm okunamadı ya da Mac paketi yok"); return 1
+        let update: ReleaseUpdate
+        switch await fetchRelease() {
+        case .failure(let problem): print("✗ \(problem.text)"); return 1
+        case .success(let release): update = release
         }
         print("son sürüm \(update.version) · paket \(update.assetName) · sha256 \(update.sha256 == nil ? "yok" : "var")")
         print("kurulu \(installed.path): yeni mi? \(ReleaseUpdate.isNewer(update.version, than: Bundle(url: installed)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0") ? "evet" : "hayır (güncel)")")
@@ -177,12 +241,12 @@ final class Updater: ObservableObject {
         }
     }
 
-    static func designatedRequirement(_ path: String) -> String? {
+    nonisolated static func designatedRequirement(_ path: String) -> String? {
         let result = run("/usr/bin/codesign", ["-d", "-r-", path])
         return result.output.split(separator: "\n").first { $0.hasPrefix("designated =>") }.map(String.init)
     }
 
-    static func run(_ tool: String, _ arguments: [String]) -> (status: Int32, output: String) {
+    nonisolated static func run(_ tool: String, _ arguments: [String]) -> (status: Int32, output: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments
