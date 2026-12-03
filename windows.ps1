@@ -12,14 +12,19 @@
   $ver = ([string]$rel.tag_name).TrimStart('v')
   $asset = $rel.assets | Where-Object { $_.name -eq "Gozcu-Kurulum-$ver.exe" } | Select-Object -First 1
   if (-not $asset) { throw "Bu surumde ($ver) Windows paketi yok." }
+  $expectedDigest = [string]$asset.digest
+  if ($expectedDigest -notmatch '^sha256:[0-9a-fA-F]{64}$') {
+    throw "Bu surumde ($ver) Windows paketi icin gecerli SHA-256 ozeti yok."
+  }
   $dir = Join-Path $env:TEMP 'Gozcu-Kurulum'
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
   $file = Join-Path $dir $asset.name
   Write-Host "Gozcu $ver indiriliyor..."
   Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $file -UseBasicParsing -Headers @{ 'User-Agent' = 'Gozcu-Kurulum' }
-  if ([string]$asset.digest -like 'sha256:*') {
-    $hash = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLowerInvariant()
-    if ("sha256:$hash" -ne ([string]$asset.digest).ToLowerInvariant()) { Remove-Item $file -Force; throw 'Indirilen dosya bozuk (SHA-256 tutmadi); kurulmadi.' }
+  $hash = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLowerInvariant()
+  if ("sha256:$hash" -ne $expectedDigest.ToLowerInvariant()) {
+    Remove-Item $file -Force
+    throw 'Indirilen dosya bozuk (SHA-256 tutmadi); kurulmadi.'
   }
   Write-Host 'Kuruluyor...'
   # -Wait kullanilmaz: kurulumun yeniden actigi Gozcu'yu da bekler ve hic bitmez. Yalniz kurulumun kendisi beklenir.

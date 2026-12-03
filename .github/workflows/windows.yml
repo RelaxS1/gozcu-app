@@ -227,8 +227,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Eksik Windows paketleri yüklenemedi: $tag" }
           }
           # Aynı adla yayınlanmış varlıkların SHA-256 değeri sabit kalır.
-          $published = (-not $release.isDraft -and -not $release.isPrerelease).ToString().ToLowerInvariant()
-          "published=$published" >> $env:GITHUB_OUTPUT
+          $published = $false
+          if (-not $release.isDraft -and -not $release.isPrerelease) {
+            $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.tag_name'
+            if ($LASTEXITCODE -ne 0) { throw "Son kararlı sürüm okunamadı" }
+            $published = $latest -ceq $tag
+          }
+          "published=$($published.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
       - name: Terminal kurulum komutu (yayımlanan sürümle uçtan uca)
         if: steps.release.outputs.published == 'true' || inputs.test_published_install

@@ -27,12 +27,17 @@ ana() {
     fi
   done
   if [ -z "$url" ]; then echo "Bu sürümde ($surum) Mac paketi henüz yok."; exit 1; fi
+  if [[ ! "$ozet" =~ ^sha256:[[:xdigit:]]{64}$ ]]; then
+    echo "Bu sürümde ($surum) Mac paketi için geçerli SHA-256 özeti yok."
+    exit 1
+  fi
 
   echo "Gözcü $surum indiriliyor…"
   curl -fL --progress-bar -H "User-Agent: Gozcu-Kurulum" -o "$tmp/gozcu.zip" "$url"
-  if [ "${ozet#sha256:}" != "$ozet" ]; then
-    local gercek; gercek="$(shasum -a 256 "$tmp/gozcu.zip" | cut -d' ' -f1)"
-    if [ "$gercek" != "$(printf '%s' "${ozet#sha256:}" | tr 'A-F' 'a-f')" ]; then echo "İndirilen dosya bozuk (SHA-256 tutmadı); kurulmadı."; exit 1; fi
+  local gercek; gercek="$(shasum -a 256 "$tmp/gozcu.zip" | cut -d' ' -f1)"
+  if [ "$gercek" != "$(printf '%s' "${ozet#sha256:}" | tr 'A-F' 'a-f')" ]; then
+    echo "İndirilen dosya bozuk (SHA-256 tutmadı); kurulmadı."
+    exit 1
   fi
   ditto -x -k "$tmp/gozcu.zip" "$tmp/paket"
   codesign --verify --strict --deep "$tmp/paket/Gozcu.app" || { echo "Paket imzası geçersiz; kurulmadı."; exit 1; }
