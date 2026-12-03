@@ -108,6 +108,8 @@ public sealed class MainWindow : Window
         AddPage("Genel", "\uE713", Scroll(generalHost));
         AddPage("Video Kırpıcı", "\uE714", Scroll(new VideoPage()));
         AddPage("İzinler", "\uE72E", Scroll(permissionsHost));
+        AddPage("Görev Yöneticisi", "\uE9D9", Scroll(new TasksPage()));
+        AddPage("OtoTıklayıcı", "\uE962", Scroll(new RepeaterPage(Repeater.Shared)));
         var brandIcon = new Border
         {
             Width = 34, Height = 34, CornerRadius = new CornerRadius(9), Background = Ui.Purple,

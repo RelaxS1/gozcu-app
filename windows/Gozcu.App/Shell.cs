@@ -57,6 +57,7 @@ public sealed class Shell : IDisposable, IShellHost
             await Expander.ExpandAsync(match, keyboard);
         };
         keyboard.Install();
+        Repeater.Shared.Start();
 
         card = new CardWindow(Service)
         {
@@ -302,7 +303,9 @@ public sealed class Shell : IDisposable, IShellHost
 
     public void Dispose()
     {
+        if (stopping) return;
         stopping = true;
+        Repeater.Shared.Dispose();
         overlay.Stop();
         ChatSignals.Uninstall();
         updateTimer?.Stop();
