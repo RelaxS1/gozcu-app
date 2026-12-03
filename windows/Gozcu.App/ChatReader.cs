@@ -146,7 +146,9 @@ public static class ChatReader
             var fast = FastHeader(page, scale, trace);
             if (fast.Phone is not null || fast.Name is not null) return fast;
         }
-        // Yavaş yol (tam ağaç taraması) en çok 3 sn'de bir: kart her okumada beklemesin.
+        // Web sayfasında yavaş yol (tam ağaç taraması) en çok 3 sn'de bir: kart her okumada beklemesin.
+        // (Web sayfası olmayan küçük pencerelerde tek yol budur ve hızlıdır.)
+        if (active is null) return SlowHeader(root, window, scale, active, trace);
         lock (slowHeader)
             if (slowHeader.TryGetValue(hwnd, out var recent) && DateTime.Now - recent.At < TimeSpan.FromSeconds(3)) { trace.Append("(son tam tarama) "); return recent.Result; }
         var slow = SlowHeader(root, window, scale, active, trace);
@@ -209,14 +211,21 @@ public static class ChatReader
     static (string? Phone, string? Name) FastHeader(Rect page, double scale, StringBuilder trace)
     {
         double? paneLeft = null;
+        var seenTypes = "";
         foreach (var fx in new[] { 0.75, 0.6, 0.9 })
         {
-            foreach (var (frame, _, type) in Chain(new Point(page.X + page.Width * fx, page.Bottom - 31 * scale), 3))
-                if (type == ControlType.Edit && frame.Width > 80 * scale) { paneLeft = frame.X - 105 * scale; break; }
+            var chain = Chain(new Point(page.X + page.Width * fx, page.Bottom - 31 * scale), 4);
+            if (seenTypes.Length == 0) seenTypes = string.Join(">", chain.Take(3).Select(c => TypeName(c.Type)));
+            // Yazı kutusu: düzenleme alanı (contenteditable bazen Group/Document görünür) — sayfanın sağ tarafında, yazı kutusu
+            // yüksekliğinde ve genişliğinde ilk öğe.
+            foreach (var (frame, _, type) in chain)
+                if ((type == ControlType.Edit || type == ControlType.Document || type == ControlType.Group || type == ControlType.Custom)
+                    && frame.Width > 160 * scale && frame.Height is > 20 and < 160 && frame.X > page.X + page.Width * 0.2 && frame.Width < page.Width * 0.85)
+                { paneLeft = frame.X - 105 * scale; break; }
             if (paneLeft is not null) break;
         }
         var left = paneLeft ?? page.X + page.Width * 0.36;
-        trace.Append($"hızlı yol · yazı kutusu {(paneLeft is null ? "yok" : "var")} · ");
+        trace.Append($"hızlı yol · yazı kutusu {(paneLeft is null ? $"yok ({seenTypes})" : "var")} · ");
         string? name = null;
         var asked = 0;
         foreach (var dy in new[] { 22.0, 32.0 })
