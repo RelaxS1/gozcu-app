@@ -227,9 +227,7 @@ public sealed class MainWindow : Window
         for (var i = 0; i < pages.Count; i++)
         {
             var on = i == index;
-            pages[i].Row.Background = on ? Ui.PurpleWash : Brushes.Transparent;
-            pages[i].Row.Content = Ui.Row(10, Ui.Glyph(pages[i].Glyph, 15, on ? Ui.Purple : null),
-                Ui.Text(pages[i].Title, 13.5, on ? FontWeights.SemiBold : FontWeights.Normal, on ? Ui.Purple : null));
+            pages[i].Row.Background = on ? Ui.Wash(Brushes.White, 30) : Brushes.Transparent;
         }
     }
 
