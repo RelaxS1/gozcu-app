@@ -100,20 +100,21 @@ public sealed class MainWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         if (Application.Current?.Resources["GozcuIcon"] is ImageSource icon) Icon = icon;
         // Sahip: "görsel arayüzü Mac'teki hâline benzet" → Mac Gözcü gibi solda marka + ARAÇLAR listesi, sağda sayfa.
+        AddPage("Başlangıç", "\uE80F", Scroll(BuildHome()), Brushes.SlateGray);
+        AddPage("Görev Yöneticisi", "\uE9D9", Scroll(new TasksPage()), Brushes.DodgerBlue);
+        AddPage("Ekran Çeviri", "\uF2B7", Scroll(new EkranCeviriPage()), Brushes.MediumSlateBlue);
+        AddPage("Video Kırpıcı", "\uE714", Scroll(new VideoPage()), Brushes.Crimson);
+        AddPage("Hazır Yanıtlar", "\uE8BD", Scroll(repliesHost), Brushes.ForestGreen);
+        AddPage("OtoTıklayıcı", "\uE962", Scroll(new RepeaterPage(Repeater.Shared)), Brushes.DarkOrange);
+        AddPage("Engelsiz Erişim", "\uE785", Scroll(new AccessPage()), Brushes.DarkCyan);
         AddPage("Payda", "\uE716", Scroll(paydaHost));
-        AddPage("Hazır Yanıtlar", "\uE8BD", Scroll(repliesHost));
         AddPage("Noktalama düzeltici", "\uE8D2", Scroll(sentenceHost));
-        AddPage("Ekran Çeviri", "\uF2B7", Scroll(new EkranCeviriPage()));
-        AddPage("Engelsiz Erişim", "\uE785", Scroll(new AccessPage()));
         AddPage("Genel", "\uE713", Scroll(generalHost));
-        AddPage("Video Kırpıcı", "\uE714", Scroll(new VideoPage()));
         AddPage("İzinler", "\uE72E", Scroll(permissionsHost));
-        AddPage("Görev Yöneticisi", "\uE9D9", Scroll(new TasksPage()));
-        AddPage("OtoTıklayıcı", "\uE962", Scroll(new RepeaterPage(Repeater.Shared)));
         var brandIcon = new Border
         {
-            Width = 34, Height = 34, CornerRadius = new CornerRadius(9), Background = Ui.Purple,
-            Child = new TextBlock { Text = "\uE7B3", FontFamily = Ui.Icons, FontSize = 18, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            Width = 34, Height = 34, CornerRadius = new CornerRadius(9),
+            Child = new Image { Source = Icon, Width = 34, Height = 34 },
         };
         var brand = Ui.Row(10, brandIcon, Ui.Column(0, Ui.Text("Gözcü", 17, FontWeights.Bold), Ui.Caption("Windows araç kutusu")));
         brand.Margin = new Thickness(6, 18, 6, 18);
@@ -159,14 +160,54 @@ public sealed class MainWindow : Window
         RenderPermissions();
     }
 
-    void AddPage(string title, string glyph, UIElement page)
+    static Border ToolIcon(string glyph, Brush tint, double size)
+    {
+        var icon = Ui.Glyph(glyph, size * .45, Brushes.White);
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        return new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * .24), Background = tint, Child = icon };
+    }
+
+    UIElement BuildHome()
+    {
+        var cards = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 };
+        foreach (var (title, glyph, tint, description) in new (string, string, Brush, string)[]
+        {
+            ("Görev Yöneticisi", "\uE9D9", Brushes.DodgerBlue, "Çalışan uygulamaları, kaynak kullanımını ve başlangıç öğelerini gör."),
+            ("Ekran Çeviri", "\uF2B7", Brushes.MediumSlateBlue, "Ekrandan bölge seç, çeviriyi aynı yerde gör."),
+            ("Video Kırpıcı", "\uE714", Brushes.Crimson, "Videoları ekle, önizle, kırp, böl ve dışa aktar."),
+            ("Hazır Yanıtlar", "\uE8BD", Brushes.ForestGreen, "Kısaltmalarını yaz, yanıtların yerlerine gelsin."),
+            ("OtoTıklayıcı", "\uE962", Brushes.DarkOrange, "Tetik tuşunu ve tekrarlanacak girişi seç."),
+            ("Engelsiz Erişim", "\uE785", Brushes.DarkCyan, "Discord, Roblox ve şifreli DNS ayarlarını yönet."),
+        })
+        {
+            var icon = ToolIcon(glyph, tint, 42);
+            icon.HorizontalAlignment = HorizontalAlignment.Left;
+            var card = Ui.Button(Ui.Column(8, icon, Ui.Text(title, 14, FontWeights.SemiBold, wrap: true),
+                Ui.Caption(description, wrap: true)), () => ShowPage(title));
+            card.Margin = new Thickness(0, 0, 12, 12);
+            card.Padding = new Thickness(14);
+            card.MinHeight = 132;
+            card.HorizontalAlignment = HorizontalAlignment.Stretch;
+            card.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            card.VerticalContentAlignment = VerticalAlignment.Top;
+            card.Background = Brushes.Transparent;
+            card.BorderBrush = Ui.Stroke;
+            card.BorderThickness = new Thickness(1);
+            cards.Children.Add(card);
+        }
+        cards.SizeChanged += (_, _) => cards.Columns = cards.ActualWidth >= 660 ? 3 : 2;
+        return Ui.Column(16, Ui.Text("Gözcü", 28, FontWeights.Bold), cards);
+    }
+
+    void AddPage(string title, string glyph, UIElement page, Brush? tint = null)
     {
         var index = pages.Count;
         var row = new Button
         {
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
             Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 0, 0, 2), BorderThickness = new Thickness(0),
-            Background = Brushes.Transparent, Content = Ui.Row(10, Ui.Glyph(glyph, 15), Ui.Text(title, 13.5)),
+            Background = Brushes.Transparent, Content = Ui.Row(10, ToolIcon(glyph, tint ?? Brushes.SlateGray, 24), Ui.Text(title, 13.5)),
         };
         row.Click += (_, _) => ShowTab(index);
         pages.Add((title, glyph, page, row));

@@ -695,7 +695,7 @@ public static partial class SelfTest
         host.SeenWindows["whatsapp.root|"] = "WhatsApp";
         var main = new MainWindow(form, replies, host);
         main.RenderPayda();
-        foreach (var (page, file) in new[] { ("Payda", "ana-payda"), ("Hazır Yanıtlar", "ana-yanitlar"), ("Noktalama düzeltici", "ana-noktalama"), ("Genel", "ana-genel"), ("İzinler", "ana-izinler") })
+        foreach (var (page, file) in new[] { ("Başlangıç", "ana-baslangic"), ("Payda", "ana-payda"), ("Hazır Yanıtlar", "ana-yanitlar"), ("Noktalama düzeltici", "ana-noktalama"), ("Genel", "ana-genel"), ("İzinler", "ana-izinler") })
         {
             main.ShowPage(page);
             await Shot(file, main);
