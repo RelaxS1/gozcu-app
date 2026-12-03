@@ -313,6 +313,7 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == AccessAdmin.Flag) return AccessAdmin.Run(args);
         if (args.Length > 0 && args[0] == "--self-test") return SelfTest.Run(args.Length > 1 ? args[1] : Path.Combine(Path.GetTempPath(), "gozcu-sinama"));
         using var mutex = new Mutex(true, @"Local\Gozcu.TekKopya", out var first);
         using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Gozcu.Goster");

@@ -103,6 +103,7 @@ public sealed class MainWindow : Window
         AddPage("Hazır Yanıtlar", "\uE8BD", Scroll(repliesHost));
         AddPage("Noktalama düzeltici", "\uE8D2", Scroll(sentenceHost));
         AddPage("Genel", "\uE713", Scroll(generalHost));
+        AddPage("Engelsiz Erişim", "\uE785", Scroll(new AccessPage()));
         var brandIcon = new Border
         {
             Width = 34, Height = 34, CornerRadius = new CornerRadius(9), Background = Ui.Purple,
