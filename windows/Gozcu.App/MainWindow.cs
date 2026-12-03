@@ -104,6 +104,7 @@ public sealed class MainWindow : Window
         AddPage("Hazır Yanıtlar", "\uE8BD", Scroll(repliesHost));
         AddPage("Noktalama düzeltici", "\uE8D2", Scroll(sentenceHost));
         AddPage("Genel", "\uE713", Scroll(generalHost));
+        AddPage("Ekran Çeviri", "\uF2B7", Scroll(new EkranCeviriPage()));
         AddPage("İzinler", "\uE72E", Scroll(permissionsHost));
         var brandIcon = new Border
         {

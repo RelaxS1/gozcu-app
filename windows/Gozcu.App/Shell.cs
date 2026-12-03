@@ -106,6 +106,7 @@ public sealed class Shell : IDisposable, IShellHost
             Balloon("Gözcü güncellendi", $"Sürüm {Updater.CurrentVersion} çalışıyor.");
         if (Settings.LastRunVersion != Updater.CurrentVersion) { Settings.LastRunVersion = Updater.CurrentVersion; Settings.Save(); }
         StartUpdateChecks();
+        EkranCeviriTool.StartIfWanted();
         Log.Write("Gözcü başladı " + Updater.CurrentVersion);
     }
 
