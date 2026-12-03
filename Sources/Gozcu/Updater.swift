@@ -66,23 +66,27 @@ final class Updater: ObservableObject {
         switch await Self.fetchRelease() {
         case .failure(let problem):
             return .unavailable(problem.text)
-        case .success(let found):
-            let newer = ReleaseUpdate.isNewer(found.version, than: Self.currentVersion)
-            if newer && found.sha256 == nil {
-                available = nil
-                onChange?()
-                return .unavailable("Gözcü \(found.version) paketinin SHA-256 özeti henüz hazır değil.")
+        case .success(let release):
+            guard ReleaseUpdate.isNewer(release.version, than: Self.currentVersion) else {
+                setAvailable(nil)
+                return .current
             }
-            let next = newer ? found : nil
-            if next != available {
-                available = next
-                onChange?()
+            guard let package = release.package, package.sha256 != nil else {
+                setAvailable(nil)
+                return .unavailable("Gözcü \(release.version) için doğrulanabilir Mac paketi henüz hazır değil.")
             }
-            return newer ? .updateRequired(found) : .current
+            setAvailable(package)
+            return .updateRequired(package)
         }
     }
 
-    private nonisolated static func fetchRelease() async -> Result<ReleaseUpdate, Problem> {
+    private func setAvailable(_ package: ReleaseUpdate?) {
+        guard package != available else { return }
+        available = package
+        onChange?()
+    }
+
+    private nonisolated static func fetchRelease() async -> Result<ReleaseUpdate.Published, Problem> {
         var request = URLRequest(url: ReleaseUpdate.latestURL,
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -91,7 +95,7 @@ final class Updater: ObservableObject {
               (response as? HTTPURLResponse)?.statusCode == 200 else {
             return .failure(Problem(text: "Güncelleme sunucusuna ulaşılamadı. İnternet bağlantısını denetleyip yeniden dene."))
         }
-        guard let release = ReleaseUpdate.parse(data, assetPrefix: assetPrefix, assetSuffix: assetSuffix) else {
+        guard let release = ReleaseUpdate.readPublished(data, assetPrefix: assetPrefix, assetSuffix: assetSuffix) else {
             return .failure(Problem(text: "Kararlı Mac sürümü doğrulanamadı. Daha sonra yeniden dene."))
         }
         return .success(release)
@@ -229,7 +233,9 @@ final class Updater: ObservableObject {
         let update: ReleaseUpdate
         switch await fetchRelease() {
         case .failure(let problem): print("✗ \(problem.text)"); return 1
-        case .success(let release): update = release
+        case .success(let release):
+            guard let package = release.package else { print("✗ Mac paketi henüz hazır değil."); return 1 }
+            update = package
         }
         print("son sürüm \(update.version) · paket \(update.assetName) · sha256 \(update.sha256 == nil ? "yok" : "var")")
         print("kurulu \(installed.path): yeni mi? \(ReleaseUpdate.isNewer(update.version, than: Bundle(url: installed)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0") ? "evet" : "hayır (güncel)")")

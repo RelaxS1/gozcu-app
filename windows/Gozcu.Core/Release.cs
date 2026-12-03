@@ -39,36 +39,51 @@ public sealed record ReleaseUpdate(string Version, string AssetName, Uri Downloa
     public const string Repository = "RelaxS1/gozcu-app";
     public static readonly Uri LatestUrl = new($"https://api.github.com/repos/{Repository}/releases/latest");
 
-    public static ReleaseUpdate? Parse(string json, string assetPrefix, string assetSuffix)
+    public sealed record Published(string Version, ReleaseUpdate? Package);
+
+    public static ReleaseUpdate? Parse(string json, string assetPrefix, string assetSuffix) =>
+        ReadPublished(json, assetPrefix, assetSuffix)?.Package;
+
+    /// <summary>Kararlı sürüm etiketi, bu platformun paketinden bağımsız olarak doğrulanır.</summary>
+    public static Published? ReadPublished(string json, string assetPrefix, string assetSuffix)
     {
         try
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
-            if (root.TryGetProperty("draft", out var d) && d.ValueKind == JsonValueKind.True) return null;
-            if (root.TryGetProperty("prerelease", out var p) && p.ValueKind == JsonValueKind.True) return null;
-            if (!root.TryGetProperty("tag_name", out var tagEl) || tagEl.GetString() is not { } tag) return null;
+            if (root.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True) return null;
+            if (root.TryGetProperty("prerelease", out var prerelease) && prerelease.ValueKind == JsonValueKind.True) return null;
+            if (!root.TryGetProperty("tag_name", out var tagEl) || tagEl.ValueKind != JsonValueKind.String || tagEl.GetString() is not { } tag)
+                return null;
             var version = tag.StartsWith('v') ? tag[1..] : tag;
             if (Components(version) is null) return null;
-            var wanted = assetPrefix + version + assetSuffix;
-            if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return null;
-            foreach (var asset in assets.EnumerateArray())
-            {
-                if (!asset.TryGetProperty("name", out var n) || n.GetString() != wanted) continue;
-                if (!asset.TryGetProperty("browser_download_url", out var u) || !Uri.TryCreate(u.GetString(), UriKind.Absolute, out var url)) return null;
-                if (url.Scheme != "https" || !(url.Host == "github.com" || url.Host.EndsWith(".githubusercontent.com", StringComparison.Ordinal))) return null;
-                string? sha = null;
-                if (asset.TryGetProperty("digest", out var dg) && dg.GetString() is { } raw && raw.StartsWith("sha256:", StringComparison.Ordinal))
-                {
-                    var hex = raw["sha256:".Length..].ToLowerInvariant();
-                    if (hex.Length == 64 && hex.All(Uri.IsHexDigit)) sha = hex;
-                }
-                return new ReleaseUpdate(version, wanted, url, sha);
-            }
-            return null;
+            return new Published(version, ReadPackage(root, version, assetPrefix, assetSuffix));
         }
         catch (JsonException) { return null; }
+    }
+
+    static ReleaseUpdate? ReadPackage(JsonElement root, string version, string assetPrefix, string assetSuffix)
+    {
+        if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return null;
+        var wanted = assetPrefix + version + assetSuffix;
+        foreach (var asset in assets.EnumerateArray())
+        {
+            if (asset.ValueKind != JsonValueKind.Object || !asset.TryGetProperty("name", out var name)
+                || name.ValueKind != JsonValueKind.String || name.GetString() != wanted) continue;
+            if (!asset.TryGetProperty("browser_download_url", out var link) || link.ValueKind != JsonValueKind.String
+                || !Uri.TryCreate(link.GetString(), UriKind.Absolute, out var url)) return null;
+            if (url.Scheme != "https" || !(url.Host == "github.com" || url.Host.EndsWith(".githubusercontent.com", StringComparison.Ordinal))) return null;
+            string? sha = null;
+            if (asset.TryGetProperty("digest", out var digest) && digest.ValueKind == JsonValueKind.String
+                && digest.GetString() is { } raw && raw.StartsWith("sha256:", StringComparison.Ordinal))
+            {
+                var hex = raw["sha256:".Length..].ToLowerInvariant();
+                if (hex.Length == 64 && hex.All(Uri.IsHexDigit)) sha = hex;
+            }
+            return new ReleaseUpdate(version, wanted, url, sha);
+        }
+        return null;
     }
 
     /// <summary>"2.10.0" &gt; "2.9.3"; eksik parça 0 ("2.2" == "2.2.0.0"). Bozuk sürüm hiç yeni sayılmaz.</summary>

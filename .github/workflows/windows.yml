@@ -1,5 +1,5 @@
-# Windows: her gönderimde derle, sına, kurulum paketini üret. Etiket (v*) gönderilince paket sürüm sayfasına yüklenir
-# ve terminal kurulum komutu (windows.ps1) yayımlanan sürümle uçtan uca sınanır.
+# Windows: derle, sına ve kurulum paketini üret. Etiket çalışması yalnız eksik paketleri ekler.
+# Kararlı sürüm yayımlandıktan sonra terminal kurulumu gerçek paketle sınanabilir.
 name: Windows
 
 on:
@@ -8,6 +8,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      test_published_install:
+        description: Yayımlanan Windows paketini terminal komutuyla sına
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -197,19 +202,41 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      - name: Sürüm sayfasına yükle
+      - name: Sürüm sayfasına eksik Windows paketlerini yükle
+        id: release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $files = (Get-ChildItem dist/*).FullName
-          gh release view $env:GITHUB_REF_NAME *> $null
-          if ($LASTEXITCODE -eq 0) { gh release upload $env:GITHUB_REF_NAME $files --clobber }
-          else { gh release create $env:GITHUB_REF_NAME $files --title "${{ steps.surum.outputs.version }}" --notes "Bakım sürümü." --latest }
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tag = $env:GITHUB_REF_NAME
+          $files = @(Get-ChildItem dist -File)
+          $metadata = gh release view $tag --json isDraft,isPrerelease,assets 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            $paths = @($files.FullName)
+            gh release create $tag @paths --verify-tag --draft --title "${{ steps.surum.outputs.version }}"
+            if ($LASTEXITCODE -ne 0) { throw "Sürüm taslağı oluşturulamadı: $tag" }
+            "published=false" >> $env:GITHUB_OUTPUT
+            return
+          }
+
+          $release = $metadata | ConvertFrom-Json
+          $names = @($release.assets | Where-Object state -eq 'uploaded' | ForEach-Object name)
+          $missing = @($files | Where-Object { $_.Name -notin $names } | ForEach-Object FullName)
+          if ($missing.Count -gt 0) {
+            gh release upload $tag @missing
+            if ($LASTEXITCODE -ne 0) { throw "Eksik Windows paketleri yüklenemedi: $tag" }
+          }
+          # Aynı adla yayınlanmış varlıkların SHA-256 değeri sabit kalır.
+          $published = $false
+          if (-not $release.isDraft -and -not $release.isPrerelease) {
+            $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.tag_name'
+            if ($LASTEXITCODE -ne 0) { throw "Son kararlı sürüm okunamadı" }
+            $published = $latest -ceq $tag
+          }
+          "published=$($published.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
       - name: Terminal kurulum komutu (yayımlanan sürümle uçtan uca)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.release.outputs.published == 'true' || inputs.test_published_install
         shell: powershell
         run: |
           # Kullanıcıya verilen komutun aynısı; Windows PowerShell 5.1 ile, GitHub'daki gerçek sürümden indirir.

@@ -84,6 +84,17 @@ public class ReleaseTests
         Assert.Null(ReleaseUpdate.Parse(Json.Replace("v2.3.0\"", "v2.x\""), "Gozcu-Kurulum-", ".exe"));
     }
 
+    [Fact] public void ReadsPublishedVersionWhilePackageIsMissing()
+    {
+        const string payload = """{"tag_name":"v3.0.0","assets":[]}""";
+        var release = ReleaseUpdate.ReadPublished(payload, "Gozcu-Kurulum-", ".exe");
+        Assert.NotNull(release);
+        Assert.Equal("3.0.0", release.Version);
+        Assert.Null(release.Package);
+        Assert.Null(ReleaseUpdate.Parse(payload, "Gozcu-Kurulum-", ".exe"));
+        Assert.Null(ReleaseUpdate.ReadPublished("""{"tag_name":"v3.1.0","draft":true}""", "Gozcu-Kurulum-", ".exe"));
+    }
+
     [Theory]
     [InlineData("2.3.0", "2.2.0", true)]
     [InlineData("2.10.0", "2.9.3", true)]

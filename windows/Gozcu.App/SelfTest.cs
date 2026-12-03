@@ -547,7 +547,7 @@ public static partial class SelfTest
     }
 
     /// <summary>Sahte GitHub: son sürüm yanıtı + paket. Ağa çıkılmaz.</summary>
-    sealed class FakeGitHub(byte[] package, string digest, string version = "99.0.0", bool online = true) : HttpMessageHandler
+    sealed class FakeGitHub(byte[] package, string digest, string version = "99.0.0", bool online = true, bool includesPackage = true) : HttpMessageHandler
     {
         public readonly List<string> Urls = [];
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -565,7 +565,7 @@ public static partial class SelfTest
                         new { name = $"Gozcu-Kurulum-{version}.exe",
                             browser_download_url = $"https://github.com/RelaxS1/gozcu-app/releases/download/v{version}/Gozcu-Kurulum-{version}.exe",
                             digest = $"sha256:{digest}" },
-                    },
+                    }.Take(includesPackage ? 1 : 0),
                 });
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
             }

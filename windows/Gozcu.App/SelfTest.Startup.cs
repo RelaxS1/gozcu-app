@@ -26,7 +26,7 @@ public static partial class SelfTest
         }
         finally { outdated.Close(); }
 
-        var currentFeed = new FakeGitHub(package, digest, Updater.CurrentVersion);
+        var currentFeed = new FakeGitHub(package, digest, Updater.CurrentVersion, includesPackage: false);
         var granted = false;
         var permissions = new StartupGate(new Updater(currentFeed), OpenTools, () => [granted ? ready : denied, autostart], NoExit);
         await permissions.VerifyAsync();
@@ -34,7 +34,17 @@ public static partial class SelfTest
         granted = true;
         await permissions.VerifyAsync();
         report.Check(!permissions.IsVisible && launches == 1 && currentFeed.Urls.Count == 2,
-            "açılış denetimi: izinler doğrulanınca açılışta başlatma kapalı olsa da araçlar bir kez açıldı");
+            "açılış denetimi: güncel sürüm ve izinler doğrulanınca paket eksik olsa da araçlar bir kez açıldı");
+
+        var missingPackageFeed = new FakeGitHub(package, digest, includesPackage: false);
+        var missingPackage = new StartupGate(new Updater(missingPackageFeed), OpenTools, () => [ready], NoExit);
+        await missingPackage.VerifyAsync();
+        try
+        {
+            report.Check(missingPackage.IsVisible && launches == 1 && missingPackageFeed.Urls.Count == 1,
+                "açılış denetimi: daha yeni sürümün paketi yokken araçlar açılmadı");
+        }
+        finally { missingPackage.Close(); }
 
         var offline = new StartupGate(new Updater(new FakeGitHub(package, digest, online: false)),
             OpenTools, () => [ready], NoExit);

@@ -41,12 +41,19 @@ public sealed class Updater
             request.Headers.Accept.ParseAdd("application/vnd.github+json");
             using var response = await http.SendAsync(request, timeout.Token);
             if (!response.IsSuccessStatusCode) return Unverified("Güncelleme sunucusu yanıt vermedi. Biraz sonra tekrar denetle.");
-            var found = ReleaseUpdate.Parse(await response.Content.ReadAsStringAsync(timeout.Token), AssetPrefix, AssetSuffix);
-            if (found is null) return Unverified("Sürüm bilgisi doğrulanamadı. Biraz sonra tekrar denetle.");
-            Available = ReleaseUpdate.IsNewer(found.Version, CurrentVersion) ? found : null;
-            if (Available is { Sha256: null }) return Unverified($"Gözcü {found.Version} paketinin SHA-256 özeti henüz hazır değil.");
+            var release = ReleaseUpdate.ReadPublished(await response.Content.ReadAsStringAsync(timeout.Token), AssetPrefix, AssetSuffix);
+            if (release is null) return Unverified("Sürüm bilgisi doğrulanamadı. Biraz sonra tekrar denetle.");
+            if (!ReleaseUpdate.IsNewer(release.Version, CurrentVersion))
+            {
+                Available = null;
+                VersionVerified = true;
+                return $"Gözcü güncel ({CurrentVersion}).";
+            }
+            if (release.Package is not { Sha256: not null } package)
+                return Unverified($"Gözcü {release.Version} için doğrulanabilir Windows paketi henüz hazır değil.");
+            Available = package;
             VersionVerified = true;
-            return Available is { } u ? $"Yeni sürüm var: {u.Version}" : $"Gözcü güncel ({CurrentVersion}).";
+            return $"Yeni sürüm var: {package.Version}";
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception e)

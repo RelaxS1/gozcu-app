@@ -19,14 +19,29 @@ public struct ReleaseUpdate: Equatable, Sendable {
         self.sha256 = sha256
     }
 
-    /// Yanıtta bu platformun paketi yoksa (ör. Mac paketi henüz yüklenmedi) ya da sürüm bozuksa nil.
+    public struct Published: Sendable {
+        public let version: String
+        public let package: ReleaseUpdate?
+    }
+
     public static func parse(_ data: Data, assetPrefix: String, assetSuffix: String) -> ReleaseUpdate? {
+        readPublished(data, assetPrefix: assetPrefix, assetSuffix: assetSuffix)?.package
+    }
+
+    /// Kararlı sürüm etiketi, bu platformun paketinden bağımsız olarak doğrulanır.
+    public static func readPublished(_ data: Data, assetPrefix: String, assetSuffix: String) -> Published? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               (root["draft"] as? Bool) != true, (root["prerelease"] as? Bool) != true,
               let tag = root["tag_name"] as? String else { return nil }
         let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         guard components(version) != nil else { return nil }
-        let assets = root["assets"] as? [[String: Any]] ?? []
+        let package = readPackage(root["assets"] as? [[String: Any]] ?? [], version: version,
+                                  assetPrefix: assetPrefix, assetSuffix: assetSuffix)
+        return Published(version: version, package: package)
+    }
+
+    private static func readPackage(_ assets: [[String: Any]], version: String,
+                                    assetPrefix: String, assetSuffix: String) -> ReleaseUpdate? {
         let wanted = assetPrefix + version + assetSuffix
         guard let asset = assets.first(where: { ($0["name"] as? String) == wanted }),
               let link = asset["browser_download_url"] as? String, let url = URL(string: link), url.scheme == "https",
