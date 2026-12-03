@@ -450,9 +450,11 @@ public static class ChatReader
             string? phone = null, time = null;
             // Satır başlığının (numara metninin) sağ kenarı: etiket numaranın ÜSTÜNE değil hemen sağına konsun.
             double? titleRight = null;
-            for (var i = 0; i < rowIndex; i++)
-                if (chain[i].Type == ControlType.Text && chain[i].Frame.Width > 0 && chain[i].Frame.Bottom <= row.Frame.Y + row.Frame.Height * 0.6)
-                { titleRight = chain[i].Frame.Right; break; }
+            var titleChain = y >= row.Frame.Y + row.Frame.Height * 0.15 && y <= row.Frame.Y + row.Frame.Height * 0.5
+                ? chain : Chain(new Point(x, row.Frame.Y + row.Frame.Height * 0.32), 3);
+            foreach (var c in titleChain)
+                if (c.Type == ControlType.Text && c.Frame.Width > 0 && c.Frame.Y >= row.Frame.Y && c.Frame.Bottom <= row.Frame.Y + row.Frame.Height * 0.62)
+                { titleRight = c.Frame.Right; break; }
             // Dıştan içe: satırın (ve hücrenin) içerikten oluşan adı; o da yoksa noktadaki metin (satır başlığı).
             for (var i = rowIndex; i >= 0 && phone is null; i--)
             {
@@ -460,7 +462,8 @@ public static class ChatReader
                 else if (chain[i].Type == ControlType.Text) phone = PaydaPhone.Detect(ChatHeader.Subject(chain[i].Text));
             }
             if (phone is not null && seen.Add($"{phone}|{(int)row.Frame.Y}")) rows.Add(new ChatListRow(phone, row.Frame, time, titleRight));
-            y = Math.Max(y + 24 * scale, row.Frame.Bottom + 6 * scale);
+            // Sonraki satırın numara satırına denk gel (satırlar eşit yükseklikte).
+            y = Math.Max(y + 24 * scale, row.Frame.Bottom + row.Frame.Height * 0.32);
         }
         return rows;
     }
