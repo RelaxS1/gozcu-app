@@ -45,12 +45,20 @@ public static partial class SelfTest
     {
         // İndirme + kodlama için bekçiye ek süre; sonra kalan sınamalara yeniden tam süre verilir.
         watchdog?.Change(TimeSpan.FromSeconds(420), Timeout.InfiniteTimeSpan);
-        try { await VideoTestCore(r, dir); }
+        // ffmpeg (~190 MB açılmış) kanıt klasörüne değil geçici klasöre kurulur ve sonda silinir: kanıt artefaktı şişmesin.
+        var tools = Path.Combine(Path.GetTempPath(), "Gozcu-sinama-" + Environment.ProcessId);
+        try { await VideoTestCore(r, dir, tools); }
         catch (Exception e) { r.Check(false, "Video Kırpıcı sınaması beklenmedik biçimde durdu", e.ToString()); }
-        finally { watchdog?.Change(TimeSpan.FromSeconds(240), Timeout.InfiniteTimeSpan); }
+        finally
+        {
+            VideoProcess.KillAll();
+            try { if (Directory.Exists(tools)) Directory.Delete(tools, true); }
+            catch (Exception e) { r.Note("geçici ffmpeg klasörü silinemedi: " + e.Message); }
+            watchdog?.Change(TimeSpan.FromSeconds(240), Timeout.InfiniteTimeSpan);
+        }
     }
 
-    static async Task VideoTestCore(Report r, string dir)
+    static async Task VideoTestCore(Report r, string dir, string tools)
     {
         // 1) Kurallar (Mac ile aynı değerler)
         r.Check(VideoRules.AutoTrimStart(10, 1.0) == 2.0 && Math.Abs(VideoRules.AutoTrimStart(4.5, 1.0) - 1.1) < 1e-9
@@ -76,15 +84,15 @@ public static partial class SelfTest
             "ffmpeg paketi seçimi: en yeni kararlı win64 GPL (shared), yalnız github.com adresi, GitHub SHA-256 özeti", chosen?.Name ?? "seçilmedi");
 
         // 2) SHA-256 tutmayan paket kurulmaz (sahte sunucu; ağa çıkılmaz)
-        VideoTools.FolderOverride = Path.Combine(dir, "araclar-bozuk", "ffmpeg");
+        VideoTools.FolderOverride = Path.Combine(tools, "bozuk", "ffmpeg");
         var rejected = false;
         try { await VideoTools.InstallAsync(null, CancellationToken.None, new FakeFfmpegRelease(Encoding.UTF8.GetBytes("bozuk paket"))); }
         catch (InvalidDataException) { rejected = true; }
-        var leftovers = Directory.Exists(Path.Combine(dir, "araclar-bozuk")) ? Directory.GetFileSystemEntries(Path.Combine(dir, "araclar-bozuk")).Length : 0;
+        var leftovers = Directory.Exists(Path.Combine(tools, "bozuk")) ? Directory.GetFileSystemEntries(Path.Combine(tools, "bozuk")).Length : 0;
         r.Check(rejected && !VideoTools.IsInstalled && leftovers == 0, "ffmpeg: SHA-256 tutmayan paket silindi, kurulmadı", $"artık dosya {leftovers}");
 
         // 3) Gerçek indirme (GitHub) + doğrulama + açma
-        VideoTools.FolderOverride = Path.Combine(dir, "araclar", "ffmpeg");
+        VideoTools.FolderOverride = Path.Combine(tools, "araclar", "ffmpeg");
         var progress = new VideoRecorder<(string Text, double Fraction)>();
         var clock = Stopwatch.StartNew();
         VideoTools.Installed installed;
@@ -172,7 +180,8 @@ public static partial class SelfTest
         page.OpenFolderWhenDone = false;
         var outDir = Path.Combine(dir, "video-cikti");
         page.SetOutputDirectory(outDir);
-        r.Check(VideoSettings.Load().OutputDirectory == outDir, "çıktı klasörü seçilince kalıcı oldu (video-kirpici.json)");
+        var savedSettings = File.Exists(VideoSettings.FilePath) ? File.ReadAllText(VideoSettings.FilePath) : "";
+        r.Check(VideoSettings.Load().OutputDirectory == outDir && !savedSettings.Contains("Level"), "çıktı klasörü seçilince kalıcı oldu (video-kirpici.json, yalnız gerçek ayarlar)");
         var notes = Path.Combine(videos, "notlar.txt");
         File.WriteAllText(notes, "video değil");
         var added = page.AddFiles([mainVideo, shortVideo, hdrVideo, notes]);

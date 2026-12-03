@@ -911,6 +911,7 @@ public sealed class VideoSettings
     public static string FilePath => Path.Combine(AppPaths.Root, "video-kirpici.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
+    [System.Text.Json.Serialization.JsonIgnore]
     public VideoResourceLevel Level => Resource switch { "low" => VideoResourceLevel.Low, "medium" => VideoResourceLevel.Medium, _ => VideoResourceLevel.High };
 
     public static VideoSettings Load()
