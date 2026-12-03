@@ -85,6 +85,7 @@ public sealed class MainWindow : Window
     int selected;
     /// <summary>Sekmelerin üstünde: yeni sürüm varken turuncu "Güncelle" şeridi.</summary>
     readonly ContentControl updateHost = new();
+    readonly ContentControl permissionsHost = new();
 
     public MainWindow(PaydaService service, RepliesStore replies, IShellHost shell)
     {
@@ -103,6 +104,7 @@ public sealed class MainWindow : Window
         AddPage("Hazır Yanıtlar", "\uE8BD", Scroll(repliesHost));
         AddPage("Noktalama düzeltici", "\uE8D2", Scroll(sentenceHost));
         AddPage("Genel", "\uE713", Scroll(generalHost));
+        AddPage("İzinler", "\uE72E", Scroll(permissionsHost));
         var brandIcon = new Border
         {
             Width = 34, Height = 34, CornerRadius = new CornerRadius(9), Background = Ui.Purple,
@@ -140,12 +142,13 @@ public sealed class MainWindow : Window
         ShowTab(0);
         service.Changed += () => Dispatcher.BeginInvoke(() => { if (IsVisible && !IsKeyboardFocusWithin) RenderPayda(); });
         replies.Changed += () => Dispatcher.BeginInvoke(RenderReplies);
-        Activated += (_, _) => { RenderPayda(); RenderGeneral(); };
+        Activated += (_, _) => { RenderPayda(); RenderGeneral(); Requirements.Invalidate(); RenderUpdate(); RenderPermissions(); };
         RenderPayda();
         RenderReplies();
         RenderSentence();
         RenderGeneral();
         RenderUpdate();
+        RenderPermissions();
     }
 
     void AddPage(string title, string glyph, UIElement page)
@@ -160,6 +163,13 @@ public sealed class MainWindow : Window
         row.Click += (_, _) => ShowTab(index);
         pages.Add((title, glyph, page, row));
         nav.Children.Add(row);
+    }
+
+    /// <summary>Başlığa göre sayfa (sıra değişse de: ör. "Payda", "İzinler").</summary>
+    public void ShowPage(string title)
+    {
+        var index = pages.FindIndex(p => p.Title == title);
+        if (index >= 0) ShowTab(index);
     }
 
     public void ShowTab(int index)
@@ -179,8 +189,57 @@ public sealed class MainWindow : Window
     /// <summary>Sahip: güncelleme gelince görünür uyarı düğmesi (balon kaybolup gidiyordu).</summary>
     public void RenderUpdate()
     {
+        var stack = new StackPanel();
+        if (UpdateBanner() is { } banner) stack.Children.Add(banner);
+        // Sahip: gerekli izin/ayar eksikse Güncelle'nin olduğu yerde "Gözcü'ye şu izni ver" uyarısı.
+        foreach (var need in Requirements.Missing())
+        {
+            var text = Ui.Column(1, Ui.Text("Gözcü için gerekli: " + need.Title, 13, FontWeights.SemiBold, Brushes.White),
+                Ui.Text(need.Purpose, 12, color: Brushes.White, wrap: true));
+            var fix = Ui.Button(Ui.Text(need.FixLabel, 12.5, FontWeights.Bold, Ui.Red), () => { need.Fix(); Requirements.Invalidate(); RenderUpdate(); RenderPermissions(); }, small: true);
+            fix.Background = Brushes.White;
+            fix.BorderBrush = Brushes.White;
+            fix.VerticalAlignment = VerticalAlignment.Center;
+            var row = new DockPanel();
+            DockPanel.SetDock(fix, Dock.Right);
+            row.Children.Add(fix);
+            row.Children.Add(text);
+            stack.Children.Add(new Border { Background = Ui.Red, CornerRadius = new CornerRadius(9), Padding = new Thickness(14, 8, 10, 8), Margin = new Thickness(12, 10, 12, 0), Child = row });
+        }
+        updateHost.Content = stack.Children.Count == 0 ? null : stack;
+    }
+
+    /// <summary>Mac'teki İzinler sayfasının karşılığı: tamam olanlar da görünür.</summary>
+    public void RenderPermissions()
+    {
+        var page = new StackPanel();
+        page.Children.Add(Section("İzinler", "Windows'ta Mac'teki gibi Erişilebilirlik ya da Ekran Kaydı izni gerekmez: Gözcü sohbeti Windows'un erişilebilirlik arabirimiyle izinsiz okur. Tam çalışması için gerekenler:"));
+        foreach (var need in Requirements.All())
+        {
+            var mark = Ui.Text(need.Ok ? "✓" : "!", 15, FontWeights.Bold, need.Ok ? Ui.Green : Ui.Red);
+            mark.Width = 22;
+            var info = Ui.Column(1, Ui.Text(need.Title, 13.5, FontWeights.SemiBold), Ui.Caption(need.Purpose, wrap: true));
+            var row = new DockPanel();
+            DockPanel.SetDock(mark, Dock.Left);
+            row.Children.Add(mark);
+            if (!need.Ok)
+            {
+                var fix = Ui.Button(need.FixLabel, () => { need.Fix(); Requirements.Invalidate(); RenderUpdate(); RenderPermissions(); }, primary: true, small: true);
+                DockPanel.SetDock(fix, Dock.Right);
+                row.Children.Add(fix);
+            }
+            row.Children.Add(info);
+            var box = Ui.Box(row, Ui.Layer, 10, new Thickness(14, 10, 14, 10));
+            box.Margin = new Thickness(0, 0, 0, 8);
+            page.Children.Add(box);
+        }
+        permissionsHost.Content = page;
+    }
+
+    Border? UpdateBanner()
+    {
         var updater = shell.Updater;
-        if (updater.Available is not { } update) { updateHost.Content = null; return; }
+        if (updater.Available is not { } update) return null;
         var text = Ui.Text($"Gözcü {update.Version} hazır — kurulu sürüm {Updater.CurrentVersion}", 13, FontWeights.SemiBold, Brushes.White);
         var button = Ui.Button(Ui.Text(updater.Busy ? "Güncelleniyor…" : "Güncelle", 13, FontWeights.Bold, Ui.Orange), () => shell.InstallUpdate(), small: true);
         button.Background = Brushes.White;
@@ -190,7 +249,7 @@ public sealed class MainWindow : Window
         DockPanel.SetDock(button, Dock.Right);
         row.Children.Add(button);
         row.Children.Add(text);
-        updateHost.Content = new Border { Background = Ui.Orange, CornerRadius = new CornerRadius(9), Padding = new Thickness(14, 8, 10, 8), Margin = new Thickness(12, 10, 12, 0), Child = row };
+        return new Border { Background = Ui.Orange, CornerRadius = new CornerRadius(9), Padding = new Thickness(14, 8, 10, 8), Margin = new Thickness(12, 10, 12, 0), Child = row };
     }
 
     static ScrollViewer Scroll(UIElement content) => new()

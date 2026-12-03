@@ -688,11 +688,15 @@ public static class SelfTest
         host.SeenWindows["whatsapp.root|"] = "WhatsApp";
         var main = new MainWindow(form, replies, host);
         main.RenderPayda();
-        for (var i = 0; i < 4; i++)
+        foreach (var (page, file) in new[] { ("Payda", "ana-payda"), ("Hazır Yanıtlar", "ana-yanitlar"), ("Noktalama düzeltici", "ana-noktalama"), ("Genel", "ana-genel"), ("İzinler", "ana-izinler") })
         {
-            main.ShowTab(i);
-            await Shot(new[] { "ana-payda", "ana-yanitlar", "ana-noktalama", "ana-genel" }[i], main);
+            main.ShowPage(page);
+            await Shot(file, main);
         }
+        // İzinler: Windows'ta erişilebilirlik izni istenmez; liste en az bildirim / açılış / yetki maddelerini içerir.
+        var needs = Requirements.All(fresh: true);
+        r.Check(needs.Count >= 3 && needs.Any(n => n.Key == "bildirim") && needs.Any(n => n.Key == "yetki"), "İzinler: gerekenler denetlendi",
+            string.Join(" · ", needs.Select(n => $"{n.Title}: {(n.Ok ? "tamam" : "eksik")}")));
         main.Hide();
         foreach (Window w in Application.Current.Windows) if (w != chatWindow && w != main) w.Hide();
         r.Check(shots.Count >= 10, "ekran görüntüleri yazıldı", string.Join(", ", shots));

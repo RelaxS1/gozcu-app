@@ -34,6 +34,9 @@ public static class Ui
     /// <summary>Müşteri kartı Mac'teki gibi HEP koyu çizilir: kart kurulurken bu kapsam açılır, renkler ve düğmeler koyu olur.</summary>
     [ThreadStatic] static bool dark;
     public static bool IsDark => dark;
+    /// <summary>Sahip: "Mac'teki gibi aynı görüntü" → bütün uygulama Mac'in koyu görünümündeki renklerle (Fluent koyu tema).</summary>
+    public static bool AlwaysDark { get; set; } = true;
+    static bool DarkColors => dark || AlwaysDark;
     public static IDisposable DarkScope()
     {
         var previous = dark;
@@ -42,12 +45,12 @@ public static class Ui
     }
     sealed class Restore(Action action) : IDisposable { public void Dispose() => action(); }
 
-    public static Brush Purple => dark ? DarkPurple : LightPurple;
-    public static Brush PurpleWash => dark ? DarkPurpleWash : LightPurpleWash;
-    public static Brush Red => dark ? DarkRed : LightRed;
-    public static Brush RedWash => dark ? DarkRedWash : LightRedWash;
-    public static Brush Green => dark ? DarkGreen : LightGreen;
-    public static Brush Orange => dark ? DarkOrange : LightOrange;
+    public static Brush Purple => DarkColors ? DarkPurple : LightPurple;
+    public static Brush PurpleWash => DarkColors ? DarkPurpleWash : LightPurpleWash;
+    public static Brush Red => DarkColors ? DarkRed : LightRed;
+    public static Brush RedWash => DarkColors ? DarkRedWash : LightRedWash;
+    public static Brush Green => DarkColors ? DarkGreen : LightGreen;
+    public static Brush Orange => DarkColors ? DarkOrange : LightOrange;
     public static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
     /// <summary>Rengin saydam hâli (ör. düğme zemini %8, çerçeve %55).</summary>
@@ -88,12 +91,12 @@ public static class Ui
     static Brush Theme(string key, Color fallback) =>
         Application.Current?.TryFindResource(key) as Brush ?? Freeze(new SolidColorBrush(fallback));
 
-    public static Brush Primary => dark ? DarkText : Theme("TextFillColorPrimaryBrush", Color.FromRgb(0x1B, 0x1B, 0x1F));
-    public static Brush Secondary => dark ? DarkSecondary : Theme("TextFillColorSecondaryBrush", Color.FromRgb(0x5F, 0x5F, 0x68));
-    public static Brush Tertiary => dark ? DarkTertiary : Theme("TextFillColorTertiaryBrush", Color.FromRgb(0x8A, 0x8A, 0x93));
+    public static Brush Primary => DarkColors ? DarkText : Theme("TextFillColorPrimaryBrush", Color.FromRgb(0x1B, 0x1B, 0x1F));
+    public static Brush Secondary => DarkColors ? DarkSecondary : Theme("TextFillColorSecondaryBrush", Color.FromRgb(0x5F, 0x5F, 0x68));
+    public static Brush Tertiary => DarkColors ? DarkTertiary : Theme("TextFillColorTertiaryBrush", Color.FromRgb(0x8A, 0x8A, 0x93));
     public static Brush Surface => dark ? DarkSurface : Theme("SolidBackgroundFillColorBaseBrush", Color.FromRgb(0xF7, 0xF7, 0xF9));
-    public static Brush Layer => dark ? DarkLayer : Theme("CardBackgroundFillColorDefaultBrush", Color.FromArgb(0xB3, 0xFF, 0xFF, 0xFF));
-    public static Brush Stroke => dark ? DarkStroke : Theme("CardStrokeColorDefaultBrush", Color.FromArgb(0x1F, 0x00, 0x00, 0x00));
+    public static Brush Layer => DarkColors ? DarkLayer : Theme("CardBackgroundFillColorDefaultBrush", Color.FromArgb(0xB3, 0xFF, 0xFF, 0xFF));
+    public static Brush Stroke => DarkColors ? DarkStroke : Theme("CardStrokeColorDefaultBrush", Color.FromArgb(0x1F, 0x00, 0x00, 0x00));
 
     public static TextBlock Text(string text, double size = 13, FontWeight? weight = null, Brush? color = null, bool wrap = false, double maxWidth = double.PositiveInfinity)
     {
