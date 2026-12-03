@@ -57,6 +57,7 @@ public sealed class Shell : IDisposable, IShellHost
             await Expander.ExpandAsync(match, keyboard);
         };
         keyboard.Install();
+        Repeater.Shared.Start();
 
         card = new CardWindow(Service)
         {
@@ -106,6 +107,7 @@ public sealed class Shell : IDisposable, IShellHost
             Balloon("Gözcü güncellendi", $"Sürüm {Updater.CurrentVersion} çalışıyor.");
         if (Settings.LastRunVersion != Updater.CurrentVersion) { Settings.LastRunVersion = Updater.CurrentVersion; Settings.Save(); }
         StartUpdateChecks();
+        EkranCeviriTool.StartIfWanted();
         Log.Write("Gözcü başladı " + Updater.CurrentVersion);
     }
 
@@ -209,6 +211,8 @@ public sealed class Shell : IDisposable, IShellHost
         var own = (uint)Environment.ProcessId;
         watcher = new Thread(() =>
         {
+            var observedRevision = -1;
+            ChatIdentity? delivered = null;
             while (!stopping)
             {
                 try
@@ -216,11 +220,15 @@ public sealed class Shell : IDisposable, IShellHost
                     var foreground = Native.GetForegroundWindow();
                     if (foreground != IntPtr.Zero && Native.ProcessId(foreground) != own)
                     {
-                        var chat = ChatReader.ChatApp(foreground) is null ? null : ChatReader.Read(foreground);
+                        var revision = ChatSignals.Revision;
+                        var chat = ChatReader.Read(foreground, refreshHeader: revision != observedRevision);
+                        observedRevision = revision;
                         // Sahip: kart, sohbet uygulamasından çıkınca KAYBOLMAZ; son müşteri kartta kalır (yalnız × ile gizlenir).
-                        if (chat is not null)
+                        if (chat is not null && !chat.SameChat(Volatile.Read(ref delivered)))
                             ui.BeginInvoke(() =>
                             {
+                                if (ChatSignals.Revision != revision || Native.GetForegroundWindow() != foreground) return;
+                                Volatile.Write(ref delivered, chat);
                                 SeenWindows[chat.MapKey] = chat.AccountKey.Length > 0 ? $"{chat.AppName} · {chat.AccountKey}" : chat.AppName;
                                 Service.OnChat(chat);
                             });
@@ -301,7 +309,9 @@ public sealed class Shell : IDisposable, IShellHost
 
     public void Dispose()
     {
+        if (stopping) return;
         stopping = true;
+        Repeater.Shared.Dispose();
         overlay.Stop();
         ChatSignals.Uninstall();
         updateTimer?.Stop();
@@ -318,9 +328,15 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == AccessAdmin.Flag) return AccessAdmin.Run(args);
         if (args.Length > 0 && args[0] == "--self-test") return SelfTest.Run(args.Length > 1 ? args[1] : Path.Combine(Path.GetTempPath(), "gozcu-sinama"));
         using var mutex = new Mutex(true, @"Local\Gozcu.TekKopya", out var first);
         using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Gozcu.Goster");
+        if (!first && args.Contains("--wait-for-instance"))
+        {
+            try { first = mutex.WaitOne(TimeSpan.FromSeconds(10)); }
+            catch (AbandonedMutexException) { first = true; }
+        }
         if (!first)
         {
             if (!args.Contains("--tray")) showSignal.Set();   // ikinci açılış: var olan pencereyi öne getir
@@ -339,7 +355,8 @@ public static class Program
             listener.Start();
         };
         app.Exit += (_, _) => shell?.Dispose();
-        return app.Run();
+        try { return app.Run(); }
+        finally { mutex.ReleaseMutex(); }
     }
 
     public static Application CreateApplication()

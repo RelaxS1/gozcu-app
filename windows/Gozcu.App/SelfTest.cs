@@ -16,7 +16,7 @@ namespace Gozcu.App;
 /// `Gozcu.exe --self-test &lt;klasör&gt;`: Windows'ta (GitHub'ın Windows makinesinde) uygulamanın kendisini sınar.
 /// Ağa çıkmaz, kullanıcının ayarlarına/panosuna/başlangıç kaydına kalıcı dokunmaz. Sonuç: klasör\sinama.txt + PNG'ler.
 /// </summary>
-public static class SelfTest
+public static partial class SelfTest
 {
     sealed class Report
     {
@@ -128,6 +128,13 @@ public static class SelfTest
 
         // 6) Kart yeri: gerçek pencerede köşeye bağlı yerleşim, büyüyünce köşe sabit, sürükle-bırak
         await PlacementTest(r);
+
+        // 6a) Ekran Çeviri aracı: gerçek GitHub sürümü indirilir, SHA-256 doğrulanır, başlatılır, kapatılır
+        await EkranCeviriTest(r, dir);
+
+        await AccessTest(r, dir);
+        await VideoTest(r, dir);
+        await DesktopToolsTest(r, dir);
 
         // 6b) WhatsApp Web kopyası (Edge, gerçek Chromium erişilebilirliği): başlık numarası, kayıtlı kişi, liste satırları ve işaretleri
         RowNameTest(r);
@@ -688,7 +695,7 @@ public static class SelfTest
         host.SeenWindows["whatsapp.root|"] = "WhatsApp";
         var main = new MainWindow(form, replies, host);
         main.RenderPayda();
-        foreach (var (page, file) in new[] { ("Payda", "ana-payda"), ("Hazır Yanıtlar", "ana-yanitlar"), ("Noktalama düzeltici", "ana-noktalama"), ("Genel", "ana-genel"), ("İzinler", "ana-izinler") })
+        foreach (var (page, file) in new[] { ("Başlangıç", "ana-baslangic"), ("Payda", "ana-payda"), ("Hazır Yanıtlar", "ana-yanitlar"), ("Noktalama düzeltici", "ana-noktalama"), ("Genel", "ana-genel"), ("İzinler", "ana-izinler") })
         {
             main.ShowPage(page);
             await Shot(file, main);

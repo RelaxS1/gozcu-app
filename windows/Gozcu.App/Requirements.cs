@@ -28,8 +28,8 @@ public static class Requirements
                 NotificationsEnabled(), "Bildirim ayarlarını aç", () => Open("ms-settings:notifications")),
             new("baslangic", "Windows açılınca başlat", "Gözcü kapalıyken müşteri kartı ve liste işaretleri çalışmaz.",
                 SafeAutostart(), "Açılışta başlat", () => { try { Autostart.Set(true); } catch { } }),
-            new("yetki", elevated is null ? "Sohbet uygulaması okunabiliyor" : $"{elevated} yönetici olarak çalışıyor",
-                "WhatsApp / Ferdium yönetici olarak açıksa Windows, Gözcü'nün numarayı ve listeyi okumasına izin vermez.",
+            new("yetki", elevated is null ? "Yönetici yetkisi çakışması algılanmadı" : $"{elevated} yönetici olarak çalışıyor",
+                "Sohbet uygulamasını normal yetkiyle açabilirsin. Yönetici yetkisiyle açık kalması gerekiyorsa Gözcü’yü aynı yetkiyle yeniden aç.",
                 elevated is null, "Gözcü'yü yönetici olarak yeniden aç", RestartElevated),
         };
         cached = (DateTime.Now, list);
@@ -61,8 +61,9 @@ public static class Requirements
     {
         try
         {
-            Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--tray") { UseShellExecute = true, Verb = "runas" });
-            System.Windows.Application.Current?.Shutdown();
+            using var started = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--wait-for-instance")
+                { UseShellExecute = true, Verb = "runas" });
+            if (started is not null) System.Windows.Application.Current?.Shutdown();
         }
         catch { /* kullanıcı UAC'de Hayır dedi */ }
     }
@@ -70,8 +71,9 @@ public static class Requirements
     /// <summary>Yönetici olarak çalışan sohbet uygulaması (Gözcü kendisi yönetici değilse). Yoksa null.</summary>
     static string? ElevatedChatApp()
     {
-        if (IsElevated(Process.GetCurrentProcess().Handle) == true) return null;
-        foreach (var name in new[] { "WhatsApp", "WhatsApp.Root", "Ferdium" })
+        using var current = Process.GetCurrentProcess();
+        if (IsElevated(current.Handle) == true) return null;
+        foreach (var name in new[] { "WhatsApp", "WhatsApp.Root", "WhatsAppDesktop", "WhatsApp Beta", "Ferdium", "CokluWhatsApp", "Telegram" })
         {
             foreach (var p in Process.GetProcessesByName(name))
             {
@@ -79,7 +81,7 @@ public static class Requirements
                 {
                     var handle = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, p.Id);
                     if (handle == IntPtr.Zero) continue;
-                    try { if (IsElevated(handle) == true) return name == "Ferdium" ? "Ferdium" : "WhatsApp"; }
+                    try { if (IsElevated(handle) == true) return name.StartsWith("WhatsApp", StringComparison.OrdinalIgnoreCase) ? "WhatsApp" : name; }
                     finally { CloseHandle(handle); }
                 }
                 catch { }
