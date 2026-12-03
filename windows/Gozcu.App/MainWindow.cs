@@ -106,6 +106,7 @@ public sealed class MainWindow : Window
         AddPage("Ekran Çeviri", "\uF2B7", Scroll(new EkranCeviriPage()));
         AddPage("Engelsiz Erişim", "\uE785", Scroll(new AccessPage()));
         AddPage("Genel", "\uE713", Scroll(generalHost));
+        AddPage("Video Kırpıcı", "\uE714", Scroll(new VideoPage()));
         AddPage("İzinler", "\uE72E", Scroll(permissionsHost));
         var brandIcon = new Border
         {
