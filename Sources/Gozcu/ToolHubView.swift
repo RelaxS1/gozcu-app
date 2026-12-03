@@ -1,7 +1,7 @@
 import SwiftUI
 import VideoKirpiciKit
 
-/// Araç penceresi: buzlu kenar çubuğu + seçili aracın sayfası.
+/// Araç penceresi: ortak kenar çubuğu ve seçili aracın yerel içeriği.
 @MainActor
 struct ToolHubView: View {
     @ObservedObject var hub: ToolHub
@@ -10,7 +10,7 @@ struct ToolHubView: View {
         HStack(spacing: 0) {
             HubSidebar(hub: hub, permissions: hub.permissions)
                 .frame(width: CGFloat(ToolboxStyle.layout.sidebarWidth))
-            Divider()
+            ToolboxStyle.border.frame(width: 1)
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(ToolboxStyle.canvas)
@@ -35,7 +35,7 @@ struct ToolHubView: View {
         case .video:
             VStack(alignment: .leading, spacing: 0) {
                 PageHeader(section: .video).padding(Theme.pagePadding)
-                Divider()
+                ToolboxStyle.border.frame(width: 1)
                 hub.video.makeContentView()
             }
         case .replies:

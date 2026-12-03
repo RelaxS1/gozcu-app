@@ -25,6 +25,14 @@ if arguments.contains("--kart-yeri-sinama") {
     exit(code)
 }
 
+if let i = arguments.firstIndex(of: "--arac-kutusu-onizleme"), i + 1 < arguments.count {
+    let success = MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        return ToolboxPreview.write(arguments[i + 1])
+    }
+    exit(success ? 0 : 1)
+}
+
 if let i = arguments.firstIndex(of: "--payda-form-onizleme"), i + 1 < arguments.count {
     MainActor.assumeIsolated {
         _ = NSApplication.shared

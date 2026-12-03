@@ -4,6 +4,19 @@ import SwiftUI
 struct HubSidebar: View {
     @ObservedObject var hub: ToolHub
     @ObservedObject var permissions: GozcuPermissions
+    var body: some View {
+        ToolboxSidebar(selected: hub.section, open: { hub.section = $0 }, version: Updater.currentVersion) {
+            UpdateButton()
+            PermissionPrompts(permissions: permissions)
+        }
+    }
+}
+
+struct ToolboxSidebar<Status: View>: View {
+    let selected: HubSection
+    let open: (HubSection) -> Void
+    let version: String
+    @ViewBuilder var status: () -> Status
     @State private var hovered: HubSection?
 
     var body: some View {
@@ -16,8 +29,7 @@ struct HubSidebar: View {
                 }
             }
             .padding(.top, 36).padding(.bottom, 18).padding(.horizontal, 6)
-            UpdateButton()
-            PermissionPrompts(permissions: permissions)
+            status()
             Text("ARAÇLAR").font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(ToolboxStyle.secondary)
                 .padding(.horizontal, 10).padding(.bottom, 4)
@@ -26,7 +38,7 @@ struct HubSidebar: View {
                     ForEach(HubSection.navigation) { row($0) }
                 }
             }
-            Text("Sürüm \(Updater.currentVersion)").font(.system(size: 11))
+            Text("Sürüm \(version)").font(.system(size: 11))
                 .foregroundStyle(ToolboxStyle.secondary).padding(.horizontal, 10).padding(.top, 8)
         }
         .padding(.horizontal, 12)
@@ -36,8 +48,8 @@ struct HubSidebar: View {
     }
 
     private func row(_ section: HubSection) -> some View {
-        let selected = hub.section == section
-        return Button { hub.section = section } label: {
+        let selected = self.selected == section
+        return Button { open(section) } label: {
             HStack(spacing: 10) {
                 ToolboxIcon(section: section, size: 24)
                 Text(section.title).font(.system(size: 13)).foregroundStyle(ToolboxStyle.text)

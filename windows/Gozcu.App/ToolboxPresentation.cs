@@ -98,9 +98,9 @@ static class ToolboxPresentation
     static ControlTemplate CreateTemplate(string radius, bool strokeHover)
     {
         var hoverProperty = strokeHover ? "BorderBrush" : "Background";
-        return (ControlTemplate)XamlReader.Parse($$"""
+        return (ControlTemplate)XamlReader.Parse($$$"""
             <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Button">
-              <Border Name="Surface" CornerRadius="{{radius}}" Background="{TemplateBinding Background}"
+              <Border Name="Surface" CornerRadius="{{{radius}}}" Background="{TemplateBinding Background}"
                       BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
                       Padding="{TemplateBinding Padding}">
                 <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
@@ -108,10 +108,10 @@ static class ToolboxPresentation
               </Border>
               <ControlTemplate.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                  <Setter TargetName="Surface" Property="{{hoverProperty}}" Value="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" />
+                  <Setter TargetName="Surface" Property="{{{hoverProperty}}}" Value="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" />
                 </Trigger>
                 <Trigger Property="IsKeyboardFocused" Value="True">
-                  <Setter TargetName="Surface" Property="{{hoverProperty}}" Value="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" />
+                  <Setter TargetName="Surface" Property="{{{hoverProperty}}}" Value="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" />
                 </Trigger>
                 <Trigger Property="IsPressed" Value="True">
                   <Setter TargetName="Surface" Property="Opacity" Value="0.8" />

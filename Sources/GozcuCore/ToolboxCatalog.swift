@@ -18,7 +18,11 @@ public struct ToolboxCatalog: Decodable {
     public let tools: [Tool]
 
     public static let shared: ToolboxCatalog = {
-        guard let url = Bundle.module.url(forResource: "Toolbox", withExtension: "json") else {
+        // SwiftPM'in varsayılan yolu geliştirme ikilisi içindir. Dağıtılan .app
+        // paketi SwiftPM kaynaklarını Contents/Resources altında taşır.
+        let bundle = Bundle.main.url(forResource: "Gozcu_GozcuCore", withExtension: "bundle")
+            .flatMap(Bundle.init(url:)) ?? Bundle.module
+        guard let url = bundle.url(forResource: "Toolbox", withExtension: "json") else {
             preconditionFailure("Toolbox.json Gözcü paketinde bulunamadı.")
         }
         do {
