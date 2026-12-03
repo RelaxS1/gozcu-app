@@ -1,3 +1,5 @@
+using Gozcu.Core;
+
 namespace Gozcu.App;
 
 /// <summary>Ana pencerenin kabuktan istedikleri (önizlemede tepsisiz, kancasız bir yer tutucu kullanılır).</summary>

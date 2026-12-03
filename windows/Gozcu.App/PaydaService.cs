@@ -40,6 +40,7 @@ public sealed class PaydaService
     public sealed record ListEntry(PaydaListStatus Status, double? LastRecordMs, DateTime FetchedAt);
     readonly Dictionary<string, ListEntry> listEntries = new();
     readonly HashSet<string> listInFlight = new();
+    int projectRevision;
 
     /// <summary>
     /// Görünen satırların numaraları için eksik/eskimiş durumları arka planda getirir (en çok 4 aynı anda; Mac ile aynı).
@@ -51,26 +52,36 @@ public sealed class PaydaService
         var stale = phones.Select(PaydaPhone.Canonical).Where(key => key.Length > 0 && !listInFlight.Contains(key)
             && (!listEntries.TryGetValue(key, out var e) || DateTime.Now - e.FetchedAt > TimeSpan.FromMinutes(2))).Distinct()
             .Take(Math.Max(0, 4 - listInFlight.Count)).ToList();
+        var revision = projectRevision;
+        var client = Client;
+        var threshold = RiskThreshold;
         foreach (var key in stale)
         {
             listInFlight.Add(key);
-            var threshold = RiskThreshold;
-            _ = Task.Run(async () =>
-            {
-                PaydaCustomer? card = null;
-                var ok = true;
-                try { card = await Client.CustomerAsync(pid, key); } catch { ok = false; }
-                ui.BeginInvoke(() =>
-                {
-                    listInFlight.Remove(key);
-                    if (!ok) return;
-                    var status = card?.Status(threshold) ?? PaydaListStatus.Classify(false, 0, 0, [], false, false, threshold);
-                    var last = card is null ? (double?)null : card.Purchases.Select(p => p.AtMs).Concat(card.Touches.Select(t => t.AtMs)).DefaultIfEmpty().Max();
-                    listEntries[key] = new ListEntry(status, last is 0 ? null : last, DateTime.Now);
-                    ListChanged?.Invoke();
-                });
-            });
+            _ = RefreshListStatus(client, pid, key, threshold, revision);
         }
+    }
+
+    async Task RefreshListStatus(PaydaClient client, string pid, string key, int threshold, int revision)
+    {
+        PaydaCustomer? card = null;
+        var ok = true;
+        try { card = await client.CustomerAsync(pid, key).ConfigureAwait(false); }
+        catch { ok = false; }
+        if (ui.HasShutdownStarted) return;
+        await ui.InvokeAsync(() =>
+        {
+            if (projectRevision != revision) return;
+            listInFlight.Remove(key);
+            if (!ok) return;
+            var status = card?.Status(threshold) ?? PaydaListStatus.Classify(false, 0, 0, [], false, false, threshold);
+            var last = card is null ? (double?)null : card.Purchases.Select(p => p.AtMs).Concat(card.Touches.Select(t => t.AtMs)).DefaultIfEmpty().Max();
+            listEntries[key] = new ListEntry(status, last is 0 ? null : last, DateTime.Now);
+            if (listEntries.Count > 512)
+                foreach (var expired in listEntries.OrderBy(e => e.Value.FetchedAt).Take(64).Select(e => e.Key).ToArray())
+                    listEntries.Remove(expired);
+            ListChanged?.Invoke();
+        });
     }
 
     public ListEntry? ListEntryFor(string phone) => listEntries.TryGetValue(PaydaPhone.Canonical(phone), out var e) ? e : null;
@@ -183,6 +194,7 @@ public sealed class PaydaService
     public async Task SelectProjectAsync(string pid)
     {
         Settings.ProjectId = pid;
+        Config = null;
         Save();
         ResetProjectData();
         await LoadConfigAsync();
@@ -205,6 +217,10 @@ public sealed class PaydaService
 
     void ResetProjectData()
     {
+        projectRevision++;
+        listInFlight.Clear();
+        listEntries.Clear();
+        ListChanged?.Invoke();
         cache.Clear();
         Snippets = [];
         Suggestions = [];
