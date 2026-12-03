@@ -33,7 +33,7 @@ public sealed record ChatIdentity(string ProcessName, string AppName, string Win
 }
 
 /// <summary>Sohbet listesinde ekranda görünen bir satır (ekran pikseli).</summary>
-public sealed record ChatListRow(string Phone, Rect Frame, string? Time);
+public sealed record ChatListRow(string Phone, Rect Frame, string? Time, double? TitleRight = null);
 
 /// <summary>
 /// Sohbet uygulamasının UI Automation ağacından YALNIZ başlık şeridindeki numarayı ve listedeki satır numaralarını okur
@@ -448,13 +448,18 @@ public static class ChatReader
             if (rowIndex < 0) { y += 24 * scale; continue; }
             var row = chain[rowIndex];
             string? phone = null, time = null;
+            // Satır başlığının (numara metninin) sağ kenarı: etiket numaranın ÜSTÜNE değil hemen sağına konsun.
+            double? titleRight = null;
+            for (var i = 0; i < rowIndex; i++)
+                if (chain[i].Type == ControlType.Text && chain[i].Frame.Width > 0 && chain[i].Frame.Bottom <= row.Frame.Y + row.Frame.Height * 0.6)
+                { titleRight = chain[i].Frame.Right; break; }
             // Dıştan içe: satırın (ve hücrenin) içerikten oluşan adı; o da yoksa noktadaki metin (satır başlığı).
             for (var i = rowIndex; i >= 0 && phone is null; i--)
             {
                 if (RowLike(chain[i])) (phone, time) = RowFromName(chain[i].Text);
                 else if (chain[i].Type == ControlType.Text) phone = PaydaPhone.Detect(ChatHeader.Subject(chain[i].Text));
             }
-            if (phone is not null && seen.Add($"{phone}|{(int)row.Frame.Y}")) rows.Add(new ChatListRow(phone, row.Frame, time));
+            if (phone is not null && seen.Add($"{phone}|{(int)row.Frame.Y}")) rows.Add(new ChatListRow(phone, row.Frame, time, titleRight));
             y = Math.Max(y + 24 * scale, row.Frame.Bottom + 6 * scale);
         }
         return rows;

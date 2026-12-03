@@ -143,10 +143,21 @@ public sealed class ListOverlay : Window
             var label = Pill(entry.Status.Label, color, new Thickness(7, 1, 7, 2));
             label.Margin = new Thickness(pills.Children.Count > 0 ? 3 : 0, 0, 0, 0);
             pills.Children.Add(label);
-            var slot = new Grid { Width = w * 0.40, Children = { pills } };
-            Canvas.SetLeft(slot, x + w * 0.41);
-            Canvas.SetTop(slot, y + 12);
-            canvas.Children.Add(slot);
+            if (row.TitleRight is { } titleRight)
+            {
+                // Numara metninin hemen sağı (Mac'teki gibi numara ile saat arasında; numaranın üstüne binmez).
+                pills.HorizontalAlignment = HorizontalAlignment.Left;
+                Canvas.SetLeft(pills, (titleRight - window.X) / scale + 6);
+                Canvas.SetTop(pills, y + 12);
+                canvas.Children.Add(pills);
+            }
+            else
+            {
+                var slot = new Grid { Width = w * 0.40, Children = { pills } };
+                Canvas.SetLeft(slot, x + w * 0.41);
+                Canvas.SetTop(slot, y + 12);
+                canvas.Children.Add(slot);
+            }
         }
         BadgeCount = badges.Count;
     }
