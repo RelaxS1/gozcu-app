@@ -192,7 +192,7 @@ public sealed partial class MainWindow : Window
         page.Children.Add(Section("İzinler", "Windows'ta Mac'teki gibi Erişilebilirlik ya da Ekran Kaydı izni gerekmez: Gözcü sohbeti Windows'un erişilebilirlik arabirimiyle izinsiz okur. Tam çalışması için gerekenler:"));
         foreach (var need in Requirements.All())
         {
-            var mark = Ui.Text(need.Ok ? "✓" : "!", 15, FontWeights.Bold, need.Ok ? Ui.Green : Ui.Red);
+            var mark = Ui.Text(need.Ok ? "✓" : need.RequiredAtLaunch ? "!" : "•", 15, FontWeights.Bold, need.Ok ? Ui.Green : need.RequiredAtLaunch ? Ui.Red : Ui.Secondary);
             mark.Width = 22;
             var info = Ui.Column(1, Ui.Text(need.Title, 13.5, FontWeights.SemiBold), Ui.Caption(need.Purpose, wrap: true));
             var row = new DockPanel();

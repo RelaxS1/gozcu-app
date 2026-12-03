@@ -78,6 +78,7 @@ sealed class StartupGate : Window
         releaseStatus.Text = "Sürüm denetleniyor…";
         updateError.Text = "";
         RenderActions();
+        _ = PresentIfSlowAsync(token);
         try
         {
             // Pahalı süreç taraması WPF'i bekletmez ve sürüm isteğiyle aynı anda çalışır.
@@ -86,7 +87,7 @@ sealed class StartupGate : Window
             await Task.WhenAll(version, permissions);
             token.ThrowIfCancellationRequested();
 
-            var requirements = await permissions;
+            var requirements = (await permissions).Where(r => r.RequiredAtLaunch).ToArray();
             if (updater.VersionVerified && updater.Available is null && requirements.All(r => r.Ok))
             {
                 finished = true;
@@ -115,6 +116,16 @@ sealed class StartupGate : Window
         }
     }
 
+    async Task PresentIfSlowAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(650), token);
+            if (checking && !finished && !IsVisible) Present();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
     void RenderPermissions(IEnumerable<Requirement> requirements)
     {
         permissionRows.Children.Clear();
@@ -139,11 +150,6 @@ sealed class StartupGate : Window
             Log.Write("açılış izni: " + error.GetType().Name);
             updateError.Text = "Ayar açılamadı. Windows Ayarları’ndan düzenleyip yeniden denetle.";
             return;
-        }
-        if (requirement.Key == "baslangic")
-        {
-            recheckOnReturn = false;
-            _ = VerifyAsync();
         }
     }
 

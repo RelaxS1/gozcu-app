@@ -5,13 +5,11 @@ using Microsoft.Win32;
 namespace Gozcu.App;
 
 /// <summary>Gözcü'nün tam çalışması için gereken bir izin/ayar ve düzeltme düğmesi.</summary>
-public sealed record Requirement(string Key, string Title, string Purpose, bool Ok, string FixLabel, Action Fix);
+public sealed record Requirement(string Key, string Title, string Purpose, bool Ok, string FixLabel, Action Fix, bool RequiredAtLaunch = true);
 
 /// <summary>
-/// Mac'teki "İzinler" bölümünün Windows karşılığı. Windows'ta Mac'teki gibi Erişilebilirlik / Ekran Kaydı izni GEREKMEZ
-/// (sohbet okuma UI Automation ile izinsiz çalışır); gerçekten gerekenler: bildirimlerin açık olması, Windows açılınca
-/// başlaması ve sohbet uygulamasının Gözcü'den yüksek yetkiyle (yönetici) çalışmaması — Windows yönetici penceresini
-/// normal programların okumasına izin vermez. Eksik olan, Güncelle düğmesinin olduğu yerde uyarı olarak görünür (sahip).
+/// Gözcü’nün Windows bildirim ayarını ve sohbet okuma yetkisini denetler.
+/// Oturum açılışında başlatma, kullanıcının isteğe bağlı tercihidir.
 /// </summary>
 public static class Requirements
 {
@@ -27,8 +25,8 @@ public static class Requirements
         {
             new("bildirim", "Bildirimler", "Hatırlatma, gün sonu ve güncelleme uyarıları için Windows bildirimleri açık olmalı.",
                 NotificationsEnabled(), "Bildirim ayarlarını aç", () => Open("ms-settings:notifications")),
-            new("baslangic", "Windows açılınca başlat", "Gözcü kapalıyken müşteri kartı ve liste işaretleri çalışmaz.",
-                SafeAutostart(), "Açılışta başlat", () => { try { Autostart.Set(true); } catch { } }),
+            new("baslangic", "Windows açılınca başlat", "İsteğe bağlı. Müşteri kartını ve araçları oturum açılır açılmaz hazır eder.",
+                SafeAutostart(), "Açılışta başlat", () => Autostart.Set(true), RequiredAtLaunch: false),
             new("yetki", elevated is null ? "Yönetici yetkisi çakışması algılanmadı" : $"{elevated} yönetici olarak çalışıyor",
                 "Sohbet uygulamasını normal yetkiyle açabilirsin. Yönetici yetkisiyle açık kalması gerekiyorsa Gözcü’yü aynı yetkiyle yeniden aç.",
                 elevated is null, "Gözcü'yü yönetici olarak yeniden aç", RestartElevated),
@@ -37,7 +35,7 @@ public static class Requirements
         return list;
     }
 
-    public static List<Requirement> Missing(bool fresh = false) => All(fresh).Where(r => !r.Ok).ToList();
+    public static List<Requirement> Missing(bool fresh = false) => All(fresh).Where(r => r.RequiredAtLaunch && !r.Ok).ToList();
 
     public static void Invalidate() => Volatile.Write(ref cached, null);
 
