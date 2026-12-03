@@ -132,6 +132,7 @@ public static partial class SelfTest
         // 6a) Ekran Çeviri aracı: gerçek GitHub sürümü indirilir, SHA-256 doğrulanır, başlatılır, kapatılır
         await EkranCeviriTest(r, dir);
 
+        await AccessTest(r, dir);
         // 6b) WhatsApp Web kopyası (Edge, gerçek Chromium erişilebilirliği): başlık numarası, kayıtlı kişi, liste satırları ve işaretleri
         RowNameTest(r);
         await WebChatTest(r, dir);
