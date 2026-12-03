@@ -130,6 +130,7 @@ public static class SelfTest
         await PlacementTest(r);
 
         // 6b) WhatsApp Web kopyası (Edge, gerçek Chromium erişilebilirliği): başlık numarası, kayıtlı kişi, liste satırları ve işaretleri
+        RowNameTest(r);
         await WebChatTest(r, dir);
 
         // 7) Ekranlar: ağsız örnek veriyle çizilir (PNG) ve masaüstü görüntüsü
@@ -196,6 +197,25 @@ public static class SelfTest
     /// 3) sohbet listesinin satırları (numara + saat/gün; adlı satır atlanır),
     /// 4) liste işaretleri katmanı satırların üstüne çizilir (ekran görüntüsü: liste-isaretleri.png).
     /// </summary>
+    /// <summary>Sohbet satırının adından numara ve saat: saat/tarih numaraya EKLENMEZ (eski hata: "…13" yerine "…14").</summary>
+    static void RowNameTest(Report r)
+    {
+        var cases = new (string Name, string? Phone, string? Time)[]
+        {
+            ("\u202A+41 79 666 40 13\u202C 14:02 oke", "+41796664013", "14:02"),
+            ("+41 79 666 40 13 14:02 oke", "+41796664013", "14:02"),
+            ("+41 79 256 53 46 12.11.2026 Bu mesaj silindi", "+41792565346", "12.11.2026"),
+            ("+90 505 995 58 41 dün Fotoğraf", "+905059955841", "dün"),
+            ("\u202A+41 78 679 98 01\u202C 09:15 Wie gehts babe", "+41786799801", "09:15"),
+            ("Anna Müller Perşembe Trinkgeld", null, null),
+        };
+        var wrong = cases.Where(c => ChatReader.RowFromName(c.Name) != (c.Phone, c.Time))
+            .Select(c => $"{c.Name.Replace("\u202A", "").Replace("\u202C", "")} → {ChatReader.RowFromName(c.Name)}").ToList();
+        r.Check(wrong.Count == 0, "liste satırı adından numara ve saat doğru ayrılır (saat numaraya eklenmez)", string.Join(" | ", wrong));
+        r.Check(ChatReader.LeadingPhone("+41 79 841 79 53 çevrimiçi") == "+41798417953" && ChatReader.WithoutStatus("Anna Müller son görülme bugün 14:02") == "Anna Müller",
+            "başlık düğmesinin adından numara / kişi adı");
+    }
+
     static async Task WebChatTest(Report r, string dir)
     {
         var edge = new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) }
@@ -271,11 +291,20 @@ public static class SelfTest
                 unsaved = await ReadUntil(hwnd, h => h.Phone is not null);
             }
             r.Check(Canon(unsaved.Phone) == Canon("+41 79 841 79 53"), "başlıktaki numara okundu (mesajdaki başka numara değil)", ChatReader.LastTrace);
+            // Hız (sahip: "Mac'teki performansta çalışmalı"): ağaç taranmadan, birkaç noktadan.
+            var watch = Stopwatch.StartNew();
+            for (var i = 0; i < 5; i++) await Task.Run(() => ChatReader.ReadHeader(hwnd));
+            var headerMs = watch.ElapsedMilliseconds / 5;
+            r.Check(headerMs < 250 && ChatReader.LastTrace.Contains("hızlı yol"), "başlık hızlı okunuyor (tam tarama yok)", $"ortalama {headerMs} ms · {ChatReader.LastTrace}");
 
             // 3) Liste satırları
             (Rect Window, List<ChatListRow> Rows)? list = null;
             for (var i = 0; i < 20 && (list?.Rows.Count ?? 0) < 5; i++) { list = await Task.Run(() => ChatReader.ListRows(hwnd)); await Task.Delay(200); }
             var rows = list?.Rows ?? [];
+            var listWatch = Stopwatch.StartNew();
+            for (var i = 0; i < 3; i++) await Task.Run(() => ChatReader.ListRows(hwnd));
+            var listMs = listWatch.ElapsedMilliseconds / 3;
+            r.Check(listMs < 700 && ChatReader.LastListTrace.Contains("hızlı yol"), "liste hızlı okunuyor (tam tarama yok)", $"ortalama {listMs} ms · {ChatReader.LastListTrace}");
             var expected = new[] { "+41 78 907 03 82", "+41 79 666 40 13", "+90 505 995 58 41", "+41 79 256 53 46", "+41 78 679 98 01" }.Select(Canon).ToList();
             r.Check(rows.Select(x => Canon(x.Phone)).SequenceEqual(expected), "sohbet listesi: 5 numaralı satır sırasıyla (adlı satır atlandı)",
                 string.Join(", ", rows.Select(x => $"…{x.Phone[^2..]} {x.Time} {(int)x.Frame.Height}px")) + " · " + ChatReader.LastListTrace);

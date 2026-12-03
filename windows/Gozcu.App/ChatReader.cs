@@ -130,6 +130,8 @@ public static class ChatReader
         return result;
     }
 
+    static readonly Dictionary<IntPtr, (DateTime At, (string? Phone, string? Name) Result)> slowHeader = new();
+
     static (string? Phone, string? Name) ReadHeaderCore(IntPtr hwnd, StringBuilder trace)
     {
         var root = AutomationElement.FromHandle(hwnd);
@@ -137,6 +139,110 @@ public static class ChatReader
         if (window.IsEmpty || window.Width < 200) { trace.Append("pencere küçük "); return (null, null); }
         var scale = Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0);
         var active = ActiveDocument(root, window);
+        if (active is not null)
+        {
+            // HIZLI YOL (Mac'teki isabet testi gibi): ağacı taramadan başlıktaki birkaç noktaya "burada ne var" diye sorulur.
+            var page = active.Current.BoundingRectangle;
+            var fast = FastHeader(page, scale, trace);
+            if (fast.Phone is not null || fast.Name is not null) return fast;
+        }
+        // Yavaş yol (tam ağaç taraması) en çok 3 sn'de bir: kart her okumada beklemesin.
+        lock (slowHeader)
+            if (slowHeader.TryGetValue(hwnd, out var recent) && DateTime.Now - recent.At < TimeSpan.FromSeconds(3)) { trace.Append("(son tam tarama) "); return recent.Result; }
+        var slow = SlowHeader(root, window, scale, active, trace);
+        lock (slowHeader) slowHeader[hwnd] = (DateTime.Now, slow);
+        return slow;
+    }
+
+    static readonly CacheRequest PointCache = MakePointCache();
+
+    static CacheRequest MakePointCache()
+    {
+        var cache = new CacheRequest { TreeScope = TreeScope.Element };
+        cache.Add(AutomationElement.NameProperty);
+        cache.Add(AutomationElement.BoundingRectangleProperty);
+        cache.Add(AutomationElement.ControlTypeProperty);
+        cache.Add(AutomationElement.ProcessIdProperty);
+        return cache;
+    }
+
+    /// <summary>
+    /// Noktadaki öğe ve en çok <paramref name="levels"/> atası (ad, çerçeve, tür). Gözcü'nün kendi penceresi (kart) o noktayı
+    /// örtüyorsa boş döner — kartın yazıları sohbet sanılmasın.
+    /// </summary>
+    static List<(Rect Frame, string Text, ControlType Type)> Chain(Point point, int levels)
+    {
+        var chain = new List<(Rect, string, ControlType)>();
+        var own = Environment.ProcessId;
+        try
+        {
+            AutomationElement? node;
+            using (PointCache.Activate()) node = AutomationElement.FromPoint(point);
+            var walker = TreeWalker.ControlViewWalker;
+            for (var i = 0; i <= levels && node is not null; i++)
+            {
+                int pid; Rect frame; string name; ControlType type;
+                try
+                {
+                    pid = (int)node.GetCachedPropertyValue(AutomationElement.ProcessIdProperty);
+                    frame = (Rect)node.GetCachedPropertyValue(AutomationElement.BoundingRectangleProperty);
+                    name = node.Cached.Name ?? "";
+                    type = node.Cached.ControlType;
+                }
+                catch
+                {
+                    pid = node.Current.ProcessId; frame = node.Current.BoundingRectangle; name = node.Current.Name ?? ""; type = node.Current.ControlType;
+                }
+                if (pid == own) return [];
+                chain.Add((frame, name, type));
+                node = walker.GetParent(node, PointCache);
+            }
+        }
+        catch { }
+        return chain;
+    }
+
+    /// <summary>
+    /// Başlığı yalnız birkaç noktadan okur: sohbet sütununun sol kenarı yazı kutusundan (sayfanın altı) bulunur; başlıkta
+    /// kişi adı/numarası avatarın hemen sağındadır. Numara tek başına metinse ya da başlık düğmesinin adının başındaysa alınır.
+    /// </summary>
+    static (string? Phone, string? Name) FastHeader(Rect page, double scale, StringBuilder trace)
+    {
+        double? paneLeft = null;
+        foreach (var fx in new[] { 0.75, 0.6, 0.9 })
+        {
+            foreach (var (frame, _, type) in Chain(new Point(page.X + page.Width * fx, page.Bottom - 31 * scale), 3))
+                if (type == ControlType.Edit && frame.Width > 80 * scale) { paneLeft = frame.X - 105 * scale; break; }
+            if (paneLeft is not null) break;
+        }
+        var left = paneLeft ?? page.X + page.Width * 0.36;
+        trace.Append($"hızlı yol · yazı kutusu {(paneLeft is null ? "yok" : "var")} · ");
+        string? name = null;
+        var asked = 0;
+        foreach (var dy in new[] { 22.0, 32.0 })
+            foreach (var dx in new[] { 80.0, 105.0, 135.0, 175.0, 230.0 })
+            {
+                var point = new Point(left + dx * scale, page.Y + dy * scale);
+                if (point.X >= page.Right - 8) continue;
+                asked++;
+                foreach (var (frame, text, type) in Chain(point, 4))
+                {
+                    // Başlık şeridinin dışına taşan (sohbet bölmesi, sayfa) ataya gelince dur.
+                    if (frame.Height > 90 * scale) break;
+                    if (text.Length == 0) continue;
+                    var subject = ChatHeader.Subject(text);
+                    var phone = PaydaPhone.Detect(subject) ?? (type == ControlType.Text ? null : LeadingPhone(subject));
+                    if (phone is not null) { trace.Append($"{asked}. noktada numara ({TypeName(type)}) "); return (phone, null); }
+                    if (name is null && type == ControlType.Text && LooksLikeName(subject)) name = subject;
+                    if (name is null && type == ControlType.Button && frame.Width > 120 * scale && LooksLikeName(WithoutStatus(subject))) name = WithoutStatus(subject);
+                }
+            }
+        trace.Append($"{asked} nokta, numara yok{(name is null ? "" : ", ad var")} ");
+        return (null, name);
+    }
+
+    static (string? Phone, string? Name) SlowHeader(AutomationElement root, Rect window, double scale, AutomationElement? active, StringBuilder trace)
+    {
         Rect band;
         if (active is { } doc)
         {
@@ -292,6 +398,8 @@ public static class ChatReader
     /// son mesaj saati/günü. Mesaj önizlemesi okunmaz. Liste: sayfanın sol %45'indeki en uzun tablo; bulunamazsa sol
     /// taraftaki satır biçimli öğeler (satır yüksekliğinde veri/liste öğeleri).
     /// </summary>
+    static readonly Dictionary<IntPtr, DateTime> slowList = new();
+
     public static (Rect Window, List<ChatListRow> Rows)? ListRows(IntPtr hwnd)
     {
         var root = AutomationElement.FromHandle(hwnd);
@@ -299,6 +407,90 @@ public static class ChatReader
         if (window.IsEmpty || window.Width < 300) return null;
         var scale = Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0);
         var active = ActiveDocument(root, window);
+        if (active is not null)
+        {
+            // HIZLI YOL: listenin sütununda yukarıdan aşağı, her satıra TEK nokta sorulur (ağaç taranmaz).
+            var fast = FastListRows(active.Current.BoundingRectangle, window, scale);
+            if (fast.Count > 0) { LastListTrace = $"hızlı yol · {fast.Count} numaralı satır"; return (window, fast); }
+        }
+        lock (slowList)
+        {
+            if (slowList.TryGetValue(hwnd, out var at) && DateTime.Now - at < TimeSpan.FromSeconds(5)) return (window, []);
+            slowList[hwnd] = DateTime.Now;
+        }
+        return SlowListRows(root, window, scale, active);
+    }
+
+    static List<ChatListRow> FastListRows(Rect page, Rect window, double scale)
+    {
+        var rows = new List<ChatListRow>();
+        var seen = new HashSet<string>();
+        // Satır başlığı (numara) avatarın sağında: sol menü + avatar ≈ 150–190 px; liste sütunu sayfanın en çok %40'ı.
+        var x = Math.Min(page.X + 175 * scale, page.X + page.Width * 0.3);
+        var y = page.Y + 96 * scale;
+        var guard = 0;
+        while (y < page.Bottom - 10 * scale && rows.Count < 30 && guard++ < 80)
+        {
+            var chain = Chain(new Point(x, y), 10);
+            bool RowLike((Rect Frame, string Text, ControlType Type) c) =>
+                (c.Type == ControlType.DataItem || c.Type == ControlType.ListItem || c.Type == ControlType.TreeItem)
+                && c.Frame.Height >= 40 * scale && c.Frame.Height <= 130 * scale && c.Frame.Width > 150 * scale;
+            var rowIndex = chain.FindLastIndex(c => RowLike(c));
+            if (rowIndex < 0) { y += 24 * scale; continue; }
+            var row = chain[rowIndex];
+            string? phone = null, time = null;
+            // Dıştan içe: satırın (ve hücrenin) içerikten oluşan adı; o da yoksa noktadaki metin (satır başlığı).
+            for (var i = rowIndex; i >= 0 && phone is null; i--)
+            {
+                if (RowLike(chain[i])) (phone, time) = RowFromName(chain[i].Text);
+                else if (chain[i].Type == ControlType.Text) phone = PaydaPhone.Detect(ChatHeader.Subject(chain[i].Text));
+            }
+            if (phone is not null && seen.Add($"{phone}|{(int)row.Frame.Y}")) rows.Add(new ChatListRow(phone, row.Frame, time));
+            y = Math.Max(y + 24 * scale, row.Frame.Bottom + 6 * scale);
+        }
+        return rows;
+    }
+
+    static readonly Regex TimeTokens = new(@"\d{1,2}[:.]\d{2}(?:[:.]\d{2,4})?|\d{1,2}/\d{1,2}/\d{2,4}");
+    static readonly Regex LeadingGroup = new(@"^\s*(\+?\d[\d \u00A0().\-]{6,20}\d)");
+
+    /// <summary>
+    /// Sohbet satırının adından numara ve saat/gün ("‪+41 79 666 40 13‬ 14:02 oke" → +41796664013, "14:02"). WhatsApp numarayı
+    /// yön işaretleri (U+202A…U+202C) arasına koyar; yoksa saat/tarih numaraya EKLENMESİN diye önce onlar ayrılır.
+    /// Önizleme metni kullanılmaz.
+    /// </summary>
+    public static (string? Phone, string? Time) RowFromName(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return (null, null);
+        string? phone = null;
+        string rest;
+        var lre = raw.IndexOf('\u202A');
+        var pdf = lre >= 0 ? raw.IndexOf('\u202C', lre + 1) : -1;
+        if (lre >= 0 && lre < 4 && pdf > lre)
+        {
+            phone = PaydaPhone.Detect(raw[(lre + 1)..pdf]);
+            rest = ChatHeader.Subject(raw[(pdf + 1)..]);
+        }
+        else rest = "";
+        if (phone is null)
+        {
+            var cleaned = new string(raw.Where(c => !"\u200E\u200F\u202A\u202B\u202C\u2066\u2067\u2068\u2069".Contains(c)).ToArray());
+            var masked = TimeTokens.Replace(cleaned, m => new string('|', m.Length));
+            var match = LeadingGroup.Match(masked);
+            if (match.Success && PaydaPhone.Detect(match.Groups[1].Value) is { } found)
+            {
+                phone = found;
+                rest = cleaned[(match.Groups[1].Index + match.Groups[1].Length)..];
+            }
+        }
+        if (phone is null) return (null, null);
+        var first = rest.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        var time = first is not null && (Clock.IsMatch(first) || TimeTokens.IsMatch(first) && first.Length <= 10 || Day.IsMatch(first)) ? first : null;
+        return (phone, time);
+    }
+
+    static (Rect Window, List<ChatListRow> Rows)? SlowListRows(AutomationElement root, Rect window, double scale, AutomationElement? active)
+    {
         var scope = active ?? root;
         var page = scope.Current.BoundingRectangle;
         var trace = new StringBuilder(active is null ? "görünüm yok · " : "görünüm var · ");
@@ -357,8 +549,8 @@ public static class ChatReader
                 if (time is null && Clock.IsMatch(subject)) time = subject;
                 else if (time is null && subject.Length <= 12 && Day.IsMatch(subject) && t.Frame.X > f.X + f.Width * 0.7) time = subject;
             }
-            // Satırın içindekiler ayrı öğe değilse: satır adının başındaki numara.
-            phone ??= LeadingPhone(ChatHeader.Subject(rowName));
+            // Satırın içindekiler ayrı öğe değilse: satır adındaki numara (saat numaraya eklenmez).
+            if (phone is null) { var parsed = RowFromName(rowName); phone = parsed.Phone; time ??= parsed.Time; }
             if (phone is not null && seen.Add($"{phone}|{(int)f.Y}")) rows.Add(new ChatListRow(phone, f, time));
         }
         trace.Append($"numaralı {rows.Count}");
@@ -367,4 +559,32 @@ public static class ChatReader
     }
 
     static string Mask(string? phone) => phone is null ? "yok" : phone.Length <= 2 ? "…" : "…" + phone[^2..];
+}
+
+/// <summary>
+/// Okuyucuları HEMEN uyandıran sinyal (Mac'teki "uygulama etkinleşti" bildiriminin karşılığı): ön pencere ya da klavye odağı
+/// değişince (sohbete tıklama, hesap değiştirme) başlık ve liste o an okunur; arada kısa aralıklı yoklama sürer.
+/// </summary>
+public static class ChatSignals
+{
+    public static readonly AutoResetEvent Header = new(false);
+    public static readonly AutoResetEvent List = new(false);
+    static Native.WinEventProc? proc;
+    static IntPtr foregroundHook, focusHook;
+
+    /// <summary>Arayüz iş parçacığından (ileti döngüsü olan) bir kez çağrılır.</summary>
+    public static void Install()
+    {
+        if (proc is not null) return;
+        proc = (_, _, hwnd, _, _, _, _) => { Header.Set(); List.Set(); };
+        foregroundHook = Native.SetWinEventHook(Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, proc, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
+        focusHook = Native.SetWinEventHook(Native.EVENT_OBJECT_FOCUS, Native.EVENT_OBJECT_FOCUS, IntPtr.Zero, proc, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
+    }
+
+    public static void Uninstall()
+    {
+        if (foregroundHook != IntPtr.Zero) Native.UnhookWinEvent(foregroundHook);
+        if (focusHook != IntPtr.Zero) Native.UnhookWinEvent(focusHook);
+        foregroundHook = focusHook = IntPtr.Zero;
+    }
 }

@@ -87,6 +87,7 @@ public sealed class Shell : IDisposable, IShellHost
 
         CreateTray();
         Service.Start();
+        ChatSignals.Install();
         overlay = new ListOverlay(Service, () => Settings.ShowListBadges);
         overlay.Start();
         StartWatcher();
@@ -224,7 +225,8 @@ public sealed class Shell : IDisposable, IShellHost
                     }
                 }
                 catch (Exception e) { Log.Write("izleyici: " + e.GetType().Name); }
-                Thread.Sleep(1000);
+                // Odak/ön pencere değişince hemen; değilse 300 ms'de bir (eskiden 1 sn — kart geç güncelleniyordu).
+                ChatSignals.Header.WaitOne(300);
             }
         }) { IsBackground = true, Name = "Gözcü sohbet izleyici" };
         watcher.SetApartmentState(ApartmentState.MTA);
@@ -299,6 +301,7 @@ public sealed class Shell : IDisposable, IShellHost
     {
         stopping = true;
         overlay.Stop();
+        ChatSignals.Uninstall();
         updateTimer?.Stop();
         sentences.Dispose();
         Service.Stop();
