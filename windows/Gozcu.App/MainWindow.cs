@@ -188,6 +188,7 @@ public sealed class MainWindow : Window
             card.Padding = new Thickness(14);
             card.MinHeight = 132;
             card.HorizontalAlignment = HorizontalAlignment.Stretch;
+            card.VerticalAlignment = VerticalAlignment.Stretch;
             card.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             card.VerticalContentAlignment = VerticalAlignment.Top;
             card.Background = Brushes.Transparent;
