@@ -76,7 +76,6 @@ final class StartupGate: NSObject, ObservableObject, NSWindowDelegate {
         guard case .current = verification, permissions.missing.isEmpty, let onReady else { return }
         self.onReady = nil
         stop()
-        NSApp.setActivationPolicy(.accessory)
         onReady()
     }
 
@@ -84,7 +83,7 @@ final class StartupGate: NSObject, ObservableObject, NSWindowDelegate {
         guard onReady != nil else { return }
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 420),
-                                  styleMask: [.titled, .closable, .miniaturizable],
+                                  styleMask: [.titled, .closable],
                                   backing: .buffered, defer: false)
             window.title = "Gözcü"
             window.isReleasedWhenClosed = false
@@ -93,7 +92,6 @@ final class StartupGate: NSObject, ObservableObject, NSWindowDelegate {
             window.center()
             self.window = window
         }
-        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
