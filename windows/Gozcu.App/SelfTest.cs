@@ -308,11 +308,17 @@ public static partial class SelfTest
             (Rect Window, List<ChatListRow> Rows)? list = null;
             for (var i = 0; i < 20 && (list?.Rows.Count ?? 0) < 5; i++) { list = await Task.Run(() => ChatReader.ListRows(hwnd)); await Task.Delay(200); }
             var rows = list?.Rows ?? [];
-            var listWatch = Stopwatch.StartNew();
-            for (var i = 0; i < 3; i++) await Task.Run(() => ChatReader.ListRows(hwnd));
-            var listMs = listWatch.ElapsedMilliseconds / 3;
-            r.Check(listMs < 700 && ChatReader.LastListTrace.Contains("hızlı yol"), "liste hızlı okunuyor (tam tarama yok)", $"ortalama {listMs} ms · {ChatReader.LastListTrace}");
             var expected = new[] { "+41 78 907 03 82", "+41 79 666 40 13", "+90 505 995 58 41", "+41 79 256 53 46", "+41 78 679 98 01" }.Select(Canon).ToList();
+            var listWatch = Stopwatch.StartNew();
+            var complete = true;
+            for (var i = 0; i < 3; i++)
+            {
+                var repeated = await Task.Run(() => ChatReader.ListRows(hwnd));
+                complete &= repeated is { } read && read.Rows.Select(x => Canon(x.Phone)).SequenceEqual(expected);
+            }
+            var listMs = listWatch.ElapsedMilliseconds / 3;
+            r.Check(listMs < 700, "görünen sohbet listesi 700 ms altında okunuyor", $"ortalama {listMs} ms · {ChatReader.LastListTrace}");
+            r.Check(complete, "ardışık liste okumalarında numaralı satırlar kaybolmuyor", ChatReader.LastListTrace);
             r.Check(rows.Select(x => Canon(x.Phone)).SequenceEqual(expected), "sohbet listesi: 5 numaralı satır sırasıyla (adlı satır atlandı)",
                 string.Join(", ", rows.Select(x => $"…{x.Phone[^2..]} {x.Time} {(int)x.Frame.Height}px")) + " · " + ChatReader.LastListTrace);
             r.Check(rows.Count == 5 && rows[1].Time == "14:02" && rows[2].Time == "dün" && rows[0].Time == "Cuma", "satırların saat/gün bilgisi okundu",

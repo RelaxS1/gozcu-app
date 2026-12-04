@@ -424,8 +424,6 @@ public static class ChatReader
     /// son mesaj saati/günü. Mesaj önizlemesi okunmaz. Liste: sayfanın sol %45'indeki en uzun tablo; bulunamazsa sol
     /// taraftaki satır biçimli öğeler (satır yüksekliğinde veri/liste öğeleri).
     /// </summary>
-    static readonly Dictionary<IntPtr, DateTime> slowList = new();
-
     public static (Rect Window, List<ChatListRow> Rows)? ListRows(IntPtr hwnd)
     {
         var root = AutomationElement.FromHandle(hwnd);
@@ -433,21 +431,10 @@ public static class ChatReader
         if (window.IsEmpty || window.Width < 300) return null;
         var scale = Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0);
         var active = ActiveDocument(root, window);
-        if (active is not null)
-        {
-            // HIZLI YOL: listenin sütununda yukarıdan aşağı, her satıra TEK nokta sorulur (ağaç taranmaz).
-            var fast = FastListRows(active.Cached.BoundingRectangle, window, scale);
-            if (fast.Count > 0) { LastListTrace = $"hızlı yol · {fast.Count} numaralı satır"; return (window, fast); }
-        }
-        lock (slowList)
-        {
-            if (slowList.TryGetValue(hwnd, out var at) && DateTime.Now - at < TimeSpan.FromSeconds(5)) return (window, []);
-            slowList[hwnd] = DateTime.Now;
-        }
-        return SlowListRows(root, window, scale, active);
+        return ReadListRows(root, window, scale, active);
     }
 
-    static List<ChatListRow> FastListRows(Rect page, Rect window, double scale)
+    static List<ChatListRow> FastListRows(Rect page, double scale)
     {
         var rows = new List<ChatListRow>();
         var seen = new HashSet<(string Phone, int Y)>();
@@ -526,70 +513,88 @@ public static class ChatReader
         return (phone, time);
     }
 
-    static (Rect Window, List<ChatListRow> Rows)? SlowListRows(AutomationElement root, Rect window, double scale, AutomationElement? active)
+    static (Rect Window, List<ChatListRow> Rows)? ReadListRows(AutomationElement root, Rect window, double scale, AutomationElement? active)
     {
         var scope = active ?? root;
-        var page = scope.Current.BoundingRectangle;
+        var page = active?.Cached.BoundingRectangle ?? window;
         var trace = new StringBuilder(active is null ? "görünüm yok · " : "görünüm var · ");
-        bool LeftSide(Rect f) => f.X + f.Width / 2 <= page.X + page.Width * 0.45;
-        bool RowSized(Rect f) => !f.IsEmpty && f.Height >= 36 * scale && f.Height <= 130 * scale && f.Bottom > window.Y + 60 * scale && f.Y < window.Bottom - 8;
+        bool LeftSide(Rect f) => f.Left >= page.Left - 8 * scale && f.Right <= page.Left + page.Width * 0.60
+            && f.Left + f.Width / 2 <= page.Left + page.Width * 0.45;
 
         AutomationElementCollection tables;
         using (Cache().Activate()) tables = scope.FindAll(TreeScope.Descendants, Tables);
-        AutomationElement? table = null;
-        var tallest = 200 * scale;
-        foreach (AutomationElement candidate in tables)
-        {
-            if (Info(candidate) is not { } info || info.Frame.IsEmpty || !LeftSide(info.Frame) || info.Frame.Height <= tallest) continue;
-            table = candidate;
-            tallest = info.Frame.Height;
-        }
-        trace.Append($"tablo adayı {tables.Count}, seçilen {(table is null ? "yok" : TypeName(Info(table)!.Value.Type))} · ");
+        var table = tables.Cast<AutomationElement>()
+            .Select(element => (Element: element, Info: Info(element)))
+            .Where(candidate => candidate.Info is { } info && !info.Frame.IsEmpty
+                && LeftSide(info.Frame) && info.Frame.IntersectsWith(page))
+            .OrderByDescending(candidate => Rect.Intersect(candidate.Info!.Value.Frame, page).Height)
+            .FirstOrDefault();
+        trace.Append($"tablo adayı {tables.Count}, seçilen {(table.Info is { } ti ? TypeName(ti.Type) : "yok")} · ");
 
-        var rowElements = new List<(AutomationElement Element, Rect Frame, string Name)>();
-        if (table is not null)
+        List<ChatListRow> rows = table.Element is null ? [] : ReadRowsIn(table.Element, Rect.Intersect(table.Info!.Value.Frame, page), true);
+        if (rows.Count == 0) rows = ReadRowsIn(scope, page, false);
+        if (rows.Count == 0 && active is not null)
         {
-            AutomationElementCollection children;
-            using (Cache().Activate()) children = table.FindAll(TreeScope.Children, NotOffscreen);
-            foreach (AutomationElement row in children)
-                if (Info(row) is { } ri && RowSized(ri.Frame)) rowElements.Add((row, ri.Frame, ri.Text));
+            rows = FastListRows(page, scale);
+            trace.Append("nokta taraması · ");
         }
-        if (rowElements.Count == 0)
+
+        List<ChatListRow> ReadRowsIn(AutomationElement container, Rect viewport, bool insideTable)
         {
-            // Yedek: soldaki satır biçimli öğeler; iç içe olanlardan (satır > hücre) her yükseklik için en genişi.
+            // Chromium satırları bir rowgroup altında sunabilir. UIA, satır ve hücre için aynı
+            // kontrol türünü de kullanabilir; aynı konumdaki dış öğeyi seç.
             AutomationElementCollection items;
-            using (Cache().Activate()) items = scope.FindAll(TreeScope.Descendants, RowLike);
+            using (Cache().Activate()) items = container.FindAll(TreeScope.Descendants, RowLike);
+            var candidates = new List<(AutomationElement Element, Rect Frame, string Name)>();
             foreach (AutomationElement item in items)
             {
-                if (Info(item) is not { } ii || !RowSized(ii.Frame) || !LeftSide(ii.Frame)) continue;
-                var same = rowElements.FindIndex(r => Math.Abs(r.Frame.Y - ii.Frame.Y) < 8 * scale);
-                if (same < 0) rowElements.Add((item, ii.Frame, ii.Text));
-                else if (ii.Frame.Width > rowElements[same].Frame.Width) rowElements[same] = (item, ii.Frame, ii.Text);
+                if (Info(item) is not { } info || info.Frame.IsEmpty) continue;
+                var f = info.Frame;
+                if (!f.IntersectsWith(viewport) || !LeftSide(f) || f.Width < 90 * scale) continue;
+                // Yapısal tablo sınırı varken tarayıcı yakınlaştırmasına bağlı satır yüksekliğini dayatma.
+                if (!insideTable && (f.Height < 24 * scale || f.Height > 160 * scale)) continue;
+                var same = candidates.FindIndex(r => Math.Abs(r.Frame.Top - f.Top) < 3 * scale);
+                if (same < 0) candidates.Add((item, f, info.Text));
+                else if (f.Width > candidates[same].Frame.Width) candidates[same] = (item, f, info.Text);
             }
-            rowElements.Sort((a, b) => a.Frame.Y.CompareTo(b.Frame.Y));
-            trace.Append($"yedek satır {rowElements.Count} · ");
-        }
-        else trace.Append($"tablo satırı {rowElements.Count} · ");
 
-        var rows = new List<ChatListRow>();
-        var seen = new HashSet<string>();
-        foreach (var (row, f, rowName) in rowElements)
-        {
-            AutomationElementCollection texts;
-            using (Cache().Activate()) texts = row.FindAll(TreeScope.Descendants, Texts);
-            string? phone = null, time = null;
-            foreach (AutomationElement text in texts)
+            trace.Append($"satır adayı {candidates.Count} · ");
+            var result = new List<ChatListRow>();
+            foreach (var (row, frame, name) in candidates.OrderBy(candidate => candidate.Frame.Top))
             {
-                if (Info(text) is not { } t || t.Text.Length == 0) continue;
-                var subject = ChatHeader.Subject(t.Text);
-                if (phone is null && PaydaPhone.Detect(subject) is { } found) { phone = found; continue; }
-                if (time is null && Clock.IsMatch(subject)) time = subject;
-                else if (time is null && subject.Length <= 12 && Day.IsMatch(subject) && t.Frame.X > f.X + f.Width * 0.7) time = subject;
+                var (phone, time) = RowFromName(name);
+                if (phone is null || time is null)
+                {
+                    AutomationElementCollection texts;
+                    using (Cache().Activate()) texts = row.FindAll(TreeScope.Descendants, Texts);
+                    var titleRead = phone is not null;
+                    var orderedTexts = texts.Cast<AutomationElement>().Select(Info)
+                        .OfType<(Rect Frame, string Text, ControlType Type)>()
+                        .OrderBy(text => text.Frame.Top);
+                    foreach (var t in orderedTexts)
+                    {
+                        if (t.Frame.IsEmpty || t.Text.Length == 0) continue;
+                        if (t.Frame.Top >= frame.Top + frame.Height * 0.55) continue;
+                        var subject = ChatHeader.Subject(t.Text);
+                        if (t.Frame.Right > frame.Left + frame.Width * 0.82 && (Clock.IsMatch(subject) || Day.IsMatch(subject)))
+                            time ??= subject;
+                        else if (!titleRead && t.Frame.Left < frame.Left + frame.Width * 0.7)
+                        {
+                            phone = PaydaPhone.Detect(subject);
+                            titleRead = true;
+                        }
+                        if (titleRead && time is not null) break;
+                    }
+                }
+                if (phone is null) continue;
+                var visible = Rect.Intersect(frame, viewport);
+                // Başlık görünür alanın dışındaysa etiket üst menüye veya sonraki satıra taşmasın.
+                if (visible.Height >= 20 * scale && frame.Top >= viewport.Top - 2 * scale)
+                    result.Add(new ChatListRow(phone, visible, time));
             }
-            // Satırın içindekiler ayrı öğe değilse: satır adındaki numara (saat numaraya eklenmez).
-            if (phone is null) { var parsed = RowFromName(rowName); phone = parsed.Phone; time ??= parsed.Time; }
-            if (phone is not null && seen.Add($"{phone}|{(int)f.Y}")) rows.Add(new ChatListRow(phone, f, time));
+            return result;
         }
+
         trace.Append($"numaralı {rows.Count}");
         LastListTrace = trace.ToString();
         return (window, rows);

@@ -154,6 +154,7 @@ public sealed class ListOverlay : Window
             var f = badge.Frame;
             double x = (f.X - window.X) / scale, y = (f.Y - window.Y) / scale, w = f.Width / scale, h = f.Height / scale;
             var color = ColorFor(badge.Kind);
+            var topInset = Math.Min(12, h * 0.17);
             // Sol kenarda ince şerit.
             var strip = new Border { Width = 4, Height = Math.Max(8, h - 16), CornerRadius = new CornerRadius(2), Background = color };
             Canvas.SetLeft(strip, x + 2);
@@ -171,14 +172,14 @@ public sealed class ListOverlay : Window
                 // Numara metninin hemen sağı (Mac'teki gibi numara ile saat arasında; numaranın üstüne binmez).
                 pills.HorizontalAlignment = HorizontalAlignment.Left;
                 Canvas.SetLeft(pills, (titleRight - window.X) / scale + 6);
-                Canvas.SetTop(pills, y + 12);
+                Canvas.SetTop(pills, y + topInset);
                 canvas.Children.Add(pills);
             }
             else
             {
                 var slot = new Grid { Width = w * 0.40, Children = { pills } };
                 Canvas.SetLeft(slot, x + w * 0.41);
-                Canvas.SetTop(slot, y + 12);
+                Canvas.SetTop(slot, y + topInset);
                 canvas.Children.Add(slot);
             }
         }

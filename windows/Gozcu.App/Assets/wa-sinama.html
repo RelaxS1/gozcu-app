@@ -19,6 +19,10 @@
   #pane-side { flex: 1; overflow-y: auto; }
   .row { height: 72px; display: flex; align-items: center; padding: 0 14px; border-bottom: 1px solid #1f2c33; }
   .av { width: 49px; height: 49px; border-radius: 50%; background: #3b4a54; margin-right: 14px; flex: none; }
+  .compact .row { height: 34px; }
+  .compact .row .av { width: 28px; height: 28px; }
+  .compact .top span, .compact .prev { font-size: 11px; }
+  .compact .prev { margin-top: 0; }
   .mid { flex: 1; min-width: 0; }
   .top { display: flex; justify-content: space-between; align-items: baseline; }
   .top span { font-size: 16px; }
@@ -73,11 +77,14 @@
     ['‪+41 78 907 03 82‬', 'Cuma', 'Oke alles klar'],
     ['‪+41 79 666 40 13‬', '14:02', 'oke'],
     ['‪+90 505 995 58 41‬', 'dün', 'Fotoğraf'],
-    ['Anna Müller', 'Perşembe', 'Trinkgeld'],
+    ['Anna Müller', 'Perşembe', '+41 77 123 45 67'],
     ['‪+41 79 256 53 46‬', '12.11.2026', 'Bu mesaj silindi'],
     ['‪+41 78 679 98 01‬', '09:15', 'Wie gehts babe'],
   ];
   const list = document.getElementById('list');
+  const group = document.createElement('div');
+  group.setAttribute('role', 'rowgroup');
+  list.appendChild(group);
   rows.forEach(([name, time, preview], i) => {
     const row = document.createElement('div');
     row.setAttribute('role', 'row');
@@ -85,7 +92,8 @@
     row.innerHTML = '<div role="gridcell" tabindex="-1"><div class="row"><div class="av"></div><div class="mid">' +
       '<div class="top"><span dir="auto" title="' + name + '">' + name + '</span><div class="time">' + time + '</div></div>' +
       '<div class="prev"><span title="' + preview + '">' + preview + '</span></div></div></div></div>';
-    list.appendChild(row);
+    if (i === 2) row.className = 'compact';
+    group.appendChild(row);
   });
   const saved = location.hash === '#kayitli';
   document.getElementById('title').textContent = saved ? 'Anna Müller' : '‪+41 79 841 79 53‬';
