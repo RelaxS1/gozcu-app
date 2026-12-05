@@ -37,13 +37,25 @@ public static class PaydaAccountMatch
 }
 
 public sealed record SaleOption(string Name, bool DefinedInPayda);
-public sealed record TouchOption(string Id, string Label, string Code);
+public sealed record TouchOption(string Id, string Label, string Code)
+{
+    public string RequestText(string detail)
+    {
+        detail = detail.Trim();
+        if (detail.Length == 0) return Label;
+        var prefix = Label + " · ";
+        if (TextFolding.Fold(Label) is not ("video" or "sexchat")
+            || detail.Equals(Label, StringComparison.OrdinalIgnoreCase)
+            || detail.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return detail;
+        return prefix + detail;
+    }
+}
 
 /// <summary>Satış ve görüşme listeleri (sahip, 2026-11-29).</summary>
 public static class PaydaCategories
 {
     public static readonly string[] DefaultSale = ["Sexchat", "Fotoğraf", "Video", "Dominachat", "Dickrating", "Bahşiş"];
-    public static readonly string[] DefaultTouch = ["Cam istiyor", "Buluşma", "Tek kullanımlık"];
+    public static readonly string[] DefaultTouch = ["Cam istiyor", "Buluşma", "Tek kullanımlık", "Video", "Sexchat"];
 
     public static List<SaleOption> SaleOptions(IEnumerable<string> order, IReadOnlyList<string> paydaCategories)
     {
@@ -85,6 +97,7 @@ public static class PaydaCategories
         if (key.Contains("cam") || key.Contains("goruntulu")) return "goruntulu";
         if (key.Contains("bulusma")) return "bulusma";
         if (key.Contains("sesli")) return "sesli";
+        if (key == "sexchat") return "sohbet";
         return PaydaRequest.CodeForCategory(label) ?? "";
     }
 }

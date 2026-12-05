@@ -40,7 +40,9 @@ public sealed class PaydaService
     public sealed record ListEntry(PaydaListStatus Status, double? LastRecordMs, DateTime FetchedAt);
     readonly Dictionary<string, ListEntry> listEntries = new();
     readonly HashSet<string> listInFlight = new();
+    readonly Dictionary<string, long> listRetryAt = new();
     int projectRevision;
+    int customerRevision;
 
     /// <summary>
     /// Görünen satırların numaraları için eksik/eskimiş durumları arka planda getirir (en çok 4 aynı anda; Mac ile aynı).
@@ -49,8 +51,11 @@ public sealed class PaydaService
     public void RequestListStatuses(IEnumerable<string> phones)
     {
         if (offline || !IsReady || Settings.ProjectId is not { } pid) return;
+        var ticks = Environment.TickCount64;
+        var now = DateTime.Now;
         var stale = phones.Select(PaydaPhone.Canonical).Where(key => key.Length > 0 && !listInFlight.Contains(key)
-            && (!listEntries.TryGetValue(key, out var e) || DateTime.Now - e.FetchedAt > TimeSpan.FromMinutes(2))).Distinct()
+            && ticks >= listRetryAt.GetValueOrDefault(key)
+            && (!listEntries.TryGetValue(key, out var e) || now - e.FetchedAt > TimeSpan.FromMinutes(2))).Distinct()
             .Take(Math.Max(0, 4 - listInFlight.Count)).ToList();
         var revision = projectRevision;
         var client = Client;
@@ -73,7 +78,18 @@ public sealed class PaydaService
         {
             if (projectRevision != revision) return;
             listInFlight.Remove(key);
-            if (!ok) return;
+            if (!ok)
+            {
+                var now = Environment.TickCount64;
+                if (listRetryAt.Count >= 512)
+                {
+                    foreach (var expired in listRetryAt.OrderBy(e => e.Value).Take(64).Select(e => e.Key).ToArray())
+                        listRetryAt.Remove(expired);
+                }
+                listRetryAt[key] = now + 8000;
+                return;
+            }
+            listRetryAt.Remove(key);
             var status = card?.Status(threshold) ?? PaydaListStatus.Classify(false, 0, 0, [], false, false, threshold);
             var last = card is null ? (double?)null : card.Purchases.Select(p => p.AtMs).Concat(card.Touches.Select(t => t.AtMs)).DefaultIfEmpty().Max();
             listEntries[key] = new ListEntry(status, last is 0 ? null : last, DateTime.Now);
@@ -82,6 +98,13 @@ public sealed class PaydaService
                     listEntries.Remove(expired);
             ListChanged?.Invoke();
         });
+    }
+
+    public void SetListBadgesEnabled(bool value)
+    {
+        Settings.ShowListBadges = value;
+        Save();
+        Raise();
     }
 
     public ListEntry? ListEntryFor(string phone) => listEntries.TryGetValue(PaydaPhone.Canonical(phone), out var e) ? e : null;
@@ -181,11 +204,22 @@ public sealed class PaydaService
     {
         try
         {
-            Projects = await Client.ProjectsAsync();
-            if (Settings.ProjectId is null || Projects.All(p => p.Id != Settings.ProjectId))
-                Settings.ProjectId = Projects.Count == 1 ? Projects[0].Id : Settings.ProjectId;
-            Save();
-            if (Settings.ProjectId is not null) await LoadConfigAsync();
+            var client = Client;
+            var projects = await client.ProjectsAsync();
+            if (Client != client || !IsSignedIn) return;
+            Projects = projects;
+            var selectedId = Settings.ProjectId;
+            if (selectedId is null || Projects.All(p => p.Id != selectedId))
+                selectedId = Projects.Count == 1 ? Projects[0].Id : null;
+            if (selectedId != Settings.ProjectId)
+            {
+                Config = null;
+                ResetProjectData();
+                Settings.ProjectId = selectedId;
+                Save();
+            }
+            Message = Projects.Count == 0 ? "Bu Payda hesabına atanmış proje bulunamadı." : "";
+            if (selectedId is not null) await LoadConfigAsync();
         }
         catch (Exception e) { Message = e.Message; }
         Raise();
@@ -203,15 +237,26 @@ public sealed class PaydaService
     async Task LoadConfigAsync()
     {
         if (Settings.ProjectId is not { } pid) return;
+        var client = Client;
+        var revision = projectRevision;
         try
         {
-            (Config, RiskThreshold) = await Client.ProjectAsync(pid);
+            var (config, threshold) = await client.ProjectAsync(pid);
+            if (revision != projectRevision || client != Client) return;
+            Config = config;
+            RiskThreshold = threshold;
+            Message = "";
             Log.Write("Payda projesi yüklendi");
             await SyncNowAsync(true);
             ChatChanged?.Invoke();
             LoadCustomer(true);
         }
-        catch (Exception e) { Message = e.Message; Log.Write("proje okunamadı: " + e.Message); }
+        catch (Exception e)
+        {
+            if (revision != projectRevision || client != Client) return;
+            Message = "Payda projesi yüklenemedi: " + e.Message;
+            Log.Write(Message);
+        }
         Raise();
     }
 
@@ -219,6 +264,7 @@ public sealed class PaydaService
     {
         projectRevision++;
         listInFlight.Clear();
+        listRetryAt.Clear();
         listEntries.Clear();
         ListChanged?.Invoke();
         cache.Clear();
@@ -250,6 +296,7 @@ public sealed class PaydaService
 
     public void LoadCustomer(bool force)
     {
+        var request = ++customerRevision;
         var phone = CurrentChat?.Phone;
         if (phone is null || !IsReady || Settings.ProjectId is not { } pid)
         {
@@ -264,30 +311,28 @@ public sealed class PaydaService
             Raise();
             return;
         }
+        Customer = null;
         CustomerState = CustomerState.Loading;
         Raise();
-        _ = FetchCustomerAsync(pid, phone, key);
+        _ = FetchCustomerAsync(pid, phone, key, request, projectRevision);
     }
 
-    async Task FetchCustomerAsync(string pid, string phone, string key)
+    async Task FetchCustomerAsync(string pid, string phone, string key, int request, int project)
     {
+        bool CurrentRequest() => request == customerRevision && project == projectRevision;
         try
         {
             var card = await Client.CustomerAsync(pid, phone);
+            if (!CurrentRequest()) return;
             cache[key] = (card, DateTime.Now);
-            if (CurrentChat?.Phone is { } now && PaydaPhone.Canonical(now) == key)
-            {
-                Customer = card;
-                CustomerState = card is null ? CustomerState.NotFound : CustomerState.Found;
-            }
+            Customer = card;
+            CustomerState = card is null ? CustomerState.NotFound : CustomerState.Found;
         }
         catch (Exception e)
         {
-            if (CurrentChat?.Phone is { } now && PaydaPhone.Canonical(now) == key)
-            {
-                CustomerState = CustomerState.Failed;
-                CustomerError = e.Message;
-            }
+            if (!CurrentRequest()) return;
+            CustomerState = CustomerState.Failed;
+            CustomerError = e.Message;
         }
         Raise();
     }
@@ -552,8 +597,10 @@ public sealed class PaydaService
 
     void Invalidate(string phone)
     {
-        cache.Remove(PaydaPhone.Canonical(phone));
-        listEntries.Remove(PaydaPhone.Canonical(phone));
+        var key = PaydaPhone.Canonical(phone);
+        cache.Remove(key);
+        listEntries.Remove(key);
+        listRetryAt.Remove(key);
     }
 
     public async Task RefreshRatesAsync()

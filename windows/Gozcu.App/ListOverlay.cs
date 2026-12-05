@@ -23,7 +23,7 @@ public sealed class ListOverlay : Window
     readonly Func<bool> enabled;
     readonly Canvas canvas = new() { IsHitTestVisible = false };
     Thread? reader;
-    volatile bool stopping;
+    volatile bool stopping, canRead;
     IntPtr chatHwnd;
     (Rect Window, List<ChatListRow> Rows)? last;
     Rect? drawnWindow;
@@ -56,7 +56,15 @@ public sealed class ListOverlay : Window
         Focusable = false;
         IsHitTestVisible = false;
         Content = canvas;
-        service.ListChanged += () => Dispatcher.BeginInvoke(() => { if (last is { } l && chatHwnd != IntPtr.Zero) Apply(chatHwnd, l); });
+        service.Changed += UpdateAvailability;
+        service.ListChanged += () => Dispatcher.BeginInvoke(() =>
+        {
+            var foreground = Native.GetForegroundWindow();
+            if (canRead && last is { } l && chatHwnd != IntPtr.Zero
+                && (foreground == chatHwnd || Native.ProcessId(foreground) == (uint)Environment.ProcessId))
+                Apply(chatHwnd, l);
+        });
+        UpdateAvailability();
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -65,39 +73,81 @@ public sealed class ListOverlay : Window
         Native.MakeClickThrough(new WindowInteropHelper(this).Handle);
     }
 
-    /// <summary>Arka planda (MTA) öndeki sohbet penceresinin listesini okur: odak değişince hemen, yoksa 350 ms'de bir.</summary>
+    public void UpdateAvailability()
+    {
+        var next = enabled() && service.IsReady;
+        if (next == canRead) return;
+        canRead = next;
+        if (!next) Clear();
+        ChatSignals.WakeList();
+    }
+
+    /// <summary>Arka planda (MTA) olayla uyanır; değişiklik yokken seyrek kontrol eder.</summary>
     public void Start()
     {
         if (reader is not null) return;
         var own = (uint)Environment.ProcessId;
         reader = new Thread(() =>
         {
+            (Rect Window, List<ChatListRow> Rows)? prior = null;
+            var priorWindow = IntPtr.Zero;
+            var priorRevision = -1;
             while (!stopping)
             {
-                try
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var active = false;
+                var unchanged = false;
+                var hwnd = Native.GetForegroundWindow();
+                var revision = ChatSignals.ListRevision;
+                var isOwnWindow = hwnd != IntPtr.Zero && Native.ProcessId(hwnd) == own;
+                if (canRead && hwnd != IntPtr.Zero && !isOwnWindow)
                 {
-                    var hwnd = Native.GetForegroundWindow();
-                    (Rect Window, List<ChatListRow> Rows)? rows = null;
-                    if (hwnd != IntPtr.Zero && Native.ProcessId(hwnd) != own && enabled() && service.IsReady && ChatReader.ChatApp(hwnd) is not null)
-                        rows = ChatReader.ListRows(hwnd);
-                    Dispatcher.BeginInvoke(() =>
+                    try
                     {
-                        // Gözcü'nün kendi penceresi (kart, form) öndeyken katman olduğu gibi kalır.
-                        if (stopping || hwnd != Native.GetForegroundWindow() || (hwnd != IntPtr.Zero && Native.ProcessId(hwnd) == own)) return;
-                        if (rows is { } r) Apply(hwnd, r); else Clear();
-                    });
+                        active = ChatReader.ChatApp(hwnd) is not null;
+                        var rows = active ? ChatReader.ListRows(hwnd) : null;
+                        unchanged = priorWindow == hwnd && priorRevision == revision && SameRows(prior, rows);
+                        prior = rows;
+                        priorWindow = hwnd;
+                        priorRevision = revision;
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            if (stopping || !canRead || revision != ChatSignals.ListRevision || hwnd != Native.GetForegroundWindow()) return;
+                            if (rows is { } result) Apply(hwnd, result);
+                            else if (last is not null) Clear();
+                        });
+                    }
+                    catch (Exception e)
+                    {
+                        Log.Write("liste okuma: " + e.GetType().Name);
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            if (!stopping && revision == ChatSignals.ListRevision && hwnd == Native.GetForegroundWindow() && last is not null)
+                                Clear();
+                        });
+                    }
                 }
-                catch (Exception e) { Log.Write("liste okuma: " + e.GetType().Name); }
-                ChatSignals.List.WaitOne(350);
+                else
+                {
+                    prior = null;
+                    priorWindow = IntPtr.Zero;
+                    priorRevision = -1;
+                }
+                ChatSignals.List.WaitOne(ChatReadCadence.NextDelay(active, unchanged, watch.ElapsedMilliseconds, 350, 850));
             }
         }) { IsBackground = true, Name = "Gözcü liste işaretleri" };
         reader.SetApartmentState(ApartmentState.MTA);
         reader.Start();
     }
 
+    static bool SameRows((Rect Window, List<ChatListRow> Rows)? old, (Rect Window, List<ChatListRow> Rows)? next)
+        => old is { } a && next is { } b ? a.Window == b.Window && a.Rows.SequenceEqual(b.Rows) : old is null && next is null;
+
     public void Stop()
     {
         stopping = true;
+        service.Changed -= UpdateAvailability;
+        ChatSignals.WakeList();
         Clear();
     }
 

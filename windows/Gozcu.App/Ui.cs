@@ -252,9 +252,15 @@ public static class Ui
     {
         var window = new Window
         {
-            Title = title, Width = width, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+            Title = title, Width = Math.Min(width, SystemParameters.WorkArea.Width),
+            MaxHeight = SystemParameters.WorkArea.Height, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterScreen, Topmost = true, ShowInTaskbar = true,
-            Content = new Border { Padding = new Thickness(20, 16, 20, 18), Child = content },
+            Content = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = content is FormContent ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto,
+                Content = new Border { Padding = new Thickness(20, 16, 20, 18), Child = content },
+            },
         };
         if (Application.Current?.Resources["GozcuIcon"] is ImageSource icon) window.Icon = icon;
         return window;

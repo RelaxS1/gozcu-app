@@ -24,6 +24,7 @@ public sealed class Shell : IDisposable, IShellHost
     readonly ListOverlay overlay;
     MainWindow? main;
     Window? dialog;
+    bool openingPaydaForm;
     IntPtr returnTo;
     WinForms.NotifyIcon? tray;
     Thread? watcher;
@@ -62,17 +63,12 @@ public sealed class Shell : IDisposable, IShellHost
 
         card = new CardWindow(Service)
         {
-            OpenForm = () => OpenDialog("Payda — kayıt", new FormContent(Service, CloseDialog), 760),
+            OpenForm = () => _ = OpenPaydaFormAsync(),
             OpenVoice = OpenVoice,
             OpenReminder = () => OpenDialog("Hatırlatma", ReminderContent.Build(Service, CloseDialog), 480),
             OpenImport = () => OpenDialog("Hazır Yanıtlar’a ekle", new ImportContent(Service, Replies, CloseDialog), 680),
             OpenBlock = mode => OpenDialog("Payda", BlockContent.Build(Service, mode, CloseDialog), 480),
-            OpenWantForm = code =>
-            {
-                var form = new FormContent(Service, CloseDialog);
-                form.SelectWant(Service.TouchOptions.FirstOrDefault(o => o.Code == code)?.Label ?? (code == "bulusma" ? "Buluşma" : "Cam istiyor"));
-                OpenDialog("Payda — kayıt", form, 760);
-            },
+            OpenWantForm = code => _ = OpenPaydaFormAsync(code),
             Placement = Settings.CardPlacement ?? CardPlacement.Standard,
             PlacementChanged = placement => { Settings.CardPlacement = placement; Settings.Save(); },
             HideRequested = HideCard,
@@ -210,22 +206,32 @@ public sealed class Shell : IDisposable, IShellHost
         watcher = new Thread(() =>
         {
             var observedRevision = -1;
-            ChatIdentity? delivered = null;
+            var observedWindow = IntPtr.Zero;
+            ChatIdentity? lastRead = null, delivered = null;
             while (!stopping)
             {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var active = false;
+                var unchanged = false;
                 try
                 {
                     var foreground = Native.GetForegroundWindow();
                     if (foreground != IntPtr.Zero && Native.ProcessId(foreground) != own)
                     {
                         var revision = ChatSignals.Revision;
-                        var chat = ChatReader.Read(foreground, refreshHeader: revision != observedRevision);
+                        var refresh = revision != observedRevision || foreground != observedWindow;
+                        active = true;
+                        var chat = ChatReader.Read(foreground, refreshHeader: refresh);
+                        active = chat is not null;
                         observedRevision = revision;
-                        // Sahip: kart, sohbet uygulamasından çıkınca KAYBOLMAZ; son müşteri kartta kalır (yalnız × ile gizlenir).
+                        observedWindow = foreground;
+                        unchanged = !refresh && chat?.SameChat(lastRead) == true;
+                        lastRead = chat;
+                        // Sohbetten çıkınca son kart görünmeye devam eder.
                         if (chat is not null && !chat.SameChat(Volatile.Read(ref delivered)))
                             ui.BeginInvoke(() =>
                             {
-                                if (ChatSignals.Revision != revision || Native.GetForegroundWindow() != foreground) return;
+                                if (stopping || ChatSignals.Revision != revision || Native.GetForegroundWindow() != foreground) return;
                                 Volatile.Write(ref delivered, chat);
                                 SeenWindows[chat.MapKey] = chat.AccountKey.Length > 0 ? $"{chat.AppName} · {chat.AccountKey}" : chat.AppName;
                                 Service.OnChat(chat);
@@ -233,8 +239,7 @@ public sealed class Shell : IDisposable, IShellHost
                     }
                 }
                 catch (Exception e) { Log.Write("izleyici: " + e.GetType().Name); }
-                // Odak/ön pencere değişince hemen; değilse 300 ms'de bir (eskiden 1 sn — kart geç güncelleniyordu).
-                ChatSignals.Header.WaitOne(300);
+                ChatSignals.Header.WaitOne(ChatReadCadence.NextDelay(active, unchanged, watch.ElapsedMilliseconds, 250, 650));
             }
         }) { IsBackground = true, Name = "Gözcü sohbet izleyici" };
         watcher.SetApartmentState(ApartmentState.MTA);
@@ -277,6 +282,32 @@ public sealed class Shell : IDisposable, IShellHost
     }
 
     // ---------- Pencereler ----------
+
+    async Task OpenPaydaFormAsync(string? requestCode = null)
+    {
+        if (openingPaydaForm || stopping) return;
+        openingPaydaForm = true;
+        try
+        {
+            var chat = Service.CurrentChat;
+            var project = Service.Settings.ProjectId;
+            var revision = ChatSignals.Revision;
+            string? suggestion = null;
+            if (chat is { Phone: null } && ChatReader.CaptureRegion(chat.Hwnd) is { } region
+                && Native.GetForegroundWindow() == chat.Hwnd)
+            {
+                suggestion = await HeaderOcr.SuggestAsync(chat.Hwnd, region, () => !stopping && ChatSignals.Revision == revision);
+                if (stopping || ChatSignals.Revision != revision || Native.GetForegroundWindow() != chat.Hwnd
+                    || !ReferenceEquals(chat, Service.CurrentChat) || project != Service.Settings.ProjectId) return;
+            }
+            var form = new FormContent(Service, CloseDialog, ocrSuggestion: suggestion);
+            if (requestCode is not null)
+                form.SelectWant(Service.TouchOptions.FirstOrDefault(o => o.Code == requestCode)?.Label
+                    ?? (requestCode == "bulusma" ? "Buluşma" : "Cam istiyor"));
+            OpenDialog("Payda — kayıt", form, 760);
+        }
+        finally { openingPaydaForm = false; }
+    }
 
     void OpenDialog(string title, UIElement content, double width)
     {

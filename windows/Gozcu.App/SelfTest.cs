@@ -123,6 +123,36 @@ public static partial class SelfTest
         await SentenceTest(r, chatWindow, input);
 
         // 5) Payda istek biçimi (sahte Payda; ağ yok): görüşme varsayılanları, Cam istiyor, Dolandırıcı; güncelleme (sahte GitHub)
+        var ocr = await Task.Run(async () =>
+        {
+            using var test = new System.Drawing.Bitmap(500, 75);
+            using var pen = System.Drawing.Graphics.FromImage(test);
+            using var font = new System.Drawing.Font("Segoe UI", 27, System.Drawing.FontStyle.Regular);
+            pen.Clear(System.Drawing.Color.White);
+            pen.DrawString("+41 79 841 79 53", font, System.Drawing.Brushes.Black, 8, 8);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            return await HeaderOcr.RecognizeAsync(test, timeout.Token);
+        });
+        r.Check(ocr == "+41798417953", "Windows OCR sentetik başlıktaki numarayı okudu");
+        var label = new TextBlock { Text = "+41 79 841 79 53", FontSize = 32, Margin = new Thickness(8),
+            Foreground = Brushes.Black, Background = Brushes.White };
+        var ocrWindow = new Window { Width = 540, Height = 100, WindowStyle = WindowStyle.None, Topmost = true,
+            Background = Brushes.White, Content = label, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+        ocrWindow.Show();
+        try
+        {
+            ocrWindow.Activate();
+            await Task.Delay(300);
+            var origin = label.PointToScreen(new Point(0, 0));
+            var dpi = VisualTreeHelper.GetDpi(label);
+            var region = new Rect(origin.X, origin.Y, label.ActualWidth * dpi.DpiScaleX, label.ActualHeight * dpi.DpiScaleY);
+            var ocrHwnd = new WindowInteropHelper(ocrWindow).Handle;
+            var captured = await HeaderOcr.SuggestAsync(ocrHwnd, region, () => true);
+            r.Check(captured == "+41798417953", "Öndeki pencerenin seçilen şeridi yakalanıp OCR ile okundu");
+            r.Check(await HeaderOcr.SuggestAsync(ocrHwnd, region, () => false) is null, "Eski okuma isteğinde OCR önerisi kullanılmadı");
+        }
+        finally { ocrWindow.Close(); }
+
         await ServiceTest(r);
         await UpdaterTest(r, dir);
 
@@ -532,6 +562,27 @@ public static partial class SelfTest
                     && Get("bankSeen") == "False" && Get("fiyatListesi") == "Göstermedim" && Get("outcome") == "refused" && Get("acc") == "Mia",
                 "kartta tek dokunuş Buluşma istiyor: Görmedi · Göstermedim · Almadı · hesap Mia", m.Body ?? "istek yok");
         }
+        foreach (var (label, code) in new[] { ("Video", "video"), ("Sexchat", "sohbet") })
+        {
+            var touchCount = fake.Calls.Count(c => c.Url.EndsWith("/logTouch"));
+            var refusalForm = new FormContent(service, () => { });
+            refusalForm.SelectWant(label);
+            var saved = await refusalForm.SubmitForTestAsync();
+            var calls = fake.Calls.Where(c => c.Url.EndsWith("/logTouch")).ToList();
+            using var doc = JsonDocument.Parse(calls.Last().Body ?? "{}");
+            var data = doc.RootElement.GetProperty("data");
+            r.Check(saved && calls.Count == touchCount + 1 && data.GetProperty("want").GetString() == label
+                    && data.GetProperty("wantKod").GetString() == code && data.GetProperty("outcome").GetString() == "refused",
+                $"{label}: formdan Almadı kaydı doğru talep koduyla gönderildi");
+        }
+        var staleForm = new FormContent(service, () => { });
+        var savedProject = settings.ProjectId;
+        var beforeSwitch = fake.Calls.Count(c => c.Url.EndsWith("/logTouch") || c.Url.EndsWith("/addTxn"));
+        settings.ProjectId = "another-project";
+        var staleSaved = await staleForm.SubmitForTestAsync();
+        settings.ProjectId = savedProject;
+        r.Check(!staleSaved && fake.Calls.Count(c => c.Url.EndsWith("/logTouch") || c.Url.EndsWith("/addTxn")) == beforeSwitch,
+            "açık kayıt formu sonradan seçilen projeye gönderilmez");
         // Ses: Türkçe duygu etiketi Payda'ya İngilizce gider.
         await service.GenerateVoiceAsync("[heyecanlı] Hallo [güler]", "Sarah", "Mia");
         var voice = fake.Calls.LastOrDefault(c => c.Url.EndsWith("/sesUret"));

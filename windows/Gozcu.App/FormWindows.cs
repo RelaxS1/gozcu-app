@@ -21,6 +21,10 @@ public sealed class FormContent : UserControl
     readonly PaydaService service;
     readonly Action close;
     readonly SaleDraft? draft;
+    readonly string? projectId;
+    readonly string? accountSource;
+    bool? renderedSale;
+    string? ocrSuggestion;
     readonly string clientTxnId = Guid.NewGuid().ToString();
 
     string phone = "", account = "", bank = "", currency = "CHF", category = "", tone = "", priceList = PaydaProjectConfig.NotShown,
@@ -37,12 +41,15 @@ public sealed class FormContent : UserControl
     double? Amount => double.TryParse(amountBox.Text.Replace(',', '.').Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : null;
     bool IsSale => Amount is not null;
 
-    public FormContent(PaydaService service, Action close, string initialAmount = "")
+    public FormContent(PaydaService service, Action close, string initialAmount = "", string? ocrSuggestion = null)
     {
         this.service = service;
         this.close = close;
+        projectId = service.Settings.ProjectId;
+        accountSource = service.AccountSource(service.CurrentChat);
         draft = service.MakeDraft();
         Fill();
+        this.ocrSuggestion = phone.Length == 0 ? ocrSuggestion : null;
         amountBox.Text = initialAmount;
         amountBox.TextChanged += (_, _) => Refresh();
 
@@ -69,6 +76,13 @@ public sealed class FormContent : UserControl
         DockPanel.SetDock(right, Dock.Right);
         body.Children.Add(right);
         body.Children.Add(left);
+        body.SizeChanged += (_, e) =>
+        {
+            var narrow = e.NewSize.Width < 680;
+            DockPanel.SetDock(right, narrow ? Dock.Top : Dock.Right);
+            right.Width = narrow ? double.NaN : 240;
+            right.Margin = narrow ? new Thickness(0, 0, 0, 12) : new Thickness(18, 0, 0, 0);
+        };
 
         var footer = new DockPanel { LastChildFill = false };
         var buttons = Ui.Row(8, cancel, submit);
@@ -117,7 +131,7 @@ public sealed class FormContent : UserControl
     {
         wantId = service.TouchOptions.FirstOrDefault(o => o.Label == label)?.Id ?? "";
         ApplyCamRule();
-        Refresh();
+        BuildLeft();
     }
 
     void Refresh()
@@ -129,7 +143,11 @@ public sealed class FormContent : UserControl
         ((TextBlock)accountInfo.Children[1]).Text = account.Length == 0 ? "seçilmedi" : account;
         ((TextBlock)accountInfo.Children[1]).Foreground = account.Length == 0 ? Ui.Orange : Ui.Primary;
         amountBox2.Background = IsSale ? new SolidColorBrush(Color.FromArgb(0x22, 0x16, 0xA3, 0x4A)) : Ui.Layer;
-        BuildLeft();
+        if (renderedSale != IsSale)
+        {
+            renderedSale = IsSale;
+            BuildLeft();
+        }
         BuildAmountExtras();
     }
 
@@ -139,8 +157,22 @@ public sealed class FormContent : UserControl
         var grid = new Ui.FormGrid(128);
         var phoneBox = new TextBox { Text = phone, Width = 240, HorizontalAlignment = HorizontalAlignment.Left };
         phoneBox.TextChanged += (_, _) => phone = phoneBox.Text;
-        grid.AddRow("Müşteri", phoneBox, draft?.Phone?.Source);
-        grid.AddRow("Hesap", Pick(config.Accounts, account, v => { account = v; Refresh(); }), service.AccountSource(service.CurrentChat) ?? draft?.Account?.Source);
+        var numberEntry = Ui.Column(4, phoneBox);
+        if (ocrSuggestion is { } candidate)
+        {
+            var useNumber = Ui.Button($"{candidate} numarasını kullan", () =>
+            {
+                phoneBox.Text = candidate;
+                ocrSuggestion = null;
+                BuildLeft();
+            }, small: true);
+            useNumber.HorizontalAlignment = HorizontalAlignment.Left;
+            numberEntry.Children.Add(Ui.Caption("Ekrandan önerildi. Açık sohbetle karşılaştır.", wrap: true));
+            numberEntry.Children.Add(useNumber);
+            phoneBox.TextChanged += (_, _) => useNumber.IsEnabled = string.IsNullOrWhiteSpace(phoneBox.Text);
+        }
+        grid.AddRow("Müşteri", numberEntry, draft?.Phone?.Source);
+        grid.AddRow("Hesap", Pick(config.Accounts, account, v => { account = v; Refresh(); }), accountSource ?? draft?.Account?.Source);
         if (IsSale)
         {
             grid.AddRow("Banka", Pick(config.Banks, bank, v => bank = v, allowEmpty: config.Banks.Count <= 1), draft?.Bank?.Source);
@@ -234,6 +266,11 @@ public sealed class FormContent : UserControl
     async Task<bool> SubmitAsync()
     {
         error.Text = "";
+        if (service.Settings.ProjectId != projectId || !service.IsReady)
+        {
+            error.Text = "Payda projesi değişti. Kaydı doğru projede yeniden aç.";
+            return false;
+        }
         var number = PaydaPhone.Normalize(phone);
         if (account.Length == 0) { error.Text = "Hesap seç."; return false; }
         bool ok;
@@ -256,7 +293,7 @@ public sealed class FormContent : UserControl
                 var option = service.TouchOptions.FirstOrDefault(o => o.Id == wantId);
                 if (CamChosen) ApplyCamRule();   // sohbetten gelen öneri ezilse bile kayıt "hiçbir şey gösterilmedi"
                 var text = want.Trim();
-                ok = await service.SubmitTouchAsync(number, account, option?.Code ?? "", text.Length == 0 ? option?.Label ?? UnspecifiedWant : text,
+                ok = await service.SubmitTouchAsync(number, account, option?.Code ?? "", option?.RequestText(text) ?? (text.Length == 0 ? UnspecifiedWant : text),
                     outcome, bankSeen, priceList);
             }
         }

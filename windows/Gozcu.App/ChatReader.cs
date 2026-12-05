@@ -62,13 +62,36 @@ public static class ChatReader
     {
         if (hwnd == IntPtr.Zero) return null;
         string name;
-        try { using var process = Process.GetProcessById((int)Native.ProcessId(hwnd)); name = process.ProcessName; } catch { return null; }
+        var pid = Native.ProcessId(hwnd);
+        var processName = ProcessName(pid);
+        if (processName is null) return null;
+        name = processName;
         var title = Native.WindowTitle(hwnd);
+        if (name.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
+        {
+            string? hosted = null;
+            TaskNative.EnumChildWindows(hwnd, (child, _) =>
+            {
+                var childPid = Native.ProcessId(child);
+                if (childPid == pid) return true;
+                var childName = ProcessName(childPid);
+                if (childName is null || !childName.StartsWith("WhatsApp", StringComparison.OrdinalIgnoreCase)) return true;
+                hosted = childName;
+                return false;
+            }, IntPtr.Zero);
+            if (hosted is not null) return (hosted, "WhatsApp");
+        }
         if (ChatApps.TryGetValue(name, out var app)) return (name, app);
         if (name.StartsWith("WhatsApp", StringComparison.OrdinalIgnoreCase)) return (name, "WhatsApp");
         if (Browsers.Contains(name) && title.Contains("WhatsApp", StringComparison.OrdinalIgnoreCase)) return (name, "WhatsApp Web");
         if (ExtraChatWindow?.Invoke(name, title) == true) return (name, "Sınama");
         return null;
+    }
+
+    static string? ProcessName(uint pid)
+    {
+        try { using var process = Process.GetProcessById((int)pid); return process.ProcessName; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
     }
 
     public static ChatIdentity? Read(IntPtr hwnd, bool refreshHeader = false)
@@ -125,38 +148,82 @@ public static class ChatReader
     public static (string? Phone, string? Name) ReadHeader(IntPtr hwnd, bool refresh = false)
     {
         var trace = new StringBuilder();
-        var result = ReadHeaderCore(hwnd, trace, refresh);
-        LastTrace = $"{DateTime.Now:HH:mm:ss} · {trace}→ numara {Mask(result.Phone)}, ad {(result.Name is null ? "yok" : "var")}";
-        return result;
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            var result = ReadHeaderCore(hwnd, trace, refresh);
+            LastTrace = $"{DateTime.Now:HH:mm:ss} · {watch.ElapsedMilliseconds} ms · {trace}→ numara {Mask(result.Phone)}, ad {(result.Name is null ? "yok" : "var")}";
+            return result;
+        }
+        catch (Exception e)
+        {
+            LastTrace = $"{DateTime.Now:HH:mm:ss} · {watch.ElapsedMilliseconds} ms · başlık okunamadı ({e.GetType().Name})";
+            throw;
+        }
     }
 
-    static readonly Dictionary<IntPtr, (DateTime At, (string? Phone, string? Name) Result)> slowHeader = new();
+    sealed record HeaderRegion(IntPtr Hwnd, int Revision, long At, Rect Bounds);
+    static HeaderRegion? headerRegion;
+
+    internal static Rect? CaptureRegion(IntPtr hwnd)
+    {
+        var region = Volatile.Read(ref headerRegion);
+        return region is not null && region.Hwnd == hwnd && region.Revision == ChatSignals.Revision
+            && Stopwatch.GetElapsedTime(region.At) < TimeSpan.FromSeconds(3) ? region.Bounds : null;
+    }
+
+    static readonly Dictionary<(IntPtr Hwnd, uint Pid, string Title), long> emptyHeaderReads = new();
 
     static (string? Phone, string? Name) ReadHeaderCore(IntPtr hwnd, StringBuilder trace, bool refresh)
     {
+        var revision = ChatSignals.Revision;
         var root = AutomationElement.FromHandle(hwnd);
         var window = root.Current.BoundingRectangle;
-        if (window.IsEmpty || window.Width < 200) { trace.Append("pencere küçük "); return (null, null); }
+        if (window.IsEmpty || window.Width < 200)
+        {
+            Volatile.Write(ref headerRegion, null);
+            trace.Append("pencere küçük ");
+            return (null, null);
+        }
         var scale = Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0);
         var active = ActiveDocument(root, window);
         if (active is not null)
         {
             // HIZLI YOL (Mac'teki isabet testi gibi): ağacı taramadan başlıktaki birkaç noktaya "burada ne var" diye sorulur.
             var page = active.Cached.BoundingRectangle;
-            var fast = FastHeader(page, scale, trace);
+            var fast = FastHeader(page, scale, trace, out var headerLeft);
+            var right = Math.Min(page.Right, headerLeft + 430 * scale);
+            var region = right - headerLeft >= 120 * scale && page.Height >= 96 * scale
+                ? new HeaderRegion(hwnd, revision, Stopwatch.GetTimestamp(),
+                    new Rect(headerLeft, page.Top + 8 * scale, right - headerLeft, 50 * scale)) : null;
+            Volatile.Write(ref headerRegion, region);
             if (fast.Phone is not null || fast.Name is not null) return fast;
         }
-        // Web sayfasında yavaş yol (tam ağaç taraması) en çok 3 sn'de bir: kart her okumada beklemesin.
-        // (Web sayfası olmayan küçük pencerelerde tek yol budur ve hızlıdır.)
-        if (active is null) return SlowHeader(root, window, scale, active, trace);
-        lock (slowHeader)
-            if (!refresh && slowHeader.TryGetValue(hwnd, out var recent) && DateTime.Now - recent.At < TimeSpan.FromSeconds(3)) { trace.Append("(son tam tarama) "); return recent.Result; }
-        var slow = SlowHeader(root, window, scale, active, trace);
-        lock (slowHeader)
+        else
         {
-            if (slowHeader.Count >= 32 && !slowHeader.ContainsKey(hwnd)) slowHeader.Clear();
-            slowHeader[hwnd] = (DateTime.Now, slow);
+            Volatile.Write(ref headerRegion, null);
+            return SlowHeader(root, window, scale, null, trace);
         }
+
+        // Bir pencere aynı başlıkla başka bir kişiye geçebilir. Yalnız sonuçsuz tarama bekletilir.
+        var key = (hwnd, Native.ProcessId(hwnd), Native.WindowTitle(hwnd));
+        lock (emptyHeaderReads)
+        {
+            if (!refresh && emptyHeaderReads.TryGetValue(key, out var recent)
+                && Stopwatch.GetElapsedTime(recent).TotalMilliseconds < 500)
+            {
+                trace.Append("son tam tarama sonuçsuz · ");
+                return (null, null);
+            }
+            emptyHeaderReads.Remove(key);
+        }
+        var slow = SlowHeader(root, window, scale, active, trace);
+        if (slow is (null, null))
+            lock (emptyHeaderReads)
+            {
+                if (emptyHeaderReads.Count >= 32) emptyHeaderReads.Clear();
+                emptyHeaderReads[key] = Stopwatch.GetTimestamp();
+            }
         return slow;
     }
 
@@ -213,7 +280,7 @@ public static class ChatReader
     /// Başlığı yalnız birkaç noktadan okur: sohbet sütununun sol kenarı yazı kutusundan (sayfanın altı) bulunur; başlıkta
     /// kişi adı/numarası avatarın hemen sağındadır. Numara tek başına metinse ya da başlık düğmesinin adının başındaysa alınır.
     /// </summary>
-    static (string? Phone, string? Name) FastHeader(Rect page, double scale, StringBuilder trace)
+    static (string? Phone, string? Name) FastHeader(Rect page, double scale, StringBuilder trace, out double headerLeft)
     {
         double? paneLeft = null;
         var seenTypes = "";
@@ -230,6 +297,7 @@ public static class ChatReader
             if (paneLeft is not null) break;
         }
         var left = paneLeft ?? page.X + page.Width * 0.36;
+        headerLeft = Math.Clamp(left + 46 * scale, page.Left, page.Right);
         trace.Append($"hızlı yol · yazı kutusu {(paneLeft is null ? $"yok ({seenTypes})" : "var")} · ");
         string? name = null;
         var asked = 0;
@@ -426,12 +494,22 @@ public static class ChatReader
     /// </summary>
     public static (Rect Window, List<ChatListRow> Rows)? ListRows(IntPtr hwnd)
     {
-        var root = AutomationElement.FromHandle(hwnd);
-        var window = root.Current.BoundingRectangle;
-        if (window.IsEmpty || window.Width < 300) return null;
-        var scale = Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0);
-        var active = ActiveDocument(root, window);
-        return ReadListRows(root, window, scale, active);
+        var watch = Stopwatch.StartNew();
+        LastListTrace = "";
+        try
+        {
+            var root = AutomationElement.FromHandle(hwnd);
+            var window = root.Current.BoundingRectangle;
+            if (window.IsEmpty || window.Width < 300) return null;
+            var scale = Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0);
+            return ReadListRows(root, window, scale, ActiveDocument(root, window));
+        }
+        catch (Exception e)
+        {
+            LastListTrace = $"liste okunamadı ({e.GetType().Name})";
+            throw;
+        }
+        finally { LastListTrace = $"{watch.ElapsedMilliseconds} ms · {LastListTrace}"; }
     }
 
     static List<ChatListRow> FastListRows(Rect page, double scale)
@@ -611,33 +689,54 @@ public static class ChatSignals
 {
     public static readonly AutoResetEvent Header = new(false);
     public static readonly AutoResetEvent List = new(false);
-    static int revision;
+    static int revision, listRevision;
     public static int Revision => Volatile.Read(ref revision);
+    public static int ListRevision => Volatile.Read(ref listRevision);
     static Native.WinEventProc? proc;
-    static IntPtr foregroundHook, focusHook;
+    static readonly List<IntPtr> hooks = [];
+
+    public static void WakeList()
+    {
+        Interlocked.Increment(ref listRevision);
+        List.Set();
+    }
 
     /// <summary>Arayüz iş parçacığından (ileti döngüsü olan) bir kez çağrılır.</summary>
     public static void Install()
     {
         if (proc is not null) return;
-        proc = (_, _, hwnd, _, _, _, _) =>
+        proc = (_, kind, hwnd, objectId, childId, _, _) =>
         {
             var foreground = Native.GetForegroundWindow();
             const uint root = 2; // GA_ROOT
             if (hwnd == IntPtr.Zero || (hwnd != foreground && Native.GetAncestor(hwnd, root) != foreground)) return;
-            Interlocked.Increment(ref revision);
-            Header.Set();
-            List.Set();
+            if (kind is Native.EVENT_OBJECT_LOCATIONCHANGE or Native.EVENT_OBJECT_NAMECHANGE)
+            {
+                // Mesaj balonlarının olaylarını değil, yalnız ana pencerenin boyut ve başlık değişimini kullan.
+                if (hwnd != foreground || objectId != 0 || childId != 0) return;
+            }
+            if (kind != Native.EVENT_SYSTEM_SCROLLINGEND)
+            {
+                Interlocked.Increment(ref revision);
+                Header.Set();
+            }
+            WakeList();
         };
-        foregroundHook = Native.SetWinEventHook(Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, proc, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
-        focusHook = Native.SetWinEventHook(Native.EVENT_OBJECT_FOCUS, Native.EVENT_OBJECT_FOCUS, IntPtr.Zero, proc, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
+        foreach (var kind in new[] { Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_OBJECT_FOCUS,
+                     Native.EVENT_SYSTEM_SCROLLINGEND, Native.EVENT_OBJECT_LOCATIONCHANGE, Native.EVENT_OBJECT_NAMECHANGE })
+        {
+            var hook = Native.SetWinEventHook(kind, kind, IntPtr.Zero, proc, 0, 0,
+                Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
+            if (hook != IntPtr.Zero) hooks.Add(hook);
+        }
     }
 
     public static void Uninstall()
     {
-        if (foregroundHook != IntPtr.Zero) Native.UnhookWinEvent(foregroundHook);
-        if (focusHook != IntPtr.Zero) Native.UnhookWinEvent(focusHook);
-        foregroundHook = focusHook = IntPtr.Zero;
+        foreach (var hook in hooks) Native.UnhookWinEvent(hook);
+        hooks.Clear();
         proc = null;
+        Header.Set();
+        List.Set();
     }
 }
