@@ -11,4 +11,24 @@
   <ItemGroup>
     <ProjectReference Include="..\Gozcu.Core\Gozcu.Core.csproj" />
   </ItemGroup>
+  <!-- Ekran Çeviri saf testleri (EkranCeviri/): ÜRETİM dosyaları windows/Gozcu.Ceviri'den doğrudan derlenir, kopya değil.
+       Liste, EkranCeviri deposundaki Testler/Saf/Saf.csproj'un listesi: WPF'e ve Windows API'sine dokunmayan dosyalar.
+       Yeni saf dosya bu listeye eklenir. -->
+  <ItemGroup>
+    <Compile Include="../Gozcu.Ceviri/Ceviri/Kalite.cs" Link="EkranCeviri/Uretim/Ceviri/Kalite.cs" />
+    <Compile Include="../Gozcu.Ceviri/Ceviri/Lehce.cs" Link="EkranCeviri/Uretim/Ceviri/Lehce.cs" />
+    <Compile Include="../Gozcu.Ceviri/Ceviri/Defterler.cs" Link="EkranCeviri/Uretim/Ceviri/Defterler.cs" />
+    <Compile Include="../Gozcu.Ceviri/Ceviri/GidenKapisi.cs" Link="EkranCeviri/Uretim/Ceviri/GidenKapisi.cs" />
+    <Compile Include="../Gozcu.Ceviri/Ceviri/KaliteTuru.cs" Link="EkranCeviri/Uretim/Ceviri/KaliteTuru.cs" />
+    <Compile Include="../Gozcu.Ceviri/Ceviri/YanitCozucu.cs" Link="EkranCeviri/Uretim/Ceviri/YanitCozucu.cs" />
+    <Compile Include="../Gozcu.Ceviri/Ceviri/OturumOnbellegi.cs" Link="EkranCeviri/Uretim/Ceviri/OturumOnbellegi.cs" />
+    <Compile Include="../Gozcu.Ceviri/Ceviri/SohbetGecmisi.cs" Link="EkranCeviri/Uretim/Ceviri/SohbetGecmisi.cs" />
+    <Compile Include="../Gozcu.Ceviri/Ekran/Hareket.cs" Link="EkranCeviri/Uretim/Ekran/Hareket.cs" />
+    <Compile Include="../Gozcu.Ceviri/Cekirdek/ArizaGunlugu.cs" Link="EkranCeviri/Uretim/Cekirdek/ArizaGunlugu.cs" />
+    <Compile Include="../Gozcu.Ceviri/Cekirdek/Teshis.cs" Link="EkranCeviri/Uretim/Cekirdek/Teshis.cs" />
+    <Compile Include="../Gozcu.Ceviri/Cekirdek/Diller.cs" Link="EkranCeviri/Uretim/Cekirdek/Diller.cs" />
+    <Compile Include="../Gozcu.Ceviri/Cekirdek/DurumMetni.cs" Link="EkranCeviri/Uretim/Cekirdek/DurumMetni.cs" />
+    <Compile Include="../Gozcu.Ceviri/Cekirdek/Geometri.cs" Link="EkranCeviri/Uretim/Cekirdek/Geometri.cs" />
+    <Compile Include="../Gozcu.Ceviri/Kisayol/KisayolMetni.cs" Link="EkranCeviri/Uretim/Kisayol/KisayolMetni.cs" />
+  </ItemGroup>
 </Project>

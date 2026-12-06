@@ -33,7 +33,10 @@ public sealed class Shell : IDisposable, IShellHost
     public Updater Updater { get; }
     readonly SentenceFixer sentences;
     public Shortcut? ActiveSentenceShortcut => sentences.Active;
-    /// <summary>Noktalama kısayolunu uygular; OtoTıklayıcı'nın tuşuyla çakışan kısayol kurulmaz (alçak düzey kanca onu yutar).</summary>
+    /// <summary>
+    /// Noktalama kısayolu: OtoTıklayıcı'nın tuşuyla (alçak düzey kanca onu yutar) ya da Gözcü'nün içindeki Ekran Çeviri'nin
+    /// birleşimiyle çakışırsa kurulmaz ve nedeni söylenir.
+    /// </summary>
     public string? ApplySentence(bool enabled, Shortcut? shortcut)
     {
         if (enabled && shortcut is not null && InputConflicts.ForSentence(shortcut, Repeater.Shared) is { } conflict)
@@ -42,10 +45,15 @@ public sealed class Shell : IDisposable, IShellHost
             InputConflicts.Sentence = null;
             return conflict;
         }
-        var problem = sentences.Apply(enabled, shortcut);
+        var problem = Hotkeys.ApplySentence(sentences, enabled, shortcut);
         InputConflicts.Sentence = sentences.Active;
         return problem;
     }
+    /// <summary>Gözcü'nün içindeki Ekran Çeviri (eskiden ayrı program).</summary>
+    readonly EkranCeviriServisi translator;
+    /// <summary>Tepsi menüsü açılırken öndeki uygulama penceresi (bölge seçiminden sonra odak oraya döner).</summary>
+    IntPtr trayTarget;
+    string balloonPage = "Payda";
     DispatcherTimer? updateTimer;
     /// <summary>Son balon güncelleme uyarısıysa tıklamak güncellemeyi başlatır.</summary>
     bool balloonIsUpdate;
@@ -101,6 +109,10 @@ public sealed class Shell : IDisposable, IShellHost
             Log.Write($"noktalama: kayıtlı kısayol kullanılamıyor ({Settings.SentenceFixShortcut}); {Shortcut.Default} kullanılıyor");
         if (ApplySentence(Settings.SentenceFixEnabled, savedShortcut ?? Shortcut.Default) is { } sentenceProblem)
             Log.Write("noktalama: " + sentenceProblem);
+        // Ekran Çeviri: açılışta yalnız ayar okunur ve "Yazdığımı çevir" kısayolu kaydedilir; çeviri motoru ilk kullanımda kurulur.
+        translator = new EkranCeviriServisi((title, body) => ui.BeginInvoke(() => Balloon(title, body, page: "Ekran Çeviri")));
+        EkranCeviriServisi.Shared = translator;
+        if (translator.ApplyHotkey() is { } translateProblem) Log.Write("ekran çeviri: " + translateProblem);
 
         CreateTray();
         Service.Start();
@@ -120,14 +132,31 @@ public sealed class Shell : IDisposable, IShellHost
             Balloon("Gözcü güncellendi", $"Sürüm {Updater.CurrentVersion} çalışıyor.");
         if (Settings.LastRunVersion != Updater.CurrentVersion) { Settings.LastRunVersion = Updater.CurrentVersion; Settings.Save(); }
         StartUpdateChecks();
-        EkranCeviriTool.StartIfWanted();
+        MigrateEkranCeviri();
         Log.Write("Gözcü başladı " + Updater.CurrentVersion);
     }
 
-    void Balloon(string title, string body, bool update = false)
+    void Balloon(string title, string body, bool update = false, string page = "Payda")
     {
         balloonIsUpdate = update;
+        balloonPage = page;
         tray?.ShowBalloonTip(8000, title, body, WinForms.ToolTipIcon.Info);
+    }
+
+    /// <summary>Eski ayrı Ekran Çeviri'den geçiş (arka planda): açıksa kapatılır, ayarları ve anahtarı alınır, dosyası
+    /// silinir, kullanıcıya bir kez bildirilir. Eski program kısayolu tutuyorduysa Gözcü kısayolu yeniden kaydeder.</summary>
+    void MigrateEkranCeviri()
+    {
+        var folder = translator.Folder;
+        Task.Run(() => EkranCeviriGecis.Run(folder)).ContinueWith(task => ui.BeginInvoke(() =>
+        {
+            if (stopping) return;
+            if (task.Exception is { } failure) { Log.Write("ekran çeviri geçişi: " + failure.InnerException?.GetType().Name); return; }
+            var result = task.Result;
+            if (result.Imported > 0) translator.Reload();
+            else if (result.Closed > 0) translator.ApplyHotkey();
+            if (result.Notice is { } notice) Balloon(notice.Title, notice.Body, page: "Ekran Çeviri");
+        }), TaskScheduler.Default);
     }
 
     // ---------- Güncelleme ----------
@@ -180,6 +209,21 @@ public sealed class Shell : IDisposable, IShellHost
         expandItem.CheckedChanged += (_, _) => { Replies.Library.ExpansionEnabled = expandItem.Checked; Replies.Save(); };
         menu.Items.Add(expandItem);
         menu.Items.Add(new WinForms.ToolStripSeparator());
+        // Ekran Çeviri (Mac'te ToolHub menüsündeki gibi): bölge seç, yazdığını çevir, ekrandaki çeviriyi kapat.
+        var regionItem = new WinForms.ToolStripMenuItem("Ekranı çevir (bölge seç)");
+        regionItem.Click += (_, _) => RunTranslator(() => translator.TranslateRegion(trayTarget));
+        menu.Items.Add(regionItem);
+        var typedItem = new WinForms.ToolStripMenuItem("Yazdığımı çevir");
+        typedItem.Click += (_, _) => RunTranslator(async () =>
+        {
+            if (trayTarget != IntPtr.Zero) { Native.SetForegroundWindow(trayTarget); await Task.Delay(250); }
+            translator.TranslateTyped();
+        });
+        menu.Items.Add(typedItem);
+        var closeTranslationItem = new WinForms.ToolStripMenuItem("Ekrandaki çeviriyi kapat") { Visible = false };
+        closeTranslationItem.Click += (_, _) => translator.CloseOverlay();
+        menu.Items.Add(closeTranslationItem);
+        menu.Items.Add(new WinForms.ToolStripSeparator());
         var startItem = new WinForms.ToolStripMenuItem("Oturum açılınca başlat") { CheckOnClick = true, Checked = Autostart.IsEnabled };
         startItem.CheckedChanged += (_, _) => { try { Autostart.Set(startItem.Checked); } catch (Exception e) { Log.Write("başlangıç: " + e.Message); } };
         menu.Items.Add(startItem);
@@ -197,15 +241,29 @@ public sealed class Shell : IDisposable, IShellHost
             cardItem.Checked = Settings.ShowCustomerCard;
             expandItem.Checked = Replies.Library.ExpansionEnabled;
             startItem.Checked = Autostart.IsEnabled;
+            trayTarget = EkranCeviriServisi.WindowBehindGozcu();
+            closeTranslationItem.Visible = translator.OverlayOpen;
+            regionItem.Enabled = !translator.Busy;
+            typedItem.Enabled = !translator.Busy;
+            typedItem.Text = translator.Settings.KisayolAcik ? $"Yazdığımı çevir ({translator.HotkeyText})" : "Yazdığımı çevir";
         };
         tray.ContextMenuStrip = menu;
         tray.MouseClick += (_, e) => { if (e.Button == WinForms.MouseButtons.Left) ShowMain(); };
         tray.BalloonTipClicked += (_, _) =>
         {
             if (balloonIsUpdate && Updater.Available is not null) { InstallUpdate(); return; }
-            ShowMain(); main?.ShowPage("Payda");
+            ShowMain(); main?.ShowPage(balloonPage);
         };
     }
+
+    /// <summary>Tepsi menüsünden Ekran Çeviri eylemi: menü kapanınca çalışır, hata Gözcü'yü düşürmez.</summary>
+    void RunTranslator(Action action) => RunTranslator(() => { action(); return Task.CompletedTask; });
+
+    void RunTranslator(Func<Task> action) => ui.BeginInvoke(async () =>
+    {
+        try { await action(); }
+        catch (Exception e) { Log.Write("ekran çeviri (tepsi): " + e.GetType().Name); Balloon("Ekran Çeviri", "Çeviri başlatılamadı: " + e.Message, page: "Ekran Çeviri"); }
+    });
 
     public void ShowMain()
     {
@@ -385,6 +443,7 @@ public sealed class Shell : IDisposable, IShellHost
         ChatSignals.Uninstall();
         updateTimer?.Stop();
         sentences.Dispose();
+        translator.Dispose();
         Service.Stop();
         keyboard.Dispose();
         InputHooks.Shared.Stop();

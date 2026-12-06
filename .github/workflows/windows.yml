@@ -43,7 +43,7 @@ jobs:
           Write-Host "Sürüm: $v"
 
       - name: Çekirdek testleri
-        run: dotnet test windows/Gozcu.Core.Tests -c Release --logger "console;verbosity=normal"
+        run: dotnet test windows/Gozcu.Core.Tests -c Release --logger "console;verbosity=detailed"
 
       - name: Yayınla (tek dosya, .NET kurulumu gerektirmez)
         run: >
@@ -51,6 +51,11 @@ jobs:
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
           -p:EnableCompressionInSingleFile=true -p:DebugType=none
           -p:Version=${{ steps.surum.outputs.version }} -o out
+
+      - name: Paket boyutu
+        run: |
+          $exe = Get-Item out\Gozcu.exe
+          Write-Host ("Gozcu.exe: {0:N0} bayt ({1:N1} MB)" -f $exe.Length, ($exe.Length / 1MB))
 
       - name: Uygulama içi sınama
         env:
