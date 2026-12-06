@@ -1,3 +1,5 @@
+using Gozcu.Core;
+
 namespace Gozcu.App;
 
 /// <summary>
@@ -47,4 +49,20 @@ public static class Hotkeys
 
     public static string ConflictMessage(string owner, string combo) =>
         $"{combo} kısayolunu Gözcü’de {owner} kullanıyor; başka bir kısayol seç.";
+
+    /// <summary>Noktalama düzelticinin kaydı (Shell ve sınama aynı yoldan geçer): birleşimi başka bir Gözcü aracı
+    /// kullanıyorsa kaydetmez ve nedenini döner; kaydedince sahipliği yazar. Hata metni ya da null.</summary>
+    public static string? ApplySentence(SentenceFixer fixer, bool enabled, Shortcut? shortcut)
+    {
+        if (enabled && shortcut is { IsValid: true } wanted && OwnerOf(wanted.Modifiers, (uint)wanted.Key, Sentence) is { } owner)
+        {
+            fixer.Apply(false, null);
+            Release(Sentence);
+            return ConflictMessage(owner, wanted.ToString());
+        }
+        var problem = fixer.Apply(enabled, shortcut);
+        if (fixer.Active is { } active) Claim(Sentence, active.Modifiers, (uint)active.Key);
+        else Release(Sentence);
+        return problem;
+    }
 }
