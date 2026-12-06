@@ -220,12 +220,20 @@ public sealed class AccessEngine
         string? other = null;
         try
         {
-            if (Process.GetProcessesByName("goodbyedpi").Length > 0) other = "GoodbyeDPI";
-            else if (!running && Process.GetProcessesByName("winws").Length > 0) other = "zapret (winws)";
-            else if (Process.GetProcessesByName("winws2").Length > 0) other = "zapret2 (winws2)";
+            if (IsRunning("goodbyedpi")) other = "GoodbyeDPI";
+            else if (!running && IsRunning("winws")) other = "zapret (winws)";
+            else if (IsRunning("winws2")) other = "zapret2 (winws2)";
         }
         catch { }
         return new AccessStatus(Supported, Downloaded, service.Exists, running, service.AutoStart, File.Exists(DnsBackupPath), Directory.Exists(InstallDir), other);
+    }
+
+    /// <summary>Sayfa 4 sn'de bir sorar: Process nesneleri (her biri bir çekirdek tutamacı) beklenmeden bırakılsın.</summary>
+    static bool IsRunning(string name)
+    {
+        var found = Process.GetProcessesByName(name);
+        foreach (var p in found) p.Dispose();
+        return found.Length > 0;
     }
 
     /// <summary>Resmî GitHub sürümünden indirir, paketin ve her dosyanın SHA-256'sını denetler. Hata metni ya da null.</summary>

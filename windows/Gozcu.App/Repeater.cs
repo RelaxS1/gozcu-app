@@ -155,12 +155,13 @@ public static class RepeaterLabels
 }
 
 /// <summary>
-/// OtoTıklayıcı (Mac'teki RepeaterController'ın Windows karşılığı). Ayrı bir iş parçacığında düşük düzey fare kancası
-/// (WH_MOUSE_LL; tetik klavye tuşuysa WH_KEYBOARD_LL) seçilen tuşu yakalar ve yutar; tekrarlama ayrı, yüksek öncelikli bir
-/// iş parçacığında yüksek çözünürlüklü zamanlayıcı + SendInput ile yapılır. Gözcü'nün ürettiği olaylar (Native.GozcuMark)
-/// tetik sayılmaz. Kanca kendi iş parçacığında olduğu için arayüz meşgulken de fare gecikmez.
+/// OtoTıklayıcı (Mac'teki RepeaterController'ın Windows karşılığı). Ortak giriş katmanına (<see cref="InputHooks"/>: tek fare +
+/// tek klavye kancası, kendi yüksek öncelikli iş parçacığında) İLK abone olarak bağlanır; seçilen tetiği yakalar ve yutar
+/// (yuttuğu tetik Hazır Yanıtlar'ın kısayoluna karışmaz). Tekrarlama ayrı, yüksek öncelikli bir iş parçacığında yüksek
+/// çözünürlüklü zamanlayıcı + SendInput ile yapılır. Gözcü'nün ürettiği olaylar (Native.GozcuMark) tetik sayılmaz.
+/// Kanca arayüz iş parçacığında olmadığı için arayüz meşgulken de fare gecikmez.
 /// </summary>
-public sealed class Repeater : IDisposable
+public sealed class Repeater : IDisposable, IInputSubscriber
 {
     static Repeater? shared;
     /// <summary>Uygulamanın tek OtoTıklayıcı'sı (ayarlar AppPaths.Root\ototiklayici.json).</summary>
@@ -180,14 +181,10 @@ public sealed class Repeater : IDisposable
     readonly string? path;
     readonly RepeatEngine engine = new();
     readonly Dispatcher? dispatcher;
-    readonly Native.LowLevelProc mouseProc, keyProc;
     volatile Config config;
-    Thread? hookThread;
-    volatile uint hookThreadId;
     // Yalnız kanca iş parçacığında değişir.
-    IntPtr mouseHook, keyHook;
     readonly bool[] keysDown = new bool[256];
-    volatile bool mouseReady, keyReady, hookFailed, started, capturing;
+    volatile bool started, capturing;
     int consumed = -1;
     int notifyPending;
     PressInfo? lastPress;
@@ -202,8 +199,6 @@ public sealed class Repeater : IDisposable
         config = new Config(settings.Enabled, settings.Trigger.CanTrigger ? settings.Trigger : RepeaterSettings.DefaultTrigger,
             settings.Output.CanOutput ? settings.Output : RepeaterSettings.DefaultOutput, settings.Mode, RepeaterSettings.NormalizedRate(settings.Rate));
         dispatcher = Application.Current?.Dispatcher;
-        mouseProc = MouseCallback;
-        keyProc = KeyCallback;
     }
 
     // ---------- Ayarlar (Mac'teki didSet davranışı: değişince tekrarlama durur, kaydedilir) ----------
@@ -280,11 +275,11 @@ public sealed class Repeater : IDisposable
     public bool IsRepeating => engine.Active;
     public bool Started => started;
     /// <summary>Fare kancası kurulu ve dinliyor.</summary>
-    public bool HookReady => mouseReady;
+    public bool HookReady => started && InputHooks.Shared.MouseReady;
     /// <summary>Tetik klavye tuşuyken klavye kancası kurulu.</summary>
-    public bool KeyboardHookReady => keyReady;
+    public bool KeyboardHookReady => started && InputHooks.Shared.KeyboardReady;
     /// <summary>Windows kancayı kurmadı (çok nadir; "Yeniden dene").</summary>
-    public bool HookFailed => hookFailed;
+    public bool HookFailed => started && InputHooks.Shared.Failed;
     public PressInfo? LastPress => Volatile.Read(ref lastPress);
     public RunSummary? LastRun => Volatile.Read(ref lastRun);
     /// <summary>Süren tekrarlamanın tık sayısı.</summary>
@@ -292,13 +287,13 @@ public sealed class Repeater : IDisposable
 
     // ---------- Başlat / durdur ----------
 
-    /// <summary>Kanca iş parçacığını başlatır (Gözcü açılırken bir kez).</summary>
+    /// <summary>Ortak giriş katmanına bağlanır (Gözcü açılırken bir kez).</summary>
     public void Start()
     {
         if (started) return;
         started = true;
-        hookThread = new Thread(HookLoop) { IsBackground = true, Name = "Gözcü OtoTıklayıcı kancası", Priority = ThreadPriority.Highest };
-        hookThread.Start();
+        InputHooks.Shared.StateChanged += Notify;
+        InputHooks.Shared.Add(this);
         try
         {
             SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -309,12 +304,14 @@ public sealed class Repeater : IDisposable
         Notify();
     }
 
-    /// <summary>Kancaları kaldırır, tekrarlamayı durdurur (sınama ve kapanış).</summary>
+    /// <summary>Kancalardan ayrılır, tekrarlamayı durdurur (sınama ve kapanış).</summary>
     public void Shutdown()
     {
         if (!started) return;
-        started = false;
         ResetPress();
+        started = false;
+        InputHooks.Shared.Remove(this);
+        InputHooks.Shared.StateChanged -= Notify;
         try
         {
             SystemEvents.SessionSwitch -= OnSessionSwitch;
@@ -322,10 +319,6 @@ public sealed class Repeater : IDisposable
         }
         catch { }
         AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
-        if (hookThreadId != 0) RepeaterNative.PostThreadMessage(hookThreadId, RepeaterNative.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
-        hookThread?.Join(2000);
-        hookThread = null;
-        hookThreadId = 0;
         engine.WaitReleased(100);
         Notify();
     }
@@ -337,7 +330,7 @@ public sealed class Repeater : IDisposable
     }
 
     /// <summary>Kancayı yeniden kurmayı dener.</summary>
-    public void Refresh() => RequestSync();
+    public void Refresh() => InputHooks.Shared.Rehook();
 
     public void StopRepeating()
     {
@@ -418,118 +411,63 @@ public sealed class Repeater : IDisposable
     /// <summary>Günlük dosyası kanca iş parçacığını bekletmesin.</summary>
     static void LogLater(string line) => ThreadPool.QueueUserWorkItem(_ => Log.Write(line));
 
-    // ---------- Kanca iş parçacığı ----------
-
-    void HookLoop()
-    {
-        hookThreadId = RepeaterNative.GetCurrentThreadId();
-        RepeaterNative.PeekMessage(out _, IntPtr.Zero, 0, 0, 0);   // ileti kuyruğunu oluştur (PostThreadMessage için)
-        if (started) SyncHooks();
-        while (started && RepeaterNative.GetMessage(out var message, IntPtr.Zero, 0, 0) > 0)
-            if (message.message == RepeaterNative.WM_APP_SYNC) SyncHooks();
-        if (mouseHook != IntPtr.Zero) Native.UnhookWindowsHookEx(mouseHook);
-        if (keyHook != IntPtr.Zero) Native.UnhookWindowsHookEx(keyHook);
-        mouseHook = keyHook = IntPtr.Zero;
-        mouseReady = keyReady = false;
-    }
-
     void RequestSync()
     {
-        var id = hookThreadId;
-        if (id != 0) RepeaterNative.PostThreadMessage(id, RepeaterNative.WM_APP_SYNC, IntPtr.Zero, IntPtr.Zero);
+        if (started) InputHooks.Shared.Refresh();
     }
 
-    /// <summary>Etkinken fare kancası; tetik klavye tuşuysa klavye kancası. Basılı bir tetik bırakılana dek kanca kalır (bırakış da yutulsun).</summary>
-    void SyncHooks()
+    // ---------- Ortak giriş katmanı (kanca iş parçacığı) ----------
+
+    public int Order => 0;
+    /// <summary>Etkinken fare kancası. Basılı bir tetik bırakılana dek kanca kalır (bırakış da yutulsun).</summary>
+    public bool WantsMouse
     {
+        get
+        {
+            if (!started) return false;
+            var held = RepeaterInput.Decode(Volatile.Read(ref consumed));
+            return config.Enabled || held is not null && held.Value.IsMouse;
+        }
+    }
+    /// <summary>Tetik klavye tuşuyken klavye kancası.</summary>
+    public bool WantsKeyboard
+    {
+        get
+        {
+            if (!started) return false;
+            var c = config;
+            var held = RepeaterInput.Decode(Volatile.Read(ref consumed));
+            if (c.Enabled && !c.Trigger.IsMouse || held is not null && !held.Value.IsMouse) return true;
+            Array.Clear(keysDown);   // klavye dinlenmezken basılı sanılan tuş kalmasın
+            return false;
+        }
+    }
+
+    public void OnSwallowed() { }
+
+    public bool OnMouse(in MouseInput mouse)
+    {
+        // Sol / sağ tık tetik olamaz (Mac'teki gibi); yalnız orta ve yan tuşlar incelenir.
+        if (!started || mouse.Marked || mouse.Button < 2) return false;
+        var input = RepeaterInput.Mouse(mouse.Button);
+        return mouse.Down ? HandlePress(input, mayStart: true) : HandleRelease(input);
+    }
+
+    public bool OnKey(in KeyInput key)
+    {
+        if (!started || key.Marked || key.Vk is < 0 or > 255) return false;
+        var vk = key.Vk;
+        var repeat = keysDown[vk];
+        keysDown[vk] = key.Down;
         var c = config;
-        var held = RepeaterInput.Decode(Volatile.Read(ref consumed));
-        var wantMouse = c.Enabled || held is not null && held.Value.IsMouse;
-        var wantKeys = c.Enabled && !c.Trigger.IsMouse || held is not null && !held.Value.IsMouse;
-        var failed = false;
-        if (wantMouse && mouseHook == IntPtr.Zero)
-        {
-            mouseHook = Native.SetWindowsHookEx(RepeaterNative.WH_MOUSE_LL, mouseProc, Native.GetModuleHandle(null), 0);
-            if (mouseHook == IntPtr.Zero) { failed = true; LogLater("OtoTıklayıcı fare kancası kurulamadı: " + Marshal.GetLastWin32Error()); }
-        }
-        else if (!wantMouse && mouseHook != IntPtr.Zero)
-        {
-            Native.UnhookWindowsHookEx(mouseHook);
-            mouseHook = IntPtr.Zero;
-        }
-        if (wantKeys && keyHook == IntPtr.Zero)
-        {
-            Array.Clear(keysDown);
-            keyHook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, keyProc, Native.GetModuleHandle(null), 0);
-            if (keyHook == IntPtr.Zero) { failed = true; LogLater("OtoTıklayıcı klavye kancası kurulamadı: " + Marshal.GetLastWin32Error()); }
-        }
-        else if (!wantKeys && keyHook != IntPtr.Zero)
-        {
-            Native.UnhookWindowsHookEx(keyHook);
-            keyHook = IntPtr.Zero;
-        }
-        mouseReady = mouseHook != IntPtr.Zero;
-        keyReady = keyHook != IntPtr.Zero;
-        hookFailed = failed;
-        Notify();
-    }
-
-    IntPtr MouseCallback(int nCode, IntPtr wParam, IntPtr lParam)
-    {
-        if (nCode >= 0)
-        {
-            var message = wParam.ToInt32();
-            // Fare hareketi ve sol/sağ tık hiç incelenmez: kanca sistemin faresini yavaşlatmasın.
-            if (message is RepeaterNative.WM_MBUTTONDOWN or RepeaterNative.WM_MBUTTONUP or RepeaterNative.WM_XBUTTONDOWN or RepeaterNative.WM_XBUTTONUP)
-            {
-                try
-                {
-                    var info = Marshal.PtrToStructure<RepeaterNative.MSLLHOOKSTRUCT>(lParam);
-                    if (info.dwExtraInfo != Native.GozcuMark)
-                    {
-                        var middle = message is RepeaterNative.WM_MBUTTONDOWN or RepeaterNative.WM_MBUTTONUP;
-                        var button = middle ? 2 : (info.mouseData >> 16) == RepeaterNative.XBUTTON1 ? 3 : 4;
-                        var input = RepeaterInput.Mouse(button);
-                        var down = message is RepeaterNative.WM_MBUTTONDOWN or RepeaterNative.WM_XBUTTONDOWN;
-                        if (down ? HandlePress(input, mayStart: true) : HandleRelease(input)) return 1;   // tetik yutulur
-                    }
-                }
-                catch (Exception e) { LogLater("OtoTıklayıcı fare kancası: " + e.GetType().Name); }
-            }
-        }
-        return Native.CallNextHookEx(mouseHook, nCode, wParam, lParam);
-    }
-
-    IntPtr KeyCallback(int nCode, IntPtr wParam, IntPtr lParam)
-    {
-        if (nCode >= 0)
-        {
-            try
-            {
-                var message = wParam.ToInt32();
-                var info = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
-                if (info.dwExtraInfo != Native.GozcuMark && info.vkCode < 256)
-                {
-                    var vk = (int)info.vkCode;
-                    var input = RepeaterInput.Key(vk);
-                    if (message is RepeaterNative.WM_KEYUP or RepeaterNative.WM_SYSKEYUP)
-                    {
-                        keysDown[vk] = false;
-                        if (HandleRelease(input)) return 1;
-                    }
-                    else if (message is RepeaterNative.WM_KEYDOWN or RepeaterNative.WM_SYSKEYDOWN)
-                    {
-                        var repeat = keysDown[vk];
-                        keysDown[vk] = true;
-                        // Basılı tutulan tuşun otomatik tekrarı yeni basış sayılmaz (Mac: keyboardEventAutorepeat).
-                        if (repeat) { if (Volatile.Read(ref consumed) == input.Encoded) return 1; }
-                        else if (HandlePress(input, mayStart: !ModifierDown(vk))) return 1;
-                    }
-                }
-            }
-            catch (Exception e) { LogLater("OtoTıklayıcı klavye kancası: " + e.GetType().Name); }
-        }
-        return Native.CallNextHookEx(keyHook, nCode, wParam, lParam);
+        var held = Volatile.Read(ref consumed);
+        var input = RepeaterInput.Key(vk);
+        // Klavye tetiği yokken (kapalı ya da tetik fare tuşu) yazılan tuşlara hiç dokunulmaz: Hazır Yanıtlar'a olduğu gibi geçer.
+        if ((!c.Enabled || c.Trigger.IsMouse) && held != input.Encoded) return false;
+        if (!key.Down) return HandleRelease(input);
+        // Basılı tutulan tuşun otomatik tekrarı yeni basış sayılmaz (Mac: keyboardEventAutorepeat).
+        if (repeat) return held == input.Encoded;
+        return HandlePress(input, mayStart: !ModifierDown(vk));
     }
 
     /// <summary>Shift / Ctrl / Alt / Windows basılıyken klavye tetiği başlatmaz (Mac'teki gibi; kısayollar bozulmasın).</summary>

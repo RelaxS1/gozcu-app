@@ -69,7 +69,24 @@ public sealed record Shortcut(bool Ctrl, bool Alt, bool Shift, bool Win, int Key
     }
 
     public bool IsFunctionKey => Key is >= 0x70 and <= 0x87;
-    public bool IsValid => KeyName(Key).Length > 0 && (IsFunctionKey || Ctrl || Alt || Win);
+    public bool IsValid => KeyName(Key).Length > 0 && (IsFunctionKey || Ctrl || Alt || Win) && Reserved is null;
+
+    /// <summary>
+    /// Her uygulamanın kullandığı kısayollar genel kısayol yapılamaz: RegisterHotKey onları bütün uygulamalardan alır
+    /// (Ctrl+V hiçbir yerde yapıştırmaz olur) ve Gözcü'nün kendi Ctrl+C / Ctrl+V'si (Noktalama, Hazır Yanıtlar) kısayolu
+    /// yeniden tetikler. Engelliyse kullanıcıya gösterilecek metin, değilse null.
+    /// </summary>
+    public string? Reserved => (Ctrl, Alt, Shift, Win, Key) switch
+    {
+        (true, false, false, false, 'C') => "Ctrl+C Windows’un kopyalama kısayolu; başka bir kısayol seç.",
+        (true, false, false, false, 'V') => "Ctrl+V Windows’un yapıştırma kısayolu; başka bir kısayol seç.",
+        (true, false, false, false, 'X') => "Ctrl+X Windows’un kesme kısayolu; başka bir kısayol seç.",
+        (true, false, false, false, 'A') => "Ctrl+A Windows’un tümünü seçme kısayolu; başka bir kısayol seç.",
+        (true, false, false, false, 'Z') => "Ctrl+Z Windows’un geri alma kısayolu; başka bir kısayol seç.",
+        (true, false, false, false, 'Y') => "Ctrl+Y Windows’un yineleme kısayolu; başka bir kısayol seç.",
+        (false, true, false, false, 0x73) => "Alt+F4 pencere kapatma kısayolu; başka bir kısayol seç.",
+        _ => null,
+    };
 
     public override string ToString() =>
         string.Join("+", new[] { Ctrl ? "Ctrl" : null, Alt ? "Alt" : null, Shift ? "Shift" : null, Win ? "Win" : null, KeyName(Key) }.Where(p => !string.IsNullOrEmpty(p)));

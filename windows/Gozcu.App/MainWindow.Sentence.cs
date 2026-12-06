@@ -36,7 +36,7 @@ public sealed partial class MainWindow
         recorder.LostKeyboardFocus += (_, _) =>
         {
             recorder.Text = (pending ?? saved).ToString();
-            ShowStatus(shell.ApplySentence(settings.SentenceFixEnabled, Shortcut.Parse(settings.SentenceFixShortcut)));
+            ShowStatus(shell.ApplySentence(settings.SentenceFixEnabled, saved));
         };
         recorder.PreviewKeyDown += (_, e) =>
         {
@@ -47,7 +47,8 @@ public sealed partial class MainWindow
             var mods = Keyboard.Modifiers;
             var candidate = new Shortcut(mods.HasFlag(ModifierKeys.Control), mods.HasFlag(ModifierKeys.Alt), mods.HasFlag(ModifierKeys.Shift),
                 mods.HasFlag(ModifierKeys.Windows), KeyInterop.VirtualKeyFromKey(key));
-            if (candidate.IsValid) { pending = candidate; recorder.Text = candidate.ToString(); }
+            if (candidate.IsValid) { pending = candidate; recorder.Text = candidate.ToString(); ShowStatus(null); }
+            else if (candidate.Reserved is { } reserved) { recorder.Text = "Tuşlara bas…"; ShowStatus(reserved); }
             else recorder.Text = "Ctrl, Alt ya da Win ile birlikte bas (F tuşları tek başına olur)";
         };
         var save = Ui.Button("Kısayolu kaydet", () =>
@@ -71,9 +72,10 @@ public sealed partial class MainWindow
         {
             settings.SentenceFixEnabled = v;
             settings.Save();
-            ShowStatus(shell.ApplySentence(v, Shortcut.Parse(settings.SentenceFixShortcut)));
+            ShowStatus(shell.ApplySentence(v, saved));
         });
-        ShowStatus(null);
+        // Açılışta OtoTıklayıcı'yla çakıştığı için kurulmadıysa nedenini göster ("Kapalı." yerine).
+        ShowStatus(settings.SentenceFixEnabled && shell.ActiveSentenceShortcut is null ? InputConflicts.ForSentence(saved, Repeater.Shared) : null);
         page.Children.Add(Section("Noktalama düzeltici", "Bir sohbette (WhatsApp, Ferdium, tarayıcı…) metni seç ve kısayola bas: seçili metin yerinde düzeltilir.",
             enabled,
             Ui.Row(8, Ui.Caption("Kısayol"), recorder, save, reset),

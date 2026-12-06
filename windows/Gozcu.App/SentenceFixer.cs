@@ -28,6 +28,8 @@ public sealed class SentenceFixer : IDisposable
     public Shortcut? Active { get; private set; }
     /// <summary>Kısayol basıldı (sınama sayar).</summary>
     public event Action? Pressed;
+    /// <summary>true → bu basış yok sayılır (OtoTıklayıcı kısayolun tuşunu tekrarlarken).</summary>
+    public Func<bool>? Ignore { get; set; }
 
     public SentenceFixer()
     {
@@ -40,10 +42,18 @@ public sealed class SentenceFixer : IDisposable
         if (msg == WM_HOTKEY && wParam.ToInt32() == HotkeyId)
         {
             handled = true;
+            // OtoTıklayıcı kısayolun tuşunu tekrarlıyorsa her tekrar Ctrl+C / Ctrl+V'yi tetiklemesin.
+            if (Ignore?.Invoke() == true) { Log.Write("noktalama: OtoTıklayıcı aynı tuşu tekrarlarken kısayol yok sayıldı"); return IntPtr.Zero; }
             Pressed?.Invoke();
-            _ = RunAsync();
+            _ = RunLoggedAsync();
         }
         return IntPtr.Zero;
+    }
+
+    async Task RunLoggedAsync()
+    {
+        try { await RunAsync(); }
+        catch (Exception e) { Log.Write("noktalama: beklenmeyen hata " + e.GetType().Name); }
     }
 
     /// <summary>Kısayolu (yeniden) kaydeder. Hata metni ya da null.</summary>
@@ -52,6 +62,7 @@ public sealed class SentenceFixer : IDisposable
         if (registered) { UnregisterHotKey(window.Handle, HotkeyId); registered = false; }
         Active = null;
         if (!enabled) return null;
+        if (shortcut?.Reserved is { } reserved) return reserved;
         if (shortcut is not { IsValid: true }) return "Geçerli bir kısayol seç (ör. Ctrl+Alt+N).";
         if (!RegisterHotKey(window.Handle, HotkeyId, shortcut.Modifiers | MOD_NOREPEAT, (uint)shortcut.Key))
         {
@@ -73,6 +84,9 @@ public sealed class SentenceFixer : IDisposable
         {
             // Kullanıcı kısayolun tuşlarını bırakmadan Ctrl+C gönderilirse uygulama Ctrl+Alt+C görür.
             for (var i = 0; i < 75 && AnyModifierDown(); i++) await Task.Delay(20);
+            // Hazır Yanıtlar o an panoyu kullanıyorsa onun geri koyması beklenir (yoksa geçici yanıt metni "eski pano" sanılır).
+            using var turn = await ClipboardGate.EnterAsync();
+            if (turn is null) { Log.Write("noktalama: pano başka bir işte (zaman aşımı)"); return "pano meşgul"; }
             var saved = ClipboardSnapshot.Take();
             var before = GetClipboardSequenceNumber();
             Native.Chord(Native.VK_CONTROL, VK_C);
@@ -87,10 +101,13 @@ public sealed class SentenceFixer : IDisposable
             var fixedText = GermanSentenceFormatter.Format(selected);
             if (fixedText == selected) { saved.Restore(); Log.Write("noktalama: zaten uygun"); return "zaten uygun"; }
             if (!ClipboardSnapshot.TrySetText(fixedText)) { saved.Restore(); return "pano meşgul"; }
+            var ours = GetClipboardSequenceNumber();
             await Task.Delay(30);
             Native.CtrlV();
             await Task.Delay(450);
-            saved.Restore();
+            // Bu arada kullanıcı yeni bir şey kopyaladıysa ona dokunma (Mac'teki changeCount denetimi).
+            if (GetClipboardSequenceNumber() == ours) saved.Restore();
+            else Log.Write("noktalama: pano bu arada değişti; kullanıcının yeni kopyasına dokunulmadı");
             Log.Write($"noktalama: düzeltildi ({selected.Length} → {fixedText.Length} karakter)");
             return "düzeltildi";
         }

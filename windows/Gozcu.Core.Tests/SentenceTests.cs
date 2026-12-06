@@ -37,6 +37,32 @@ public class SentenceTests
     [InlineData("")]
     public void RejectsBadShortcuts(string text) => Assert.Null(Shortcut.Parse(text));
 
+    [Theory]
+    [InlineData("Ctrl+V")]
+    [InlineData("Ctrl+C")]
+    [InlineData("ctrl+x")]
+    [InlineData("Ctrl+A")]
+    [InlineData("Ctrl+Z")]
+    [InlineData("Ctrl+Y")]
+    [InlineData("Alt+F4")]
+    public void RejectsReservedShortcuts(string text)
+    {
+        // Genel kısayol olursa her uygulamada kopyala/yapıştır bozulur ve Gözcü'nün kendi Ctrl+C / Ctrl+V'si onu tetikler.
+        Assert.Null(Shortcut.Parse(text));
+        var parts = text.Split('+');
+        var key = parts[^1].ToUpperInvariant();
+        var shortcut = new Shortcut(text.Contains("trl", StringComparison.OrdinalIgnoreCase), text.StartsWith("Alt", StringComparison.OrdinalIgnoreCase), false, false,
+            key.StartsWith('F') && key.Length > 1 ? 0x6F + int.Parse(key[1..]) : key[0]);
+        Assert.False(shortcut.IsValid);
+        Assert.NotNull(shortcut.Reserved);
+    }
+
+    [Theory]
+    [InlineData("Ctrl+Shift+V", "Ctrl+Shift+V")]
+    [InlineData("Ctrl+Alt+C", "Ctrl+Alt+C")]
+    [InlineData("Alt+F5", "Alt+F5")]
+    public void KeepsNearbyShortcuts(string text, string display) => Assert.Equal(display, Shortcut.Parse(text)?.ToString());
+
     [Fact] public void DefaultIsCtrlAltN()
     {
         Assert.Equal("Ctrl+Alt+N", Shortcut.Default.ToString());

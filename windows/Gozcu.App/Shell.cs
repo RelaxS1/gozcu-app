@@ -33,7 +33,19 @@ public sealed class Shell : IDisposable, IShellHost
     public Updater Updater { get; }
     readonly SentenceFixer sentences;
     public Shortcut? ActiveSentenceShortcut => sentences.Active;
-    public string? ApplySentence(bool enabled, Shortcut? shortcut) => sentences.Apply(enabled, shortcut);
+    /// <summary>Noktalama kısayolunu uygular; OtoTıklayıcı'nın tuşuyla çakışan kısayol kurulmaz (alçak düzey kanca onu yutar).</summary>
+    public string? ApplySentence(bool enabled, Shortcut? shortcut)
+    {
+        if (enabled && shortcut is not null && InputConflicts.ForSentence(shortcut, Repeater.Shared) is { } conflict)
+        {
+            sentences.Apply(false, null);
+            InputConflicts.Sentence = null;
+            return conflict;
+        }
+        var problem = sentences.Apply(enabled, shortcut);
+        InputConflicts.Sentence = sentences.Active;
+        return problem;
+    }
     DispatcherTimer? updateTimer;
     /// <summary>Son balon güncelleme uyarısıysa tıklamak güncellemeyi başlatır.</summary>
     bool balloonIsUpdate;
@@ -82,7 +94,12 @@ public sealed class Shell : IDisposable, IShellHost
         Service.Notify = (title, body, _) => ui.BeginInvoke(() => Balloon(title, body));
 
         sentences = new SentenceFixer();
-        if (sentences.Apply(Settings.SentenceFixEnabled, Shortcut.Parse(Settings.SentenceFixShortcut)) is { } sentenceProblem)
+        sentences.Ignore = () => InputConflicts.IgnoreSentence(Repeater.Shared, sentences.Active);
+        // Okunamayan (ya da artık izin verilmeyen, ör. Ctrl+V) kayıtlı kısayolda Noktalama sessizce kapanmaz: varsayılana döner.
+        var savedShortcut = Shortcut.Parse(Settings.SentenceFixShortcut);
+        if (savedShortcut is null && !string.IsNullOrWhiteSpace(Settings.SentenceFixShortcut))
+            Log.Write($"noktalama: kayıtlı kısayol kullanılamıyor ({Settings.SentenceFixShortcut}); {Shortcut.Default} kullanılıyor");
+        if (ApplySentence(Settings.SentenceFixEnabled, savedShortcut ?? Shortcut.Default) is { } sentenceProblem)
             Log.Write("noktalama: " + sentenceProblem);
 
         CreateTray();
@@ -363,12 +380,14 @@ public sealed class Shell : IDisposable, IShellHost
         if (stopping) return;
         stopping = true;
         Repeater.Shared.Dispose();
+        VideoProcess.KillAll();
         overlay.Stop();
         ChatSignals.Uninstall();
         updateTimer?.Stop();
         sentences.Dispose();
         Service.Stop();
         keyboard.Dispose();
+        InputHooks.Shared.Stop();
         if (tray is not null) { tray.Visible = false; tray.Dispose(); tray = null; }
         Log.Write("Gözcü kapandı");
     }
@@ -380,6 +399,7 @@ public static class Program
     public static int Main(string[] args)
     {
         if (args.Length > 0 && args[0] == AccessAdmin.Flag) return AccessAdmin.Run(args);
+        if (args.Length > 0 && args[0] == ChildProcessJob.ProofFlag) return ChildProcessJob.ProofChild();
         if (args.Length > 0 && args[0] == "--self-test") return SelfTest.Run(args.Length > 1 ? args[1] : Path.Combine(Path.GetTempPath(), "gozcu-sinama"));
         using var mutex = new Mutex(true, @"Local\Gozcu.TekKopya", out var first);
         using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Gozcu.Goster");
@@ -395,6 +415,8 @@ public static class Program
         }
         var app = CreateApplication();
         app.DispatcherUnhandledException += (_, e) => { Log.Write("beklenmeyen hata: " + e.Exception); e.Handled = true; };
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write("beklenmeyen hata (iş parçacığı): " + e.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, e) => { Log.Write("gözlenmeyen görev hatası: " + e.Exception); e.SetObserved(); };
         using var stopListener = new ManualResetEvent(false);
         Shell? shell = null;
         StartupGate? gate = null;
@@ -406,7 +428,15 @@ public static class Program
             gate = new StartupGate(updater, () =>
             {
                 gate = null;
-                shell = new Shell(app, startHidden, updater);
+                try { shell = new Shell(app, startHidden, updater); }
+                catch (Exception ex)
+                {
+                    // Görünmez ama kancaları kurulu bir süreç kalmasın (ikinci açılış da bir şey yapamazdı): kaydet, söyle, kapan.
+                    Log.Write("açılış hatası: " + ex);
+                    System.Windows.MessageBox.Show("Gözcü açılırken bir hata oluştu ve kapanacak.\n\n" + ex.Message, "Gözcü",
+                        MessageBoxButton.OK, MessageBoxImage.Error);
+                    app.Shutdown(1);
+                }
             });
             listener = new Thread(() =>
             {

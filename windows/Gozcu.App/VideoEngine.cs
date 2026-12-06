@@ -230,6 +230,8 @@ public static class VideoProcess
         {
             ct.ThrowIfCancellationRequested();
             process.Start();
+            // Gözcü çökerse ya da Görev Yöneticisi'nden kapatılırsa ProcessExit çalışmaz; iş nesnesi ffmpeg'i yine de kapatır.
+            ChildProcessJob.Attach(process);
             Running.Add(process);
         }
         try

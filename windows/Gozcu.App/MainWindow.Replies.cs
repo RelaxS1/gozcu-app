@@ -14,34 +14,47 @@ public sealed partial class MainWindow
         var library = replies.Library;
         var page = new StackPanel();
         if (replies.LoadError.Length > 0) page.Children.Add(Ui.Text(replies.LoadError, 12, color: Ui.Red, wrap: true));
-        page.Children.Add(Section("Hazır Yanıtlar", "Kısayolu yaz (ör. /ziraat) → Gözcü onu siler ve metni yapıştırır. Her uygulamada çalışır.",
-            Ui.Check("Kısayolları genişlet", library.ExpansionEnabled, v => { library.ExpansionEnabled = v; replies.Save(); }),
+        // Mac'teki başlık: durum hapı + "Kısayollar" anahtarı.
+        var (pillText, pillColor) = !library.ExpansionEnabled ? ("Kapalı", Ui.Secondary)
+            : !InputHooks.Shared.KeyboardReady ? ("Klavye dinleyicisi bağlanıyor", Ui.Orange)
+            : ($"Hazır · {library.ActiveReplies.Count} kısayol", Ui.Green);
+        var toggle = Ui.Check("Kısayollar", library.ExpansionEnabled, v => { library.ExpansionEnabled = v; replies.Save(); });
+        toggle.ToolTip = "Kapalıyken yazdığın kısayollar genişletilmez";
+        page.Children.Add(Section("Hazır Yanıtlar", "Kısayolu herhangi bir uygulamada yazdığında, örneğin /merhaba, yerine yanıt metni gelir.",
+            Ui.Row(10, Ui.Pill(pillText, pillColor, Ui.Wash(pillColor, 0x22)), toggle),
             Editor(null)));
         var list = new StackPanel();
         foreach (var reply in library.Replies.OrderBy(r => r.Abbreviation, StringComparer.CurrentCulture))
         {
             var row = new DockPanel();
             var buttons = Ui.Row(6,
-                Ui.Check("Açık", reply.Enabled, v => { reply.Enabled = v; replies.Save(); }),
+                Ui.Check("Etkin", reply.Enabled, v => { reply.Enabled = v; replies.Save(); }),
                 Ui.Button("Düzenle", () => { repliesHost.Content = Ui.Column(10, Editor(reply), Ui.Button("Listeye dön", RenderReplies, small: true)); }, small: true),
                 Ui.Button("Sil", () =>
                 {
-                    if (MessageBox.Show(this, $"“{reply.DisplayTitle}” silinsin mi?", "Gözcü", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                    if (MessageBox.Show(this, $"“{reply.DisplayTitle}”\n\nKısayol ve metin kalıcı olarak kaldırılır.", "Bu yanıt silinsin mi?",
+                            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
                     library.Replies.Remove(reply);
                     replies.Save();
                 }, small: true));
             DockPanel.SetDock(buttons, Dock.Right);
             row.Children.Add(buttons);
             row.Children.Add(Ui.Column(0, Ui.Text($"{reply.Abbreviation}  ·  {reply.DisplayTitle}", 13, FontWeights.Medium),
-                Ui.Text(reply.Content.Replace('\n', ' '), 11.5, color: Ui.Secondary)));
+                Ui.Text(reply.Content.Length == 0 ? "Metin yok" : reply.Content.Replace('\n', ' '), 11.5, color: Ui.Secondary)));
             Ui.Add(list, row, 8);
         }
-        if (library.Replies.Count == 0) list.Children.Add(Ui.Caption("Henüz hazır yanıt yok. Yukarıdan ekle ya da Payda bölümünden metinleri aktar."));
+        if (library.Replies.Count == 0) list.Children.Add(Ui.Caption("Henüz yanıt yok. Yukarıdan ekle ya da Payda bölümünden metinleri aktar."));
         page.Children.Add(Section($"Yanıtlar ({library.Replies.Count})", null, list));
         var tryBox = new TextBox { Width = 420, HorizontalAlignment = HorizontalAlignment.Left };
-        var tryResult = Ui.Caption("");
-        tryBox.TextChanged += (_, _) => tryResult.Text = "→ " + ReplyMatcher.Simulate(tryBox.Text, library.ActiveReplies);
-        page.Children.Add(Section("Dene", "Buraya yazdığın genişletilmiş hâliyle aşağıda görünür (gerçek uygulamaya bir şey gönderilmez).", tryBox, tryResult));
+        var tryResult = Ui.Text("Sonuç burada görünür.", 13, color: Ui.Secondary, wrap: true);
+        tryBox.TextChanged += (_, _) =>
+        {
+            var result = ReplyMatcher.Simulate(tryBox.Text, library.ActiveReplies);
+            tryResult.Text = tryBox.Text.Length == 0 ? "Sonuç burada görünür." : result;
+            tryResult.Foreground = tryBox.Text.Length == 0 || result == tryBox.Text ? Ui.Secondary : Ui.Primary;
+        };
+        page.Children.Add(Section("Dene", "Kısayolu buraya yaz, örneğin “/merhaba”", tryBox, Ui.Box(tryResult, Ui.Layer, 6, new Thickness(10)),
+            Ui.Caption("Kısayol önünde harf yokken çalışır. Yanıt yapıştırılarak eklenir (otomatik düzeltmeye takılmaz); panon hemen geri gelir.", wrap: true)));
         repliesHost.Content = page;
     }
 
@@ -60,9 +73,9 @@ public sealed partial class MainWindow
             replies.Save();
         }, primary: true, small: true);
         var grid = new Ui.FormGrid(90);
-        grid.AddRow("Ad", label);
+        grid.AddRow("Başlık", label);
         grid.AddRow("Kısayol", abbreviation);
-        grid.AddRow("Metin", content);
+        grid.AddRow("Yanıt metni", content);
         return Ui.Column(6, grid, Ui.Row(10, save, message));
     }
 }
