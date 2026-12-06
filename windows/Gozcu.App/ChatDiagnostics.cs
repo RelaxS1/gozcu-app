@@ -39,7 +39,8 @@ public static class ChatDiagnostics
             var doc = ChatReader.ActiveDocument(root, window);
             var page = doc?.Current.BoundingRectangle ?? window;
             sb.AppendLine(doc is null ? "açık sayfa (Document): YOK" : $"açık sayfa: {Rel(page, window)}");
-            sb.AppendLine($"başlık okuma: {Run(() => ChatReader.ReadHeader(hwnd, refresh: true))} · {ChatReader.LastTrace}");
+            // Sonuç da maskeli: numaranın yalnız son 2 rakamı, ad yalnız "var/yok".
+            sb.AppendLine($"başlık okuma: {Run(() => { var h = ChatReader.ReadHeader(hwnd, refresh: true); return $"numara {(h.Phone is { Length: > 2 } p ? "…" + p[^2..] : "yok")}, ad {(h.Name is null ? "yok" : "var")}"; })} · {ChatReader.LastTrace}");
             sb.AppendLine($"liste okuma: {Run(() => ChatReader.ListRows(hwnd)?.Rows.Count ?? -1)} satır · {ChatReader.LastListTrace}");
 
             // Başlık şeridi ve yazı kutusu noktalarında ne var (zincir: en içten dışa)
