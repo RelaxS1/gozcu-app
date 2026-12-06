@@ -122,6 +122,9 @@ public static partial class SelfTest
         // 4b) Noktalama düzeltici: gerçek genel kısayol (RegisterHotKey) + Ctrl+C/Ctrl+V ile seçili metin, pano geri
         await SentenceTest(r, chatWindow, input);
 
+        // 4c) Araçlar birlikte: ortak giriş katmanı, tuş bekletme, pano kapısı, OtoTıklayıcı canlı, çakışmalar, ffmpeg iş nesnesi
+        await UyumTest(r, dir);
+
         // 5) Payda istek biçimi (sahte Payda; ağ yok): görüşme varsayılanları, Cam istiyor, Dolandırıcı; güncelleme (sahte GitHub)
         var ocr = await Task.Run(async () =>
         {
