@@ -104,6 +104,9 @@ public sealed class AccessPage : ContentControl
             Ui.Add(column, Ui.Text("ARM işlemcili Windows’ta çalışmaz (WinDivert sürücüsünün imzalı ARM sürümü yok).", 12.5, color: Ui.Red, wrap: true), 8);
         Ui.Add(column, Ui.Caption("Aç, Kapat ve Kaldır Windows’tan yönetici izni (UAC) ister: motor ağ paketlerini işlemek için WinDivert sürücüsünü ve bir Windows hizmetini kullanır, " +
                                   "şifreli DNS bağdaştırıcı ayarını değiştirir. Sen bu düğmelere basmadan hiçbir sistem ayarı değişmez; Kapat eski DNS’ini aynen geri koyar.", wrap: true), 10);
+        Ui.Add(column, Ui.Caption("Windows Defender bu motoru (WinDivert) bazen yanlışlıkla engeller — bilinen bir yanlış alarm, içinde zararlı bir şey yok. " +
+                                  "Açarsan yalnız Gözcü’nün Engelsiz Erişim klasörü Defender taramasından hariç tutulur (başka hiçbir yer; Defender kapatılmaz) ve motor resmî sürümden SHA-256 ile doğrulanır. " +
+                                  "Kapat ve Kaldır bu istisnayı siler.", wrap: true), 6);
         statusHost.Content = Card(column);
     }
 
@@ -188,9 +191,10 @@ public sealed class AccessPage : ContentControl
         page.Children.Add(Section("Kaldır", "Hizmeti ve WinDivert sürücüsünü siler, DNS’i eski hâline getirir, indirilen motoru ve bu sayfanın ayarlarını siler.", uninstall));
 
         page.Children.Add(Ui.Caption(
-            $"Motor: zapret {AccessCatalog.Version} (github.com/bol-van/zapret, açık kaynak, MIT) + WinDivert. İlk Aç’ta GitHub’daki resmî sürümden indirilir, " +
-            $"SHA-256 ile doğrulanır ve {AccessEngine.InstallDir} klasörüne kopyalanır. Bilgisayarındaki hiçbir kişisel veri bir yere gönderilmez. " +
-            "Bazı antivirüsler (ör. Kaspersky) WinDivert’i engelleyebilir; aynı anda başka bir DPI aracı (GoodbyeDPI, zapret) çalıştırma.", wrap: true));
+            $"Motor: zapret {AccessCatalog.Version} (github.com/bol-van/zapret, açık kaynak, MIT) + WinDivert. İlk Aç’ta GitHub’daki resmî sürümden " +
+            $"doğrudan {AccessEngine.InstallDir} klasörüne indirilir ve SHA-256 ile doğrulanır (kullanıcı klasörüne indirilmez). Bilgisayarındaki hiçbir kişisel veri bir yere gönderilmez. " +
+            "Windows Defender yalnız bu klasör için hariç tutulur (Aç’ta eklenir, Kapat/Kaldır’da silinir). Başka bir güvenlik yazılımı (ör. Kaspersky) " +
+            "WinDivert’i engellerse bu klasöre elle izin ver; aynı anda başka bir DPI aracı (GoodbyeDPI, zapret) çalıştırma.", wrap: true));
         Content = page;
     }
 
@@ -226,10 +230,9 @@ public sealed class AccessPage : ContentControl
 
     public Task<AccessResult> TurnOnAsync() => Guard(async () =>
     {
-        SetProgress("Hazırlanıyor…");
-        var error = await Task.Run(() => AccessEngine.DownloadAsync(SetProgress));
-        if (error is not null) return AccessResult.Fail(error);
-        SetProgress("Windows yönetici izni istiyor (UAC). Ardından uygun yöntem aranır; en çok 2–3 dakika sürebilir…");
+        if (!AccessEngine.Supported) return AccessResult.Fail("ARM işlemcili Windows’ta çalışmaz (WinDivert sürücüsünün imzalı ARM sürümü yok).");
+        // İndirme yönetici adımına taşındı: motor doğrudan Program Files'a (Defender istisnalı klasöre) iner, kullanıcı alanına değil.
+        SetProgress("Windows yönetici izni istiyor (UAC). İzin verince Defender’da yalnız bu klasör hariç tutulur, motor oraya indirilip doğrulanır ve uygun yöntem aranır; en çok 2–3 dakika sürebilir…");
         return await engine.AdminAsync("ac");
     });
 

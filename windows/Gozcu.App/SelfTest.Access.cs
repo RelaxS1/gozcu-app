@@ -50,22 +50,37 @@ public static partial class SelfTest
         try
         {
             var clock = Stopwatch.StartNew();
-            var error = await AccessEngine.DownloadAsync();
-            r.Check(error is null && AccessEngine.VerifyDir(AccessEngine.EngineDir),
+            // Saf indirme/doğrulama sınaması geçici klasöre: gerçek Aç ayrıca motoru doğrudan Program Files'a indirir.
+            var dlDir = Path.Combine(dir, "indir");
+            var error = await AccessEngine.DownloadAsync(dlDir);
+            r.Check(error is null && AccessEngine.VerifyDir(dlDir),
                 "erişim: zapret resmî GitHub sürümünden indirildi; paketin ve 8 dosyanın SHA-256’sı doğrulandı", error ?? $"{clock.ElapsedMilliseconds} ms");
             if (error is not null) return;
             // Kaldırıcı sınaması (windows.yml) Aç'ı kurulu Gözcü ile çalıştırır: doğrulanmış motorun bir kopyası ona bırakılır.
             if (Environment.GetEnvironmentVariable("GOZCU_SINAMA_MOTOR") is { Length: > 0 } keep)
             {
-                var copy = Path.Combine(keep, Path.GetFileName(AccessEngine.EngineDir));
+                var copy = Path.Combine(keep, "zapret-" + AccessCatalog.Version);
                 Directory.CreateDirectory(copy);
-                foreach (var f in AccessCatalog.Files) File.Copy(Path.Combine(AccessEngine.EngineDir, f.Name), Path.Combine(copy, f.Name), true);
+                foreach (var f in AccessCatalog.Files) File.Copy(Path.Combine(dlDir, f.Name), Path.Combine(copy, f.Name), true);
                 r.Note("erişim: doğrulanmış motor kaldırıcı sınaması için bırakıldı → " + copy);
             }
 
+            // Defender istisna komutları (yanlış alarm için): doğru klasörle eklenip sonra tamamen siliniyor mu? Defender yoksa/pasifse sınanamaz.
+            var (dstate, ddetail) = Defender.Status();
+            r.Note($"erişim: Defender durumu — {dstate} ({ddetail})");
+            var probe = Path.Combine(dir, "defender-sinama");
+            Directory.CreateDirectory(probe);
+            var added = Defender.AddExclusion(probe);
+            var listed = Defender.HasExclusion(probe);
+            var cleared = Defender.RemoveExclusion(probe);
+            if (added && listed)
+                r.Check(cleared && !Defender.HasExclusion(probe), "erişim: Defender istisnası doğru klasörle eklendi ve sonra tamamen silindi", probe);
+            else
+                r.Note("erişim: Defender istisna komutları bu makinede sınanamadı (Defender/MpPreference yok ya da pasif); gerçek kullanımda yalnız motor klasörü hariç tutulur, Kaldır'da silinir");
+
             var tampered = Path.Combine(dir, "erisim-bozuk");
             Directory.CreateDirectory(tampered);
-            foreach (var f in AccessCatalog.Files) File.Copy(Path.Combine(AccessEngine.EngineDir, f.Name), Path.Combine(tampered, f.Name), true);
+            foreach (var f in AccessCatalog.Files) File.Copy(Path.Combine(dlDir, f.Name), Path.Combine(tampered, f.Name), true);
             var intact = AccessEngine.VerifyDir(tampered);
             await File.AppendAllTextAsync(Path.Combine(tampered, "winws.exe"), "x");
             r.Check(intact && !AccessEngine.VerifyDir(tampered), "erişim: tek baytı değişmiş motor dosyası reddedilir");
@@ -80,6 +95,10 @@ public static partial class SelfTest
             var processes = WinwsPaths();
             r.Check(processes.Count > 0 && processes.All(p => p.StartsWith(AccessEngine.InstallDir, StringComparison.OrdinalIgnoreCase)),
                 "erişim: winws Program Files’tan çalışıyor (kullanıcı klasöründen değil)", string.Join(", ", processes));
+            if (dstate == Defender.State.Active)
+                r.Check(Defender.HasExclusion(AccessEngine.InstallDir), "erişim: Aç → yalnız motor klasörü Defender istisnasına eklendi (yanlış alarm önlendi)", AccessEngine.InstallDir);
+            else
+                r.Note("erişim: Defender etkin değil; Aç istisna eklemedi (CI'da Defender çoğunlukla pasif, motor kullanıcı alanı olmadan da indi)");
             var applied = adapters.All(id => DnsSwitch.ReadNameServer("Tcpip", id).Contains("1.1.1.1"));
             r.Check(status.DnsApplied && applied, "erişim: şifreli DNS uygulandı (Cloudflare + DoH), eski ayar yedeklendi", DnsState(adapters));
             bool resolves;
@@ -115,8 +134,9 @@ public static partial class SelfTest
             if (Directory.Exists(AccessEngine.EngineDir)) leftovers.Add(AccessEngine.EngineDir);
             if (File.Exists(AccessEngine.SettingsPath)) leftovers.Add("erisim.json");
             if (after != before) leftovers.Add("DNS: " + after);
+            if (Defender.HasExclusion(AccessEngine.InstallDir)) leftovers.Add("Defender istisnası");
             r.Check(removed.Ok && leftovers.Count == 0,
-                "erişim: Kaldır → iz kalmadı (hizmet, WinDivert sürücüsü, Program Files, indirilen motor, ayar, DNS + DoH kayıtları)",
+                "erişim: Kaldır → iz kalmadı (hizmet, WinDivert sürücüsü, Program Files, indirilen motor, ayar, DNS + DoH kayıtları, Defender istisnası)",
                 removed.Message + (leftovers.Count > 0 ? " · kalan: " + string.Join(", ", leftovers) : ""));
             AccessEngine.ToolsRootOverride = null;
         }

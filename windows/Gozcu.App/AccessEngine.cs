@@ -211,7 +211,7 @@ public sealed class AccessEngine
         catch { return false; }
     }
 
-    public static bool Downloaded => AccessCatalog.Files.All(f => File.Exists(Path.Combine(EngineDir, f.Name)));
+    public static bool Downloaded => AccessCatalog.Files.All(f => File.Exists(Path.Combine(InstallDir, f.Name)));
 
     public AccessStatus Status()
     {
@@ -236,14 +236,18 @@ public sealed class AccessEngine
         return found.Length > 0;
     }
 
-    /// <summary>Resmî GitHub sürümünden indirir, paketin ve her dosyanın SHA-256'sını denetler. Hata metni ya da null.</summary>
-    public static async Task<string?> DownloadAsync(Action<string>? progress = null)
+    /// <summary>
+    /// Motoru resmî GitHub sürümünden DOĞRUDAN <paramref name="targetDir"/> klasörüne indirir ve paketin + her dosyanın
+    /// SHA-256'sını orada denetler. Gerçek akışta targetDir = InstallDir (Program Files, yalnız yönetici yazabilir ve
+    /// Defender istisnası eklenmiş): böylece ikililer kullanıcı alanına inmez, antivirüs yanlış alarmı önlenir. Hata metni ya da null.
+    /// </summary>
+    public static async Task<string?> DownloadAsync(string targetDir, Action<string>? progress = null)
     {
         if (!Supported) return "ARM işlemcili Windows desteklenmiyor (WinDivert sürücüsünün imzalı ARM sürümü yok).";
-        if (VerifyDir(EngineDir)) return null;
-        Directory.CreateDirectory(ToolsRoot);
-        var zip = Path.Combine(ToolsRoot, $"zapret-{AccessCatalog.Version}.zip.indiriliyor");
-        var staging = EngineDir + ".yeni";
+        if (VerifyDir(targetDir)) return null;
+        Directory.CreateDirectory(targetDir);
+        // Zip de hedef (istisna eklenmiş) klasöre iner: paketin kendisi de Defender yanlış alarmına takılmasın.
+        var zip = Path.Combine(targetDir, $"zapret-{AccessCatalog.Version}.zip.indiriliyor");
         try
         {
             progress?.Invoke("Motor indiriliyor (yaklaşık 8 MB, GitHub’daki resmî sürüm)…");
@@ -266,20 +270,28 @@ public sealed class AccessEngine
             }
             progress?.Invoke("SHA-256 doğrulanıyor…");
             if (Sha256(zip) != AccessCatalog.ZipSha256) return "İndirilen paket doğrulanamadı (SHA-256 uyuşmuyor); kullanılmadı ve silindi.";
-            if (Directory.Exists(staging)) Directory.Delete(staging, true);
-            Directory.CreateDirectory(staging);
-            using (var archive = ZipFile.OpenRead(zip))
+            // Paket buraya kadar doğru indi. Bundan sonra bir dosya kaybolur/doğrulanamazsa neden paket değil,
+            // büyük olasılıkla antivirüs (çoğunlukla Windows Defender) winws.exe / WinDivert'i yanlışlıkla karantinaya almasıdır.
+            try
             {
-                foreach (var f in AccessCatalog.Files)
+                using (var archive = ZipFile.OpenRead(zip))
                 {
-                    var entry = archive.GetEntry(f.Entry) ?? throw new InvalidDataException(f.Entry + " pakette yok");
-                    entry.ExtractToFile(Path.Combine(staging, f.Name), overwrite: true);
+                    foreach (var f in AccessCatalog.Files)
+                    {
+                        var entry = archive.GetEntry(f.Entry) ?? throw new InvalidDataException(f.Entry + " pakette yok");
+                        entry.ExtractToFile(Path.Combine(targetDir, f.Name), overwrite: true);
+                    }
                 }
+                if (!VerifyDir(targetDir)) throw new IOException("çıkan dosyalar doğrulanamadı");
             }
-            if (!VerifyDir(staging)) return "Paketten çıkan dosyalar doğrulanamadı (bir antivirüs dosyayı silmiş ya da değiştirmiş olabilir).";
-            if (Directory.Exists(EngineDir)) Directory.Delete(EngineDir, true);
-            Directory.Move(staging, EngineDir);
-            Log.Write($"erişim: zapret {AccessCatalog.Version} indirildi ve doğrulandı");
+            catch (Exception e)
+            {
+                Log.Write("erişim: motor dosyaları kaydedilemedi (muhtemelen antivirüs): " + e.Message);
+                return "Motor dosyaları Gözcü’nün klasörüne kaydedilemedi — büyük olasılıkla bir antivirüs (çoğunlukla Windows Defender) " +
+                       "winws.exe / WinDivert’i YANLIŞLIKLA karantinaya aldı (bilinen yanlış alarm, zararlı değil). " +
+                       $"Güvenlik yazılımında şu klasöre izin verip yeniden dene: {targetDir}";
+            }
+            Log.Write($"erişim: zapret {AccessCatalog.Version} indirildi ve doğrulandı → {targetDir}");
             return null;
         }
         catch (Exception e)
@@ -290,7 +302,6 @@ public sealed class AccessEngine
         finally
         {
             try { if (File.Exists(zip)) File.Delete(zip); } catch { }
-            try { if (Directory.Exists(staging)) Directory.Delete(staging, true); } catch { }
         }
     }
 

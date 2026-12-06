@@ -53,21 +53,32 @@ public static class AccessAdmin
 
     static string Winws => Path.Combine(AccessEngine.InstallDir, "winws.exe");
 
-    /// <summary>Doğrulanmış motoru Program Files'a kopyalar ve kopyayı yeniden doğrular (hizmet yalnız oradan çalışır).</summary>
+    /// <summary>
+    /// Microsoft Defender etkinse YALNIZ motor klasörü için tarama istisnası ekler (yanlış alarmı önler) ve
+    /// kullanıcıya gösterilecek notu döner. Defender kapalıysa/başka antivirüs varsa dokunmaz, yalnız bilgilendirir.
+    /// </summary>
+    static string AntivirusPrepare()
+    {
+        var (state, detail) = Defender.Status();
+        Log.Write($"erişim: Defender durumu {state} ({detail})");
+        if (state == Defender.State.Active)
+            return Defender.AddExclusion(AccessEngine.InstallDir)
+                ? " Windows Defender’da yalnız Gözcü’nün Engelsiz Erişim klasörü taramadan hariç tutuldu."
+                : " Not: Windows Defender istisnası eklenemedi; motor engellenirse klasörü elle izin listesine ekle.";
+        if (state == Defender.State.ThirdParty)
+            return $" Not: {detail}; engellerse şu klasörü kendi antivirüsünde izin listesine ekle: {AccessEngine.InstallDir}.";
+        return "";
+    }
+
+    /// <summary>
+    /// Motoru doğrudan Program Files'a (yalnız yöneticinin yazabildiği, Defender istisnası eklenmiş klasör) indirip doğrular;
+    /// hizmet yalnız oradan çalışır (kullanıcı klasöründen değil). Dosyalar antivirüs yüzünden eksik kalırsa DownloadAsync
+    /// bunu açıkça söyleyen bir hata döndürür. Hata metni ya da null.
+    /// </summary>
     static string? Install()
     {
-        var source = AccessEngine.EngineDir;
-        var target = AccessEngine.InstallDir;
-        if (AccessEngine.VerifyDir(target)) return null;
-        if (!AccessEngine.VerifyDir(source)) return "Motor dosyaları doğrulanamadı; Aç’a yeniden bas (yeniden indirilir).";
-        Directory.CreateDirectory(target);
-        foreach (var f in AccessCatalog.Files)
-        {
-            var destination = Path.Combine(target, f.Name);
-            if (File.Exists(destination) && AccessEngine.Sha256(destination) == f.Sha256) continue;
-            File.Copy(Path.Combine(source, f.Name), destination, overwrite: true);
-        }
-        return AccessEngine.VerifyDir(target) ? null : "Kopyalanan motor dosyaları doğrulanamadı (antivirüs engellemiş olabilir).";
+        if (AccessEngine.VerifyDir(AccessEngine.InstallDir)) return null;
+        return AccessEngine.DownloadAsync(AccessEngine.InstallDir).GetAwaiter().GetResult();
     }
 
     /// <summary>Bağımsız değişkenleri ve gerekli DLL'leri sürücüye dokunmadan sınar (winws süzgeci dosyaya yazıp çıkar).</summary>
@@ -93,7 +104,11 @@ public static class AccessAdmin
         if (!File.Exists(Path.Combine(Environment.SystemDirectory, "wlanapi.dll")))
             return AccessResult.Fail("Bu Windows’ta kablosuz ağ bileşeni (wlanapi.dll) yok; motor çalışamaz. Windows Server’da “Wireless LAN Service” özelliği kurulmalı.");
         WinService.Stop(AccessCatalog.ServiceName, TimeSpan.FromSeconds(10));
-        if (Install() is { } installError) return AccessResult.Fail(installError);
+
+        // Defender/antivirüs yanlış alarmı: yalnız motor klasörü için istisna ekle, sonra motoru DOĞRUDAN oraya indir ve doğrula.
+        Directory.CreateDirectory(AccessEngine.InstallDir);
+        var antivirusNote = AntivirusPrepare();
+        if (Install() is { } installError) return AccessResult.Fail(installError + antivirusNote);
 
         var dnsNote = "";
         if (settings.EncryptedDns)
@@ -151,7 +166,7 @@ public static class AccessAdmin
             Probes = final.Probes,
             Message = (allOk
                 ? $"Açık. Yöntem: {final.Strategy.Title}. {summary}"
-                : $"Motor çalışıyor ama engel aşılamadı ({summary}). “Yöntem”den internet sağlayıcını seçip yeniden dene.") + dnsNote,
+                : $"Motor çalışıyor ama engel aşılamadı ({summary}). “Yöntem”den internet sağlayıcını seçip yeniden dene.") + dnsNote + antivirusNote,
         };
     }
 
@@ -175,6 +190,8 @@ public static class AccessAdmin
         var stopped = WinService.Stop(AccessCatalog.ServiceName, TimeSpan.FromSeconds(15));
         try { WinService.SetStartType(AccessCatalog.ServiceName, false); } catch (Exception e) { Log.Write("erişim: başlangıç türü: " + e.Message); }
         var dns = DnsSwitch.Restore();
+        // Kapalıyken iz bırakma: eklediysek Defender istisnasını da geri al (yoksa dokunmaz).
+        if (!Defender.RemoveExclusion(AccessEngine.InstallDir)) Log.Write("erişim: Defender istisnası kaldırılamadı (Kapat)");
         if (!stopped) return AccessResult.Fail("Motor durdurulamadı.");
         return dns is null ? new AccessResult { Ok = true, Message = "Kapalı. DNS ayarın eski hâline döndü." }
             : AccessResult.Fail("Motor durdu ama DNS tam geri alınamadı: " + dns);
@@ -203,6 +220,8 @@ public static class AccessAdmin
             if (!WinService.Delete(AccessCatalog.DriverService, TimeSpan.FromSeconds(10))) problems.Add("WinDivert sürücüsü kaldırılamadı");
         }
         if (DnsSwitch.Restore() is { } dns) problems.Add(dns);
+        // Defender tarama istisnasını geri al (yalnız motor klasörü; eklenmemişse bir şey yapmaz).
+        if (!Defender.RemoveExclusion(AccessEngine.InstallDir)) problems.Add("Defender istisnası kaldırılamadı");
         for (var attempt = 0; attempt < 10 && Directory.Exists(AccessEngine.InstallDir); attempt++)
         {
             try { Directory.Delete(AccessEngine.InstallDir, true); }

@@ -118,9 +118,10 @@ jobs:
           if (-not $atlandi) { throw 'iz yokken kaldırıcı Engelsiz Erişim adımını atlamadı' }
           Write-Host 'KURULUM SINAMASI GEÇTİ'
 
-      - name: Kaldırıcı sınaması (Engelsiz Erişim açıkken kaldır → hizmet, sürücü, Program Files, DNS'te iz yok)
+      - name: Kaldırıcı sınaması (Engelsiz Erişim açıkken kaldır → hizmet, sürücü, Program Files, DNS, Defender istisnasında iz yok)
         run: |
           # Kullanıcı Engelsiz Erişim > Kaldır'a basmadan Gözcü'yü kaldırırsa kaldırıcı sistemdeki her şeyi geri almalı.
+          function DefenderIstisna([string]$yol) { try { [bool]((Get-MpPreference -ErrorAction Stop).ExclusionPath -contains $yol) } catch { $false } }
           $kanit = Join-Path $PWD 'kanit'
           New-Item -ItemType Directory -Force $kanit | Out-Null
           $rapor = Join-Path $kanit 'kaldirici.txt'
@@ -149,6 +150,8 @@ jobs:
           $erisim = Join-Path $env:ProgramFiles 'Gozcu\Erisim'
           $motor = Join-Path $env:RUNNER_TEMP 'erisim-motor'
           if (-not (Test-Path (Join-Path $motor 'zapret-*'))) { throw "öz-sınama doğrulanmış motoru bırakmadı ($motor)" }
+          # Aç artık motoru doğrudan Program Files'a indirir; buradaki kopya ESKİ sürümün kullanıcı alanı birikintisini taklit eder:
+          # kaldırıcının onu da (Araclar\zapret-*) temizlediği aşağıda doğrulanır.
           New-Item -ItemType Directory -Force $araclar | Out-Null
           Copy-Item -Path (Join-Path $motor '*') -Destination $araclar -Recurse -Force
           $once = DnsDurumu
@@ -164,6 +167,8 @@ jobs:
           $surucu = HizmetVar 'WinDivert'
           Yaz "Aç'tan sonra: hizmet $hizmet · WinDivert sürücüsü $surucu · Program Files $(Test-Path $erisim) · dns-yedek.json $yedek · winws $(@(Get-Process winws -ErrorAction SilentlyContinue).Count)"
           Yaz "DNS Aç'tan sonra: $acik"
+          # Defender istisnası yalnız Defender etkinse eklenir; CI'da çoğunlukla pasif olduğundan eklenmeyebilir (motor yine de iner).
+          Yaz "Defender: motor klasörü istisnada = $(DefenderIstisna $erisim)"
           if (-not ($hizmet -and $surucu -and $yedek -and $acik -ne $once)) { throw 'Aç sistemi değiştirmedi; kaldırıcı sınanamaz' }
 
           # Gözcü tepside açıkken (gerçek kullanım gibi) sessiz kaldırma. Kaldırıcı zaten yönetici: UAC sorulmamalı.
@@ -184,10 +189,11 @@ jobs:
           if ($sonra -ne $once) { $kalan += 'DNS/DoH eski hâline dönmedi' }
           if (Test-Path (Join-Path $araclar 'zapret-*')) { $kalan += 'indirilen motor' }
           if (Test-Path (Join-Path $veri 'erisim-sonuc.json')) { $kalan += 'erisim-sonuc.json' }
+          if (DefenderIstisna $erisim) { $kalan += 'Defender istisnası' }
           if (Test-Path $exe) { $kalan += 'Gozcu.exe' }
           if (-not ($satirlar | Where-Object Line -match 'UAC sorulmad')) { $kalan += 'günlükte UAC sorulmadan çalışan yönetici adımı yok' }
           if ($kalan.Count -gt 0) { Yaz "KALAN: $($kalan -join ', ')"; throw 'kaldırıcı Engelsiz Erişim izlerini temizlemedi' }
-          Yaz 'KALDIRICI SINAMASI GEÇTİ: hizmet, WinDivert sürücüsü, winws, Program Files\Gozcu\Erisim, DNS + DoH kayıtları ve indirilen motorda iz yok'
+          Yaz 'KALDIRICI SINAMASI GEÇTİ: hizmet, WinDivert sürücüsü, winws, Program Files\Gozcu\Erisim, DNS + DoH kayıtları, Defender istisnası ve indirilen motorda iz yok'
           exit 0
 
       - uses: actions/upload-artifact@v4
