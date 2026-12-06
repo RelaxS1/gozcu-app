@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Ekran Çeviri, Gözcü'nün İÇİNDE (Mac'te EkranCeviriKit'in Windows karşılığı). Kaynak: açık depo RelaxS1/EkranCeviri
+       (MIT, LICENSE-EkranCeviri.txt), d587331 sürümünden alınıp uyarlandı: kendi tepsi simgesi, tek kopya kilidi,
+       kısayol penceresi ve ilk açılış pencereleri YOK; bildirim, genel kısayol ve tepsi menüsü Gözcü'nün
+       (Yonetici → ICeviriKabugu), dosyalar Gözcü'nün ayar kökünde (Konum.Ayarla). Ad alanları (EkranCeviri.*) üst depoyla
+       aynı bırakıldı ki düzeltmeler iki yönde kolay taşınsın.
+       10.0.19041 = Windows OCR (Windows.Media.Ocr) ve SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) tabanı;
+       Gozcu.App de aynı çerçeveyi kullanır (HeaderOcr). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <!-- Yakalama ve yama renkleri System.Drawing (GDI+) kullanır. -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>Gozcu.Ceviri</AssemblyName>
+    <RootNamespace>EkranCeviri</RootNamespace>
+    <AssemblyTitle>Gözcü · Ekran Çeviri</AssemblyTitle>
+    <!-- Üst depodaki kapı: nullability uyarıları HATA. -->
+    <WarningsAsErrors>CS8600;CS8602;CS8603;CS8618</WarningsAsErrors>
+    <NoWarn>$(NoWarn);WFAC010;CA1416</NoWarn>
+    <SatelliteResourceLanguages>tr</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <!-- WPF ve WinForms aynı adları taşır: arayüz WPF; System.Drawing gereken dosyalar onu açıkça ve takma adla alır. -->
+  <ItemGroup>
+    <Using Remove="System.Drawing" />
+    <Using Remove="System.Windows.Forms" />
+    <InternalsVisibleTo Include="Gozcu" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Anahtar kasası (DPAPI); Gozcu.App ile aynı paket ve sürüm. -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="9.0.0" />
+  </ItemGroup>
+</Project>
