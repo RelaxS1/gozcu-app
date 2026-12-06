@@ -619,8 +619,7 @@ public static class ChatReader
     /// Önizleme metni kullanılmaz.
     /// </summary>
     /// <summary>
-    /// Aday satır başka bir adayın içinde mi (iç içe öğe), ya da satırların tipik yüksekliğinin yarısından kısa mı?
-    /// Öyleyse ayrı satır değildir.
+    /// Aday satır başka (daha uzun) bir adayın içinde mi (iç içe öğe)? Öyleyse ayrı satır değildir.
     /// </summary>
     public static bool IsNestedRow(Rect frame, IReadOnlyList<Rect> all, double scale)
     {
@@ -631,9 +630,8 @@ public static class ChatReader
             if (frame.Left >= other.Left - tolerance && frame.Right <= other.Right + tolerance
                 && frame.Top >= other.Top - tolerance && frame.Bottom <= other.Bottom + tolerance) return true;
         }
-        var heights = all.Select(r => r.Height).OrderBy(h => h).ToList();
-        var typical = heights.Count == 0 ? frame.Height : heights[heights.Count / 2];
-        return heights.Count >= 3 && frame.Height < typical * 0.5;
+        // Kısa olmak tek başına yeterli değil: listenin kenarında yarısı görünen gerçek satır da kısadır.
+        return false;
     }
 
     public static (string? Phone, string? Time) RowFromName(string raw)
@@ -713,7 +711,7 @@ public static class ChatReader
 
             // ÇİFT ETİKET HATASI: Chromium satırın İÇİNDEKİ parçaları da (başlık şeridi vb.) aynı türle verebilir; bunlar ayrı
             // satır sayılınca aynı numaraya ikinci şerit + etiket çiziliyordu ("yazılar çift"). Başka bir adayın içinde kalan
-            // ve satır yüksekliğinin yarısından kısa adaylar atılır.
+            // adaylar atılır.
             var frames = candidates.Select(c => c.Frame).ToList();
             candidates = candidates.Where(c => !IsNestedRow(c.Frame, frames, scale)).ToList();
             trace.Append($"satır adayı {candidates.Count} · ");
