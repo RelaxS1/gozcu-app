@@ -618,6 +618,24 @@ public static class ChatReader
     /// yön işaretleri (U+202A…U+202C) arasına koyar; yoksa saat/tarih numaraya EKLENMESİN diye önce onlar ayrılır.
     /// Önizleme metni kullanılmaz.
     /// </summary>
+    /// <summary>
+    /// Aday satır başka bir adayın içinde mi (iç içe öğe), ya da satırların tipik yüksekliğinin yarısından kısa mı?
+    /// Öyleyse ayrı satır değildir.
+    /// </summary>
+    public static bool IsNestedRow(Rect frame, IReadOnlyList<Rect> all, double scale)
+    {
+        var tolerance = 3 * scale;
+        foreach (var other in all)
+        {
+            if (other == frame || other.Height <= frame.Height + tolerance) continue;
+            if (frame.Left >= other.Left - tolerance && frame.Right <= other.Right + tolerance
+                && frame.Top >= other.Top - tolerance && frame.Bottom <= other.Bottom + tolerance) return true;
+        }
+        var heights = all.Select(r => r.Height).OrderBy(h => h).ToList();
+        var typical = heights.Count == 0 ? frame.Height : heights[heights.Count / 2];
+        return heights.Count >= 3 && frame.Height < typical * 0.5;
+    }
+
     public static (string? Phone, string? Time) RowFromName(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return (null, null);
@@ -693,6 +711,11 @@ public static class ChatReader
                 else if (f.Width > candidates[same].Frame.Width) candidates[same] = (item, f, info.Text);
             }
 
+            // ÇİFT ETİKET HATASI: Chromium satırın İÇİNDEKİ parçaları da (başlık şeridi vb.) aynı türle verebilir; bunlar ayrı
+            // satır sayılınca aynı numaraya ikinci şerit + etiket çiziliyordu ("yazılar çift"). Başka bir adayın içinde kalan
+            // ve satır yüksekliğinin yarısından kısa adaylar atılır.
+            var frames = candidates.Select(c => c.Frame).ToList();
+            candidates = candidates.Where(c => !IsNestedRow(c.Frame, frames, scale)).ToList();
             trace.Append($"satır adayı {candidates.Count} · ");
             var result = new List<ChatListRow>();
             foreach (var (row, frame, name) in candidates.OrderBy(candidate => candidate.Frame.Top))

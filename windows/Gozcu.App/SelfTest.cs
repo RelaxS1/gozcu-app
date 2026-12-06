@@ -366,6 +366,13 @@ public static partial class SelfTest
                     new PaydaListStatus(ListStatusKind.TimeWaster, 1), new PaydaListStatus(ListStatusKind.Customer, 1), new PaydaListStatus(ListStatusKind.BlockSuggested, 2) };
                 for (var i = 0; i < rows.Count && i < statuses.Length; i++) service.SetListEntryForPreview(rows[i].Phone, statuses[i], null);
                 var overlay = new ListOverlay(service, () => true);
+                // Çift etiket hatası: aynı numaranın satır İÇİNDEKİ bir parçası da okunursa yine TEK etiket çizilmeli.
+                var first = rows[0].Frame;
+                var phantom = new ChatListRow(rows[0].Phone, new Rect(first.X + 77, first.Y + 12, first.Width - 120, 24), null);
+                r.Check(ChatReader.IsNestedRow(phantom.Frame, rows.Select(x => x.Frame).Append(phantom.Frame).ToList(), 1)
+                        && !rows.Any(x => ChatReader.IsNestedRow(x.Frame, rows.Select(y => y.Frame).Append(phantom.Frame).ToList(), 1)),
+                    "satır içindeki parça ayrı satır sayılmaz (çift etiket yok)");
+                l = (l.Window, rows.Append(phantom).ToList());
                 overlay.Apply(hwnd, l);
                 await Task.Delay(700);
                 var overlayHwnd = new WindowInteropHelper(overlay).Handle;

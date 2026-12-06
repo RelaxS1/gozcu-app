@@ -175,7 +175,9 @@ public sealed class ListOverlay : Window
         chatHwnd = hwnd;
         service.RequestListStatuses(result.Rows.Select(r => r.Phone));
         var badges = new List<RenderedBadge>(result.Rows.Count);
-        foreach (var row in result.Rows)
+        // Her numaraya TEK etiket: aynı numara iki kez okunduysa (iç içe öğe) en uzun satır çerçevesi kalır.
+        var rowsByPhone = result.Rows.GroupBy(r => PaydaPhone.Canonical(r.Phone)).Select(g => g.OrderByDescending(r => r.Frame.Height).First());
+        foreach (var row in rowsByPhone)
         {
             if (service.ListEntryFor(row.Phone) is { } entry)
                 badges.Add(new RenderedBadge(row.Frame, row.TitleRight, entry.Status.Kind, entry.Status.Label,
@@ -222,21 +224,25 @@ public sealed class ListOverlay : Window
             var label = Pill(badge.Label, color, new Thickness(7, 1, 7, 2));
             label.Margin = new Thickness(pills.Children.Count > 0 ? 3 : 0, 0, 0, 0);
             pills.Children.Add(label);
-            if (badge.TitleRight is { } titleRight)
+            // YAZININ ÜSTÜNE BİNMEZ: numaranın hemen sağında (Mac'teki gibi) ancak numara ile saat arasında gerçekten yer
+            // varsa; dar listede (Ferdium) numara zaten kısaltılmış olduğundan etiket avatarın altına, yazısız alana konur.
+            pills.HorizontalAlignment = HorizontalAlignment.Left;
+            pills.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var pillWidth = pills.DesiredSize.Width;
+            var pillHeight = pills.DesiredSize.Height;
+            var timeLeft = x + w - 62;   // saat sağda ~45 px + kenar boşluğu
+            var afterTitle = badge.TitleRight is { } titleRight ? (titleRight - window.X) / scale + 8 : double.NaN;
+            if (!double.IsNaN(afterTitle) && afterTitle + pillWidth <= timeLeft)
             {
-                // Numara metninin hemen sağı (Mac'teki gibi numara ile saat arasında; numaranın üstüne binmez).
-                pills.HorizontalAlignment = HorizontalAlignment.Left;
-                Canvas.SetLeft(pills, (titleRight - window.X) / scale + 6);
+                Canvas.SetLeft(pills, afterTitle);
                 Canvas.SetTop(pills, y + topInset);
-                canvas.Children.Add(pills);
             }
             else
             {
-                var slot = new Grid { Width = w * 0.40, Children = { pills } };
-                Canvas.SetLeft(slot, x + w * 0.41);
-                Canvas.SetTop(slot, y + topInset);
-                canvas.Children.Add(slot);
+                Canvas.SetLeft(pills, x + 10);
+                Canvas.SetTop(pills, y + h - pillHeight - 2);
             }
+            canvas.Children.Add(pills);
         }
         BadgeCount = badges.Count;
     }
