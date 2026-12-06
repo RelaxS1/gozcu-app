@@ -199,10 +199,13 @@ public static partial class SelfTest
         }
 
         var (blocks, took) = await Translate();
-        var targets = blocks.Where(b => b.Hedef).ToList();
-        var read = string.Join(" | ", blocks.Select(b => (b.Hedef ? "karşı: " : "ben: ") + b.Metin));
+        // Bloklayıcı: sola yaslı = karşı taraf, sağa yaslı = ben (Benim). İkisi de çevrilir (Mac davranışı); Türkçe
+        // yazdığım mesaj motora gitmez, olduğu gibi kalır.
+        var targets = blocks.Where(b => b.Hedef && !b.Benim).ToList();
+        var read = string.Join(" | ", blocks.Select(b => (b.Benim ? "ben: " : "karşı: ") + b.Metin));
         r.Check(engine.KatmanAcik && targets.Count >= 2 && targets.Any(b => b.Metin.Contains("Hallo", StringComparison.OrdinalIgnoreCase))
-                && targets.Any(b => b.Metin.Contains("morgen", StringComparison.OrdinalIgnoreCase)) && blocks.Any(b => !b.Hedef),
+                && targets.Any(b => b.Metin.Contains("morgen", StringComparison.OrdinalIgnoreCase))
+                && blocks.Any(b => b.Benim && b.Metin.StartsWith("Tamam", StringComparison.OrdinalIgnoreCase)),
             "Ekran Çeviri: gerçek yazı tanıma sahte sohbetteki Almanca balonları okudu, karşı tarafı ayırdı, katman açıldı",
             $"{took.TotalSeconds:0.0} sn · {read}");
 
@@ -215,7 +218,7 @@ public static partial class SelfTest
             foreach (var b in targets) engine.Hafiza.Ata(b.Anahtar, $"Sınama çevirisi {++i}: merhaba, nasılsın", b.Metin);
             service.CloseOverlay();
             (blocks, took) = await Translate();
-            targets = blocks.Where(b => b.Hedef).ToList();
+            targets = blocks.Where(b => b.Hedef && !b.Benim).ToList();
             source = "hafıza (ağ yok)";
         }
         var translated = targets.Where(b => !string.IsNullOrWhiteSpace(b.Ceviri)).ToList();
@@ -262,7 +265,13 @@ public static partial class SelfTest
         {
             dc.DrawRectangle(Brushes.DimGray, null, new Rect(0, 0, bounds.Width, bounds.Height));
             foreach (var (element, rect) in parts)
-                dc.DrawRectangle(new VisualBrush(element), null, new Rect(rect.X - bounds.X, rect.Y - bounds.Y, rect.Width, rect.Height));
+                // Görünüm kutusu öğenin kendi alanı: yoksa VisualBrush yalnız çizili kısmı (yamaları) alana gerer ve yamalar
+                // balonlardan kaymış görünür.
+                dc.DrawRectangle(new VisualBrush(element)
+                {
+                    ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(0, 0, element.ActualWidth, element.ActualHeight),
+                    Stretch = Stretch.Fill,
+                }, null, new Rect(rect.X - bounds.X, rect.Y - bounds.Y, rect.Width, rect.Height));
         }
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width * dpi.DpiScaleX), (int)Math.Ceiling(bounds.Height * dpi.DpiScaleY),
             dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
