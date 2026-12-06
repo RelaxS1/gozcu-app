@@ -36,5 +36,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Gozcu.Core\Gozcu.Core.csproj" />
+    <!-- Ekran Çeviri (OCR, lehçe, çeviri motorları, katman, canlı mod, Yazdığımı çevir) Gözcü'nün içinde. -->
+    <ProjectReference Include="..\Gozcu.Ceviri\Gozcu.Ceviri.csproj" />
   </ItemGroup>
 </Project>
