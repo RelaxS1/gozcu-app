@@ -154,6 +154,7 @@ public static partial class SelfTest
         finally { ocrWindow.Close(); }
 
         await ServiceTest(r);
+        await PaydaFlowTest(r);
         await UpdaterTest(r, dir);
 
         // 6) Kart yeri: gerçek pencerede köşeye bağlı yerleşim, büyüyünce köşe sabit, sürükle-bırak
@@ -383,6 +384,10 @@ public static partial class SelfTest
             // 2) Kayıtlı kişi: başlıkta ad; başlığın altındaki mesajda numara var ama ALINMAMALI.
             hwnd = await Open("#kayitli", force);
             var saved = await ReadUntil(hwnd, h => h.Name is not null || h.Phone is not null);
+            // Tanı paketi: yapı var, numara/ad/mesaj YOK (maskeli)
+            var dump = await Task.Run(() => ChatDiagnostics.Dump(hwnd));
+            r.Check(dump.Contains("açık sayfa") && dump.Contains("--- ağaç") && !dump.Contains("Anna") && !dump.Contains("841") && !dump.Contains("Merhaba"),
+                "tanı paketi yapıyı yazdı, numara/ad/mesaj içermiyor", $"{dump.Length} karakter");
             r.Check(saved.Phone is null && saved.Name == "Anna Müller", "kayıtlı kişi: numara yok, ad okundu (mesajdaki numara alınmadı)",
                 $"numara {(saved.Phone is null ? "yok" : "…" + saved.Phone[^2..])} · ad {saved.Name ?? "yok"} · {ChatReader.LastTrace}");
         }

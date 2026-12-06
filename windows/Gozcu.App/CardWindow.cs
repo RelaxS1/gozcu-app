@@ -80,18 +80,32 @@ public sealed class CardWindow : Window
             shell = new Border
             {
                 Margin = new Thickness(8), CornerRadius = new CornerRadius(14),
-                Background = Ui.Surface, BorderBrush = Ui.Stroke, BorderThickness = new Thickness(1), Effect = Ui.Shadow(), Child = layers,
+                Background = Ui.Surface, BorderBrush = Ui.Stroke, BorderThickness = new Thickness(1), Child = layers,
             };
             shell.SetValue(TextElement.ForegroundProperty, Ui.Primary);
             shell.SetValue(TextElement.FontFamilyProperty, new FontFamily("Segoe UI Variable Text, Segoe UI"));
         }
-        Content = shell;
+        // NETLİK: gölge (DropShadowEffect) içeriğe uygulanınca WPF bütün kartı bitmap'e çizip bulanıklaştırır. Gölge ayrı,
+        // içeriksiz bir katmanda; yazılar piksel ızgarasına oturur (Display), yerleşim tam piksele yuvarlanır.
+        var shadow = new Border { Margin = new Thickness(8), CornerRadius = new CornerRadius(14), Background = Ui.Surface, Effect = Ui.Shadow(), IsHitTestVisible = false };
+        var frame = new Grid();
+        frame.Children.Add(shadow);
+        frame.Children.Add(shell);
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
+        TextOptions.SetTextHintingMode(this, TextHintingMode.Fixed);
+        Content = frame;
         // Boyu değişince (ses bölümü, başka müşteri) kart bağlı olduğu köşede kalır: "yer değiştirip durmaz".
         // Win32 pencere boyutu SizeChanged'den SONRA uygulanır: yerleşim düzen bitince, içeriğin kendi boyutuyla yapılır.
         SizeChanged += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(Place));
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(Place);
-        service.Changed += () => Dispatcher.BeginInvoke(Render);
-        service.ChatChanged += () => Dispatcher.BeginInvoke(() => { CloseVoice(); open = Drawer.None; confirmFraud = false; Render(); });
+        // HIZ: bir sohbet değişiminde servis art arda birkaç kez "değişti" der; kart her birinde baştan kurulmaz, aynı
+        // karede TEK kez çizilir.
+        service.Changed += ScheduleRender;
+        service.ListChanged += ScheduleRender;
+        service.ChatChanged += () => Dispatcher.BeginInvoke(() => { CloseVoice(); open = Drawer.None; confirmFraud = false; ScheduleRender(); });
         MouseLeftButtonDown += (_, e) =>
         {
             if (e.OriginalSource is FrameworkElement { TemplatedParent: null } source && source is not Button && FindButton(source) is null)
@@ -155,6 +169,18 @@ public sealed class CardWindow : Window
     {
         base.OnSourceInitialized(e);
         if (!PreviewMode) Native.MakeNoActivate(new WindowInteropHelper(this).Handle);
+    }
+
+    int renderQueued;
+
+    void ScheduleRender()
+    {
+        if (Interlocked.Exchange(ref renderQueued, 1) == 1) return;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render, new Action(() =>
+        {
+            Volatile.Write(ref renderQueued, 0);
+            Render();
+        }));
     }
 
     public void Render()
@@ -423,13 +449,17 @@ public sealed class CardWindow : Window
         {
             var title = Ui.Text("⚠  DOLANDIRICI", 19, FontWeights.Black, Brushes.White);
             title.HorizontalAlignment = HorizontalAlignment.Center;
-            var banner = new Border
+            // Parıltı ayrı katmanda: efekt yazıya uygulanırsa "DOLANDIRICI" bulanık çizilir.
+            var glowLayer = new Border
             {
-                Background = Ui.Red, CornerRadius = new CornerRadius(7), Padding = new Thickness(10, 5, 10, 6),
-                Child = title,
-                Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Color.FromRgb(0xDC, 0x26, 0x26), BlurRadius = 14, ShadowDepth = 0, Opacity = 0.8 },
+                Background = Ui.Red, CornerRadius = new CornerRadius(7), IsHitTestVisible = false,
+                Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Color.FromRgb(0xFF, 0x45, 0x3A), BlurRadius = 14, ShadowDepth = 0, Opacity = 0.8 },
             };
-            Ui.Add(column, banner, 0);
+            var banner = new Border { Background = Ui.Red, CornerRadius = new CornerRadius(7), Padding = new Thickness(10, 5, 10, 6), Child = title };
+            var bannerStack = new Grid();
+            bannerStack.Children.Add(glowLayer);
+            bannerStack.Children.Add(banner);
+            Ui.Add(column, bannerStack, 0);
             var detail = string.Join(" · ", new[] { card.BlockNote, card.BlockedByName.Length > 0 ? "İşaretleyen: " + card.BlockedByName : "", "tüm hesaplarda geçerli" }
                 .Where(s => s.Length > 0).Distinct());
             Ui.Add(column, Ui.Text(detail, 12, FontWeights.SemiBold, Ui.Red, wrap: true), 4);

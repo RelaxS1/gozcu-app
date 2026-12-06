@@ -75,10 +75,32 @@ public sealed class PaydaClient
     {
         Environment = environment;
         this.store = store;
-        http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
-        http.Timeout = TimeSpan.FromSeconds(20);
-        slowHttp = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
-        slowHttp.Timeout = TimeSpan.FromSeconds(120);
+        // HIZ: tek bağlantı havuzu (HTTP/2, uzun boşta kalma, canlı tutma). Varsayılanda 1 dk boşta kalan bağlantı kapanır
+        // ve bir sonraki kart isteği yeni TLS el sıkışmasını (yüzlerce ms) bekler; liste işaretlerinin 4 eşzamanlı isteği de
+        // aynı HTTP/2 bağlantısını paylaşır.
+        var pooled = handler ?? new SocketsHttpHandler
+        {
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(15),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(30),
+            KeepAlivePingDelay = TimeSpan.FromSeconds(30),
+            KeepAlivePingTimeout = TimeSpan.FromSeconds(10),
+            KeepAlivePingPolicy = HttpKeepAlivePingPolicy.WithActiveRequests,
+            EnableMultipleHttp2Connections = true,
+            AutomaticDecompression = System.Net.DecompressionMethods.All,
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+        };
+        http = new HttpClient(pooled, disposeHandler: false)
+        {
+            Timeout = TimeSpan.FromSeconds(20),
+            DefaultRequestVersion = System.Net.HttpVersion.Version20,
+            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+        };
+        slowHttp = new HttpClient(pooled, disposeHandler: false)
+        {
+            Timeout = TimeSpan.FromSeconds(120),
+            DefaultRequestVersion = System.Net.HttpVersion.Version20,
+            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+        };
         var saved = store.Load(StoreKey);
         if (saved is not null)
         {
@@ -87,6 +109,22 @@ public sealed class PaydaClient
     }
 
     string StoreKey => "payda-" + (Environment == PaydaEnvironment.Live ? "live" : "emulator");
+
+    /// <summary>
+    /// Bağlantıyı önceden ısıtır (DNS + TLS + HTTP/2): ilk müşteri kartı el sıkışmasını beklemesin. Veri göndermez, sonucu
+    /// önemsizdir; hata sessizce yutulur.
+    /// </summary>
+    public Task WarmUpAsync() => Task.WhenAll(WarmAsync(Environment.Document("w")), WarmAsync(Environment.Callable("w")));
+
+    async Task WarmAsync(Uri endpoint)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Head, new Uri(endpoint.GetLeftPart(UriPartial.Authority)));
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+        }
+        catch { }
+    }
     public string? SignedInEmail => session?.Email;
     public string? Uid => session?.Uid;
 

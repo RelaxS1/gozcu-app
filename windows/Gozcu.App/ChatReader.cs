@@ -70,7 +70,7 @@ public static class ChatReader
         if (name.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
         {
             string? hosted = null;
-            TaskNative.EnumChildWindows(hwnd, (child, _) =>
+            Native.EnumChildWindows(hwnd, (child, _) =>
             {
                 var childPid = Native.ProcessId(child);
                 if (childPid == pid) return true;
@@ -88,10 +88,22 @@ public static class ChatReader
         return null;
     }
 
+    // HIZ: süreç adı her okumada (saniyede birkaç kez) yeniden sorulmaz; kimlik → ad 30 sn saklanır.
+    static readonly Dictionary<uint, (string? Name, long At)> processNames = new();
+
     static string? ProcessName(uint pid)
     {
-        try { using var process = Process.GetProcessById((int)pid); return process.ProcessName; }
-        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
+        lock (processNames)
+            if (processNames.TryGetValue(pid, out var hit) && Environment.TickCount64 - hit.At < 30_000) return hit.Name;
+        string? name;
+        try { using var process = Process.GetProcessById((int)pid); name = process.ProcessName; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { name = null; }
+        lock (processNames)
+        {
+            if (processNames.Count > 256) processNames.Clear();
+            processNames[pid] = (name, Environment.TickCount64);
+        }
+        return name;
     }
 
     public static ChatIdentity? Read(IntPtr hwnd, bool refreshHeader = false)
@@ -197,7 +209,13 @@ public static class ChatReader
                 ? new HeaderRegion(hwnd, revision, Stopwatch.GetTimestamp(),
                     new Rect(headerLeft, page.Top + 8 * scale, right - headerLeft, 50 * scale)) : null;
             Volatile.Write(ref headerRegion, region);
-            if (fast.Phone is not null || fast.Name is not null) return fast;
+            if (fast.Phone is not null || fast.Name is not null)
+            {
+                Volatile.Write(ref probe, lastHit is { } hit ? new HeaderProbe(hwnd, hit.Point, hit.Text) : null);
+                lastHit = null;
+                return fast;
+            }
+            Volatile.Write(ref probe, null);
         }
         else
         {
@@ -280,11 +298,33 @@ public static class ChatReader
     /// Başlığı yalnız birkaç noktadan okur: sohbet sütununun sol kenarı yazı kutusundan (sayfanın altı) bulunur; başlıkta
     /// kişi adı/numarası avatarın hemen sağındadır. Numara tek başına metinse ya da başlık düğmesinin adının başındaysa alınır.
     /// </summary>
+    /// <summary>Son başarılı başlık okumasının noktası ve metni (değişiklik sondası için).</summary>
+    sealed record HeaderProbe(IntPtr Hwnd, Point Point, string Text);
+    static HeaderProbe? probe;
+    [ThreadStatic] static (Point Point, string Text)? lastHit;
+    /// <summary>Sohbet sütununun sol kenarı (yazı kutusundan); sayfa çerçevesi değişmedikçe yeniden aranmaz.</summary>
+    static (Rect Page, double Left)? paneCache;
+
+    /// <summary>
+    /// HIZ: tam okuma arasında yalnız TEK noktaya (numaranın son görüldüğü yer) sorar — yaklaşık 2–5 ms. Metin değiştiyse ya
+    /// da öğe kaybolduysa true (izleyici hemen tam okur). Sonda yoksa true (okunmalı).
+    /// </summary>
+    public static bool HeaderLikelyChanged(IntPtr hwnd)
+    {
+        var current = Volatile.Read(ref probe);
+        if (current is null || current.Hwnd != hwnd) return true;
+        var chain = Chain(current.Point, 4);
+        if (chain.Count == 0) return true;
+        foreach (var (_, text, _) in chain)
+            if (text.Length > 0) return text != current.Text;
+        return true;
+    }
+
     static (string? Phone, string? Name) FastHeader(Rect page, double scale, StringBuilder trace, out double headerLeft)
     {
-        double? paneLeft = null;
-        var seenTypes = "";
-        foreach (var fx in new[] { 0.75, 0.6, 0.9 })
+        double? paneLeft = paneCache is { } pc && pc.Page == page ? pc.Left : null;
+        var seenTypes = paneLeft is null ? "" : "önbellek";
+        foreach (var fx in paneLeft is null ? new[] { 0.75, 0.6, 0.9 } : [])
         {
             var chain = Chain(new Point(page.X + page.Width * fx, page.Bottom - 31 * scale), 4);
             if (seenTypes.Length == 0) seenTypes = string.Join(">", chain.Take(3).Select(c => TypeName(c.Type)));
@@ -296,10 +336,12 @@ public static class ChatReader
                 { paneLeft = frame.X - 105 * scale; break; }
             if (paneLeft is not null) break;
         }
+        if (paneLeft is { } found) paneCache = (page, found);
         var left = paneLeft ?? page.X + page.Width * 0.36;
         headerLeft = Math.Clamp(left + 46 * scale, page.Left, page.Right);
         trace.Append($"hızlı yol · yazı kutusu {(paneLeft is null ? $"yok ({seenTypes})" : "var")} · ");
         string? name = null;
+        Point? namePoint = null;
         var asked = 0;
         foreach (var dy in new[] { 22.0, 32.0 })
             foreach (var dx in new[] { 80.0, 105.0, 135.0, 175.0, 230.0 })
@@ -312,13 +354,26 @@ public static class ChatReader
                     if (text.Length == 0) continue;
                     var subject = ChatHeader.Subject(text);
                     var phone = PaydaPhone.Detect(subject) ?? (type == ControlType.Text ? null : LeadingPhone(subject));
-                    if (phone is not null) { trace.Append($"{asked}. noktada numara ({TypeName(type)}) "); return (phone, null); }
-                    if (name is null && type == ControlType.Text && LooksLikeName(subject)) name = subject;
-                    if (name is null && type == ControlType.Button && frame.Width > 120 * scale && LooksLikeName(WithoutStatus(subject))) name = WithoutStatus(subject);
+                    if (phone is not null)
+                    {
+                        trace.Append($"{asked}. noktada numara ({TypeName(type)}) ");
+                        lastHit = (point, FirstText(point) ?? text);
+                        return (phone, null);
+                    }
+                    if (name is null && type == ControlType.Text && LooksLikeName(subject)) { name = subject; namePoint = point; }
+                    if (name is null && type == ControlType.Button && frame.Width > 120 * scale && LooksLikeName(WithoutStatus(subject))) { name = WithoutStatus(subject); namePoint = point; }
                 }
             }
         trace.Append($"{asked} nokta, numara yok{(name is null ? "" : ", ad var")} ");
+        if (namePoint is { } np && FirstText(np) is { } shown) lastHit = (np, shown);
         return (null, name);
+    }
+
+    static string? FirstText(Point point)
+    {
+        foreach (var (_, text, _) in Chain(point, 4))
+            if (text.Length > 0) return text;
+        return null;
     }
 
     static (string? Phone, string? Name) SlowHeader(AutomationElement root, Rect window, double scale, AutomationElement? active, StringBuilder trace)

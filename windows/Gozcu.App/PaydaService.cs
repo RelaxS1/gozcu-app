@@ -90,14 +90,30 @@ public sealed class PaydaService
                 return;
             }
             listRetryAt.Remove(key);
-            var status = card?.Status(threshold) ?? PaydaListStatus.Classify(false, 0, 0, [], false, false, threshold);
-            var last = card is null ? (double?)null : card.Purchases.Select(p => p.AtMs).Concat(card.Touches.Select(t => t.AtMs)).DefaultIfEmpty().Max();
-            listEntries[key] = new ListEntry(status, last is 0 ? null : last, DateTime.Now);
-            if (listEntries.Count > 512)
-                foreach (var expired in listEntries.OrderBy(e => e.Value.FetchedAt).Take(64).Select(e => e.Key).ToArray())
-                    listEntries.Remove(expired);
+            // HIZ: liste işareti için çekilen kart, müşteri kartı önbelleğine de girer — o sohbete tıklayınca kart ağ
+            // beklemeden ANINDA açılır (eskiden aynı kart ikinci kez isteniyordu).
+            PutCache(key, card);
+            StoreListEntry(key, card, threshold);
             ListChanged?.Invoke();
         });
+    }
+
+    void StoreListEntry(string key, PaydaCustomer? card, int threshold)
+    {
+        var status = card?.Status(threshold) ?? PaydaListStatus.Classify(false, 0, 0, [], false, false, threshold);
+        var last = card is null ? (double?)null : card.Purchases.Select(p => p.AtMs).Concat(card.Touches.Select(t => t.AtMs)).DefaultIfEmpty().Max();
+        listEntries[key] = new ListEntry(status, last is 0 ? null : last, DateTime.Now);
+        if (listEntries.Count > 512)
+            foreach (var expired in listEntries.OrderBy(e => e.Value.FetchedAt).Take(64).Select(e => e.Key).ToArray())
+                listEntries.Remove(expired);
+    }
+
+    void PutCache(string key, PaydaCustomer? card)
+    {
+        cache[key] = (card, DateTime.Now);
+        if (cache.Count > 1024)
+            foreach (var expired in cache.OrderBy(e => e.Value.At).Take(128).Select(e => e.Key).ToArray())
+                cache.Remove(expired);
     }
 
     public void SetListBadgesEnabled(bool value)
@@ -132,6 +148,7 @@ public sealed class PaydaService
     public string Message { get; set; } = "";
     public bool Busy { get; private set; }
     public Dictionary<string, double>? Rates { get; private set; }
+    DateTime ratesAt = DateTime.MinValue;
     public DateTime? LastLiveRefresh { get; private set; }
 
     public bool IsSignedIn => Client.Uid is not null;
@@ -160,6 +177,7 @@ public sealed class PaydaService
     {
         syncTimer = new DispatcherTimer(TimeSpan.FromSeconds(20), DispatcherPriority.Background, async (_, _) => await SyncNowAsync(false), ui);
         syncTimer.Start();
+        if (!offline) _ = Client.WarmUpAsync();
         if (IsSignedIn) _ = LoadProjectsAsync();
     }
 
@@ -247,6 +265,7 @@ public sealed class PaydaService
             RiskThreshold = threshold;
             Message = "";
             Log.Write("Payda projesi yüklendi");
+            if (!offline) { _ = Client.WarmUpAsync(); _ = RefreshRatesAsync(); }
             await SyncNowAsync(true);
             ChatChanged?.Invoke();
             LoadCustomer(true);
@@ -287,14 +306,22 @@ public sealed class PaydaService
             chat = chat with { Phone = remembered };
         if (chat?.SameChat(CurrentChat) == true || (chat is null && CurrentChat is null)) return;
         var phoneChanged = chat?.Phone != CurrentChat?.Phone;
+        // Yeni mesajla pencere başlığı değişir ("(1) WhatsApp"): bu başka sohbet DEĞİL — açık ses metni, onay vb. korunur.
+        var conversationChanged = chat?.ConversationKey != CurrentChat?.ConversationKey || chat?.MapKey != CurrentChat?.MapKey;
         CurrentChat = chat;
         if (phoneChanged) LoadCustomer(false);
+        if (!conversationChanged) { Raise(); return; }
         UpdateSuggestions();
         ChatChanged?.Invoke();
         Raise();
     }
 
-    public void LoadCustomer(bool force)
+    /// <summary>
+    /// Müşteri kartı. HIZ ve titremesizlik: önbellekte (liste işaretlerinden ya da önceki açılıştan) kart varsa ANINDA
+    /// gösterilir; 60 sn'den eskiyse ya da <paramref name="force"/> ise arka planda tazelenir — kart boşalıp "yükleniyor"a
+    /// düşmez. <paramref name="keepShown"/>: aynı kişide kayıt/canlı yenileme sonrası eldeki kart, yenisi gelene dek kalır.
+    /// </summary>
+    public void LoadCustomer(bool force, bool keepShown = false)
     {
         var request = ++customerRevision;
         var phone = CurrentChat?.Phone;
@@ -304,16 +331,23 @@ public sealed class PaydaService
             return;
         }
         var key = PaydaPhone.Canonical(phone);
-        if (!force && cache.TryGetValue(key, out var hit) && DateTime.Now - hit.At < TimeSpan.FromSeconds(60))
+        if (cache.TryGetValue(key, out var hit) && DateTime.Now - hit.At < TimeSpan.FromMinutes(10))
         {
             Customer = hit.Card;
             CustomerState = hit.Card is null ? CustomerState.NotFound : CustomerState.Found;
             Raise();
+            if (!force && DateTime.Now - hit.At < TimeSpan.FromSeconds(60)) return;
+            _ = FetchCustomerAsync(pid, phone, key, request, projectRevision);
             return;
         }
-        Customer = null;
-        CustomerState = CustomerState.Loading;
-        Raise();
+        var showing = keepShown && Customer is not null && CustomerState == CustomerState.Found
+            && PaydaPhone.Canonical(Customer.Phone) == key;
+        if (!showing)
+        {
+            Customer = null;
+            CustomerState = CustomerState.Loading;
+            Raise();
+        }
         _ = FetchCustomerAsync(pid, phone, key, request, projectRevision);
     }
 
@@ -323,16 +357,21 @@ public sealed class PaydaService
         try
         {
             var card = await Client.CustomerAsync(pid, phone);
+            if (project != projectRevision) return;
+            // Kart, liste işaretini de tazeler (kart ile liste hep aynı durumu gösterir).
+            PutCache(key, card);
+            StoreListEntry(key, card, RiskThreshold);
+            ListChanged?.Invoke();
             if (!CurrentRequest()) return;
-            cache[key] = (card, DateTime.Now);
             Customer = card;
             CustomerState = card is null ? CustomerState.NotFound : CustomerState.Found;
         }
         catch (Exception e)
         {
             if (!CurrentRequest()) return;
-            CustomerState = CustomerState.Failed;
-            CustomerError = e.Message;
+            // Eldeki kart (önbellekten) varsa hata onu silmez; yalnız hiç kart yoksa hata gösterilir.
+            if (Customer is null) { CustomerState = CustomerState.Failed; CustomerError = e.Message; }
+            Log.Write("müşteri kartı okunamadı: " + e.GetType().Name);
         }
         Raise();
     }
@@ -461,9 +500,15 @@ public sealed class PaydaService
             var (ids, cursor) = await Client.ChangedCustomersAsync(pid, customerCursor);
             customerCursor = cursor;
             if (ids.Count == 0) return;
-            foreach (var id in ids) cache.Remove(PaydaPhone.Canonical(id));
+            foreach (var id in ids)
+            {
+                var changed = PaydaPhone.Canonical(id);
+                cache.Remove(changed);
+                listEntries.Remove(changed);
+            }
+            ListChanged?.Invoke();
             LastLiveRefresh = DateTime.Now;
-            if (CurrentChat?.Phone is { } phone && ids.Any(id => PaydaPhone.LookupCandidates(phone).Contains(id))) LoadCustomer(true);
+            if (CurrentChat?.Phone is { } phone && ids.Any(id => PaydaPhone.LookupCandidates(phone).Contains(id))) LoadCustomer(true, keepShown: true);
         }
         catch (Exception e) { Log.Write("canlı yenileme: " + e.Message); }
     }
@@ -481,16 +526,18 @@ public sealed class PaydaService
     public void NotifyDueReminders()
     {
         var notified = Settings.NotifiedReminders.ToHashSet();
+        var changed = false;
         foreach (var reminder in ReminderPresets.DueNow(Reminders, DateTimeOffset.Now, notified))
         {
+            changed = true;
             var who = string.Join(" · ", new[] { reminder.Account, reminder.Phone.Length > 0 ? "numara " + PaydaPhone.Mask(reminder.Phone) : "" }
                 .Where(s => s.Length > 0));
             Notify?.Invoke("Payda hatırlatma", reminder.Note + (who.Length > 0 ? $" ({who})" : ""), reminder.Id);
             Settings.NotifiedReminders.Add(reminder.Id);
             Log.Write("hatırlatma bildirildi");
         }
-        if (Settings.NotifiedReminders.Count > 300) Settings.NotifiedReminders.RemoveRange(0, Settings.NotifiedReminders.Count - 300);
-        Save();
+        if (Settings.NotifiedReminders.Count > 300) { Settings.NotifiedReminders.RemoveRange(0, Settings.NotifiedReminders.Count - 300); changed = true; }
+        if (changed) Save();
     }
 
     public async Task<bool> AddReminderAsync(DateTimeOffset due, string note)
@@ -605,8 +652,10 @@ public sealed class PaydaService
 
     public async Task RefreshRatesAsync()
     {
-        if (Rates is not null) return;
-        Rates = await RateSource.FetchAsync();
+        if (Rates is not null && DateTime.Now - ratesAt < TimeSpan.FromMinutes(15)) return;
+        var fresh = await RateSource.FetchAsync();
+        if (fresh is not null) { Rates = fresh; ratesAt = DateTime.Now; }
+        else if (DateTime.Now - ratesAt >= TimeSpan.FromHours(1)) Rates = null;   // çok eski kurla satış gitmez
         Raise();
     }
 
@@ -626,7 +675,6 @@ public sealed class PaydaService
             };
             if (currency != "TL")
             {
-                Rates = null;
                 await RefreshRatesAsync();
                 if (Rates is null || !Rates.TryGetValue(currency, out var rate) || !Rates.TryGetValue("CHF", out var chf))
                 {
@@ -644,7 +692,7 @@ public sealed class PaydaService
             Invalidate(phone);
             if (CurrentChat is not null) tracker.Clear(CurrentChat.ConversationKey);
             Message = $"Satış Payda’ya kaydedildi: {SaleDraftBuilder.Format(amount)} {currency}, {account}.";
-            LoadCustomer(true);
+            LoadCustomer(true, keepShown: true);
             return true;
         }
         catch (Exception e) { Message = e.Message; return false; }
@@ -668,7 +716,7 @@ public sealed class PaydaService
             Invalidate(phone);
             if (CurrentChat is not null) tracker.Clear(CurrentChat.ConversationKey);
             Message = $"Görüşme Payda’ya kaydedildi ({account}).";
-            LoadCustomer(true);
+            LoadCustomer(true, keepShown: true);
             return true;
         }
         catch (Exception e) { Message = e.Message; return false; }
@@ -710,10 +758,10 @@ public sealed class PaydaService
             if (block && fraud && await Client.CustomerAsync(pid, phone) is { Fraud: false })
             {
                 Message = "Bu numara zaten engelliydi; Payda’nın şu anki sürümü engelin üstüne “Dolandırıcı” yazamıyor. Yönetici engeli kaldırıp yeniden işaretlesin ya da Payda güncellensin.";
-                LoadCustomer(true);
+                LoadCustomer(true, keepShown: true);
                 return false;
             }
-            LoadCustomer(true);
+            LoadCustomer(true, keepShown: true);
             return true;
         }
         catch (Exception e) { Message = e.Message; return false; }

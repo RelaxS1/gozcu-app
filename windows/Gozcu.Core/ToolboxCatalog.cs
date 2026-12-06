@@ -12,13 +12,20 @@ public sealed record ToolboxTool(string Id, string Title, string? Detail, string
 
 public sealed record ToolboxCatalog(ToolboxLayout Layout, ToolboxTool[] Tools)
 {
+    /// <summary>
+    /// Mac ile ortak listede olup Windows'ta İSTENMEYEN araçlar (sahip, 2026-12-06: "Windows'ta Görev Yöneticisi istemiyorum").
+    /// Mac'teki liste değişmez.
+    /// </summary>
+    public static readonly string[] HiddenOnWindows = ["tasks"];
+
     public static ToolboxCatalog Shared { get; } = Load();
 
     static ToolboxCatalog Load()
     {
         using var stream = typeof(ToolboxCatalog).Assembly.GetManifestResourceStream("Gozcu.Toolbox.json")
             ?? throw new InvalidDataException("Toolbox.json Gözcü paketinde bulunamadı.");
-        return JsonSerializer.Deserialize<ToolboxCatalog>(stream, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        var catalog = JsonSerializer.Deserialize<ToolboxCatalog>(stream, new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new InvalidDataException("Toolbox.json okunamadı.");
+        return catalog with { Tools = catalog.Tools.Where(t => !HiddenOnWindows.Contains(t.Id)).ToArray() };
     }
 }

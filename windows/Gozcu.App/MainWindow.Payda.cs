@@ -100,7 +100,9 @@ public sealed partial class MainWindow
                 $"\nBaşlık: {ChatReader.LastTrace}\nListe: {ChatReader.LastListTrace}";
             page.Children.Add(Section("Okuma tanısı", "Sohbeti açıp Kopyala’ya bas. Tanı başlık ve liste sürelerini gösterir; mesaj içeriği içermez.",
                 Ui.Caption(ReadingDiagnostics(), wrap: true),
-                Ui.Button("Kopyala", () => { try { Clipboard.SetText(ReadingDiagnostics()); } catch { } }, small: true)));
+                Ui.Row(8, Ui.Button("Kopyala", () => { try { Clipboard.SetText(ReadingDiagnostics()); } catch { } }, small: true),
+                    Ui.Button("Tanı paketi (3 sn içinde WhatsApp’a tıkla)", () => _ = DiagnosticPackAsync(), small: true,
+                        tip: "3 sn sonra öndeki sohbet penceresinin YAPISINI masaüstüne Gozcu-tani.txt olarak yazar ve panoya kopyalar. Metinler maskelidir: numara, ad, mesaj içermez."))));
 
             page.Children.Add(Section("Hazır metinler", "Payda’daki ortak metinler (IBAN, fiyat listesi). Kartta Kopyala ile ya da kısayolla kullan.",
                 new ImportContent(service, replies, null, compact: true)));
@@ -145,5 +147,20 @@ public sealed partial class MainWindow
     {
         var parts = mapKey.Split('|');
         return parts.Length > 1 && parts[1].Length > 0 ? $"Ferdium - {parts[1]} - WhatsApp" : "";
+    }
+
+    /// <summary>3 sn bekler (kullanıcı WhatsApp'a tıklar), öndeki pencerenin maskeli yapısını masaüstüne yazar ve panoya koyar.</summary>
+    async Task DiagnosticPackAsync()
+    {
+        service.Message = "Tanı paketi: 3 sn içinde WhatsApp / Ferdium penceresine tıkla…";
+        RenderPayda();
+        await Task.Delay(3000);
+        var hwnd = Native.GetForegroundWindow();
+        var text = await Task.Run(() => ChatDiagnostics.Dump(hwnd));
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Gozcu-tani.txt");
+        try { File.WriteAllText(path, text); } catch { }
+        try { Clipboard.SetText(text); } catch { }
+        service.Message = $"Tanı paketi hazır: masaüstünde Gozcu-tani.txt (panoya da kopyalandı). Numara/ad/mesaj içermez.";
+        RenderPayda();
     }
 }

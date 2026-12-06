@@ -29,6 +29,11 @@ public sealed partial class MainWindow : Window
         this.replies = replies;
         this.shell = shell;
         Title = "Gözcü";
+        // NETLİK: küçük yazılar piksel ızgarasına oturur (ClearType, Display), yerleşim tam piksele yuvarlanır.
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
         var layout = ToolboxPresentation.Layout;
         Width = layout.WindowWidth;
         Height = layout.WindowHeight;
@@ -109,7 +114,6 @@ public sealed partial class MainWindow : Window
     UIElement CreatePage(string id) => Scroll(id switch
     {
         "home" => BuildHome(),
-        "tasks" => new TasksPage(),
         "translation" => new EkranCeviriPage(),
         "video" => new VideoPage(),
         "replies" => repliesHost,

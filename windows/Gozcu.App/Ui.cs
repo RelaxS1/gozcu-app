@@ -263,6 +263,11 @@ public static class Ui
             },
         };
         if (Application.Current?.Resources["GozcuIcon"] is ImageSource icon) window.Icon = icon;
+        // NETLİK: Payda formları da piksel ızgarasına oturan yazıyla (Display + ClearType).
+        window.UseLayoutRounding = true;
+        window.SnapsToDevicePixels = true;
+        TextOptions.SetTextFormattingMode(window, TextFormattingMode.Display);
+        TextOptions.SetTextRenderingMode(window, TextRenderingMode.ClearType);
         return window;
     }
 

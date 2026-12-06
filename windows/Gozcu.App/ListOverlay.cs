@@ -55,6 +55,11 @@ public sealed class ListOverlay : Window
         ShowActivated = false;
         Focusable = false;
         IsHitTestVisible = false;
+        // NETLİK: etiket yazıları piksel ızgarasına oturur (bulanık değil).
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
         Content = canvas;
         service.Changed += UpdateAvailability;
         service.ListChanged += () => Dispatcher.BeginInvoke(() =>

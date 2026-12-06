@@ -208,6 +208,8 @@ public sealed class Shell : IDisposable, IShellHost
             var observedRevision = -1;
             var observedWindow = IntPtr.Zero;
             ChatIdentity? lastRead = null, delivered = null;
+            var emptyReads = 0;
+            var headerKnown = false;
             while (!stopping)
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -227,6 +229,13 @@ public sealed class Shell : IDisposable, IShellHost
                         observedWindow = foreground;
                         unchanged = !refresh && chat?.SameChat(lastRead) == true;
                         lastRead = chat;
+                        // Titremesizlik: aynı pencerede numara okunmuşken TEK okumalık boşluk (WhatsApp'ın anlık yeniden çizimi)
+                        // kartı "numara okunamadı"ya düşürmez; boşluk art arda 3 okuma (~0,5 sn) sürerse kabul edilir.
+                        var known = Volatile.Read(ref delivered);
+                        if (chat is { Phone: null, ChatName: null } && known is { Phone: not null } && known.Hwnd == chat.Hwnd && ++emptyReads < 3)
+                            chat = null;
+                        else if (chat is not null && (chat.Phone is not null || chat.ChatName is not null)) emptyReads = 0;
+                        headerKnown = chat is not null && (chat.Phone is not null || chat.ChatName is not null);
                         // Sohbetten çıkınca son kart görünmeye devam eder.
                         if (chat is not null && !chat.SameChat(Volatile.Read(ref delivered)))
                             ui.BeginInvoke(() =>
@@ -239,7 +248,20 @@ public sealed class Shell : IDisposable, IShellHost
                     }
                 }
                 catch (Exception e) { Log.Write("izleyici: " + e.GetType().Name); }
-                ChatSignals.Header.WaitOne(ChatReadCadence.NextDelay(active, unchanged, watch.ElapsedMilliseconds, 250, 650));
+                var delay = ChatReadCadence.NextDelay(active, unchanged, watch.ElapsedMilliseconds, 250, 650);
+                if (active && headerKnown && observedWindow != IntPtr.Zero)
+                {
+                    // HIZ (Mac'teki anlık güncelleme): beklerken ~90 ms'de bir numaranın durduğu TEK noktaya sorulur (2–5 ms);
+                    // kişi değiştiyse beklemeden tam okunur. Olay (odak/ön pencere) gelirse de hemen.
+                    var until = Environment.TickCount64 + delay;
+                    while (!stopping && Environment.TickCount64 < until)
+                    {
+                        if (ChatSignals.Header.WaitOne(90)) break;
+                        if (Native.GetForegroundWindow() != observedWindow) break;
+                        try { if (ChatReader.HeaderLikelyChanged(observedWindow)) break; } catch { break; }
+                    }
+                }
+                else ChatSignals.Header.WaitOne(delay);
             }
         }) { IsBackground = true, Name = "Gözcü sohbet izleyici" };
         watcher.SetApartmentState(ApartmentState.MTA);

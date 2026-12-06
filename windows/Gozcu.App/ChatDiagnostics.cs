@@ -1,0 +1,107 @@
+using System.Diagnostics;
+using System.Text;
+using System.Windows;
+using System.Windows.Automation;
+
+namespace Gozcu.App;
+
+/// <summary>
+/// "Tanı paketi": öndeki sohbet penceresinin erişilebilirlik YAPISINI (öğe türü, konum, boyut) yazar; metinler MASKELİ
+/// (harf → x, rakam → 9). Mesaj içeriği, numara ya da ad dosyaya girmez. Amaç: kullanıcının gerçek WhatsApp / Ferdium
+/// sürümündeki başlık ve liste yapısını görüp okumayı tahminle değil gerçek yapıyla düzeltmek.
+/// </summary>
+public static class ChatDiagnostics
+{
+    static string Shape(string text)
+    {
+        var s = new StringBuilder();
+        foreach (var c in text.Length > 48 ? text[..48] : text)
+            s.Append(char.IsLetter(c) ? 'x' : char.IsDigit(c) ? '9' : c is '‪' or '‬' or '‎' or '‏' ? '¦' : c);
+        if (text.Length > 48) s.Append('…');
+        return s.ToString();
+    }
+
+    static string Rel(Rect r, Rect page) => $"[{(int)(r.X - page.X)},{(int)(r.Y - page.Y)} {(int)r.Width}x{(int)r.Height}]";
+
+    public static string Dump(IntPtr hwnd)
+    {
+        var sb = new StringBuilder();
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            var app = ChatReader.ChatApp(hwnd);
+            var root = AutomationElement.FromHandle(hwnd);
+            var window = root.Current.BoundingRectangle;
+            var scale = Native.GetDpiForWindow(hwnd) / 96.0;
+            sb.AppendLine($"Gözcü {Updater.CurrentVersion} · Windows {Environment.OSVersion.Version} · ölçek {scale:0.##}");
+            sb.AppendLine($"uygulama: {app?.Process ?? "?"} ({app?.App ?? "sohbet uygulaması değil"}) · başlık: {Shape(Native.WindowTitle(hwnd))}");
+            sb.AppendLine($"pencere: {(int)window.Width}x{(int)window.Height}");
+            var doc = ChatReader.ActiveDocument(root, window);
+            var page = doc?.Current.BoundingRectangle ?? window;
+            sb.AppendLine(doc is null ? "açık sayfa (Document): YOK" : $"açık sayfa: {Rel(page, window)}");
+            sb.AppendLine($"başlık okuma: {Run(() => ChatReader.ReadHeader(hwnd, refresh: true))} · {ChatReader.LastTrace}");
+            sb.AppendLine($"liste okuma: {Run(() => ChatReader.ListRows(hwnd)?.Rows.Count ?? -1)} satır · {ChatReader.LastListTrace}");
+
+            // Başlık şeridi ve yazı kutusu noktalarında ne var (zincir: en içten dışa)
+            sb.AppendLine("--- noktalar (en içten dışa: tür, konum, metin biçimi)");
+            foreach (var (label, fx, fy) in new[] { ("başlık %40/22", 0.40, 22.0), ("başlık %50/22", 0.50, 22.0), ("başlık %60/22", 0.60, 22.0),
+                         ("başlık %45/34", 0.45, 34.0), ("yazı kutusu %75", 0.75, -31.0), ("liste %15/200", 0.15, 200.0), ("liste %15/280", 0.15, 280.0) })
+            {
+                var point = new Point(page.X + page.Width * fx, fy < 0 ? page.Bottom + fy * scale : page.Y + fy * scale);
+                sb.Append($"{label}: ");
+                try
+                {
+                    var node = AutomationElement.FromPoint(point);
+                    var walker = TreeWalker.ControlViewWalker;
+                    for (var i = 0; i < 7 && node is not null; i++)
+                    {
+                        var c = node.Current;
+                        sb.Append($"{c.ControlType.ProgrammaticName.Replace("ControlType.", "")}{Rel(c.BoundingRectangle, page)}\"{Shape(c.Name ?? "")}\" < ");
+                        if (Automation.Compare(node, root)) break;
+                        node = walker.GetParent(node);
+                    }
+                }
+                catch (Exception e) { sb.Append("hata " + e.GetType().Name); }
+                sb.AppendLine();
+            }
+
+            // Başlık şeridi (sayfanın üstü 0–90 px) ve listenin ilk satırları (sol %45, 90–400 px): sınırlı ağaç dökümü
+            sb.AppendLine("--- ağaç (yalnız başlık şeridi ve listenin üstü)");
+            var count = 0;
+            void Walk(AutomationElement node, int depth)
+            {
+                if (count > 500 || depth > 40 || watch.ElapsedMilliseconds > 8000) return;
+                AutomationElement.AutomationElementInformation c;
+                try { c = node.Current; } catch { return; }
+                var r = c.BoundingRectangle;
+                var inHeader = !r.IsEmpty && r.Y < page.Y + 90 * scale && r.Bottom > page.Y;
+                var inList = !r.IsEmpty && r.X < page.X + page.Width * 0.45 && r.Y < page.Y + 400 * scale && r.Bottom > page.Y + 90 * scale;
+                var container = r.IsEmpty || (r.Height > 140 * scale && r.Y <= page.Y + 400 * scale);
+                if (!inHeader && !inList && !container) return;
+                if ((inHeader || inList) && r.Height <= 140 * scale)
+                {
+                    count++;
+                    sb.AppendLine($"{new string(' ', Math.Min(depth, 30))}{c.ControlType.ProgrammaticName.Replace("ControlType.", "")}{Rel(r, page)} \"{Shape(c.Name ?? "")}\"{(c.IsOffscreen ? " (ekran dışı)" : "")}");
+                }
+                AutomationElement? child;
+                try { child = TreeWalker.ControlViewWalker.GetFirstChild(node); } catch { return; }
+                while (child is not null)
+                {
+                    Walk(child, depth + 1);
+                    try { child = TreeWalker.ControlViewWalker.GetNextSibling(child); } catch { break; }
+                }
+            }
+            Walk(doc ?? root, 0);
+            sb.AppendLine($"--- {count} öğe · {watch.ElapsedMilliseconds} ms");
+        }
+        catch (Exception e) { sb.AppendLine("tanı yarıda kaldı: " + e.GetType().Name); }
+        return sb.ToString();
+    }
+
+    static string Run<T>(Func<T> read)
+    {
+        var w = Stopwatch.StartNew();
+        try { var value = read(); return $"{value} ({w.ElapsedMilliseconds} ms)"; }
+        catch (Exception e) { return $"hata {e.GetType().Name} ({w.ElapsedMilliseconds} ms)"; }
+    }
+}
