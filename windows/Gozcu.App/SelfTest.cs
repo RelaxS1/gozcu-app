@@ -386,7 +386,9 @@ public static partial class SelfTest
             var saved = await ReadUntil(hwnd, h => h.Name is not null || h.Phone is not null);
             // Tanı paketi: yapı var, numara/ad/mesaj YOK (maskeli)
             var dump = await Task.Run(() => ChatDiagnostics.Dump(hwnd));
-            r.Check(dump.Contains("açık sayfa") && dump.Contains("--- ağaç") && !dump.Contains("Anna") && !dump.Contains("841") && !dump.Contains("Merhaba"),
+            try { File.WriteAllText(Path.Combine(dir, "tani-paketi.txt"), dump); } catch { }
+            r.Check(dump.Contains("açık sayfa") && dump.Contains("--- ağaç") && !dump.Contains("Anna") && !dump.Contains("Müller")
+                    && !dump.Contains("79 841") && !dump.Contains("76 111") && !dump.Contains("Merhaba"),
                 "tanı paketi yapıyı yazdı, numara/ad/mesaj içermiyor", $"{dump.Length} karakter");
             r.Check(saved.Phone is null && saved.Name == "Anna Müller", "kayıtlı kişi: numara yok, ad okundu (mesajdaki numara alınmadı)",
                 $"numara {(saved.Phone is null ? "yok" : "…" + saved.Phone[^2..])} · ad {saved.Name ?? "yok"} · {ChatReader.LastTrace}");

@@ -20,7 +20,9 @@ public sealed record ChatIdentity(string ProcessName, string AppName, string Win
     {
         get
         {
-            var parts = WindowTitle.Split(" - ").Select(p => p.Trim()).ToArray();
+            // Okunmamış sayısı başa eklenebilir ("(3) Ferdium - Mia - …"): hesap adı ondan etkilenmez.
+            var title = Regex.Replace(WindowTitle, @"^\(\d+\)\s*", "");
+            var parts = title.Split(" - ").Select(p => p.Trim()).ToArray();
             if (ProcessName.Equals("ferdium", StringComparison.OrdinalIgnoreCase) && parts.Length >= 2 && parts[0] == "Ferdium") return parts[1];
             return "";
         }
