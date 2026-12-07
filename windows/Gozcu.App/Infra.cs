@@ -61,7 +61,8 @@ public sealed class AppSettings
     public Dictionary<string, string> NameToPhone { get; set; } = new();
     public Dictionary<string, string> LastTone { get; set; } = new();
     public Dictionary<string, string> VoiceOverrides { get; set; } = new();
-    public List<string> SaleOrder { get; set; } = [.. PaydaCategories.DefaultSale];
+    // Eski sürümlerdeki kendi satış listesi (SaleOrder) kaldırıldı: seçenekler yalnız Payda'dan gelir (sahip 2026-12-07).
+    // Eski ayar dosyalarındaki alan okunurken yok sayılır.
     /// <summary>Müşteri kartının yeri (sürükleyip bırakınca kaydedilir; yoksa sağ üst köşe).</summary>
     public CardPlacement? CardPlacement { get; set; }
     public bool FirstRunDone { get; set; }

@@ -74,6 +74,27 @@ public sealed partial class MainWindow
             }
             page.Children.Add(Section("Hesap eşleme", "Hangi sohbet penceresi hangi Payda hesabı? Ferdium’da servis adı hesap adıyla aynıysa kendiliğinden eşlenir.", mapping));
 
+            // Formdaki seçenekler Payda'nın aynası (Mac'teki "Formdaki seçenekler Payda'dan gelir" ile aynı): yalnız gösterilir.
+            var mirror = new StackPanel();
+            void MirrorLine(string title, IReadOnlyList<string> values)
+            {
+                var line = new DockPanel();
+                var head = Ui.Text(title, 11.5, FontWeights.SemiBold, Ui.Secondary);
+                head.Width = 130;
+                DockPanel.SetDock(head, Dock.Left);
+                line.Children.Add(head);
+                line.Children.Add(values.Count == 0 ? Ui.Text("Payda’da tanımlı değil", 11.5, color: Ui.Orange)
+                    : Ui.Text(string.Join(" · ", values), 11.5, wrap: true));
+                Ui.Add(mirror, line, 4);
+            }
+            MirrorLine("Aldı · ne aldı", service.SaleOptions);
+            MirrorLine("Almadı · ne istedi", service.TouchOptions.Select(o => o.Label).ToList());
+            MirrorLine("Banka", ["Görmedi", .. config.Banks]);
+            MirrorLine("Fiyat listesi", [PaydaProjectConfig.NotShown, .. config.PriceListTitles]);
+            MirrorLine("Üslup (satışta)", config.Tones);
+            page.Children.Add(Section("Formdaki seçenekler Payda’dan gelir",
+                "Değiştirmek için Payda → Ayarlar. Gözcü ayrı liste tutmaz; Payda’da olmayan seçenek göstermez.", mirror));
+
             var s = service.Settings;
             var minutes = new ComboBox { Width = 90 };
             foreach (var t in new[] { "20:00", "21:00", "22:00", "22:30", "23:00", "23:30", "23:45" }) minutes.Items.Add(t);

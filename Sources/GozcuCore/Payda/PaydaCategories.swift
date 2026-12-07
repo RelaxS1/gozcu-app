@@ -1,57 +1,79 @@
 import Foundation
 
-/// Satış ve görüşme listelerini ayırır (sahip, 2026-11-29: "Satışta Sexchat, Fotoğraf, Video, Dominachat,
-/// Dickrating ve Bahşiş olsun; kalanlar görüşme kısmında görünsün").
+/// Formdaki "ne aldı / ne istedi" seçenekleri — Payda'nın AYNASI (sahip, 2026-12-07: "Gözcü'deki Payda, Payda'nın aynası
+/// olmalı; Payda'daki seçenekleri alan müşteri ve almayan müşteri için gerekli yerlere koy").
+///
+/// Tek kaynak Payda projesinin kendi "Tür" listesi (`saleCats`); Gözcü kendi listesini tutmaz, Payda'da olmayan bir
+/// seçenek göstermez. Payda web'in tek formunda da aynı liste hem satışta hem görüşmede "Tür" olarak çıkar:
+/// - **Aldı (satış):** satılabilen türler, Payda sırasıyla. "Hiçbir şey gösterilmedi" talepleri (cam, buluşma) satış
+///   olamaz, burada yoktur.
+/// - **Almadı (görüşme):** önce o talepler (cam, buluşma), sonra kalan türler — almadan soran müşteri de onları ister.
+/// - Payda'da hiç tür yoksa görüşmede Payda'nın kendi talep türü listesi çıkar (Payda web'de de o zaman o çıkar), satışta
+///   tür sorulmaz.
 public enum PaydaCategories {
-    public static let defaultSale = ["Sexchat", "Fotoğraf", "Video", "Dominachat", "Dickrating", "Bahşiş"]
-
-    public struct SaleOption: Equatable, Sendable {
-        public let name: String
-        /// Payda projesinin satış kategorilerinde var mı (yoksa Payda satışı reddeder).
-        public let definedInPayda: Bool
-    }
-
-    /// Görüşmedeki "Ne istiyor?" seçeneği: Payda talep kodu ya da Payda'daki satış dışı kategori.
+    /// Görüşmedeki "Ne istedi?" seçeneği. `id` Payda türünün kendisi (kod listesinde "kod:<kod>"), `code` Payda talep kodu.
     public struct TouchOption: Equatable, Sendable {
         public let id: String
         public let label: String
         public let code: String
-    }
 
-    public static func saleOptions(order: [String], paydaCategories: [String]) -> [SaleOption] {
-        var seen = Set<String>()
-        return order.compactMap { name in
-            let key = TextFolding.fold(name)
-            guard !key.isEmpty, seen.insert(key).inserted else { return nil }
-            let match = paydaCategories.first { TextFolding.fold($0) == key }
-            return SaleOption(name: match ?? name, definedInPayda: match != nil)
+        public init(id: String, label: String, code: String) {
+            self.id = id
+            self.label = label
+            self.code = code
         }
     }
 
-    /// Sahibin kararı (2026-11-29): görüşmede sırasıyla yalnız bu üçü; başka seçenek yok.
-    public static let defaultTouch = ["Cam istiyor", "Buluşma", "Tek kullanımlık"]
+    /// Aldı: satış kaydında seçilecek türler (Payda sırasıyla; cam/buluşma hariç).
+    public static func saleOptions(paydaCategories: [String]) -> [String] {
+        let categories = unique(paydaCategories)
+        let sellable = categories.filter { !meansNothingShown(code: requestCode(for: $0)) }
+        return sellable.isEmpty ? categories : sellable
+    }
 
-    /// Görüşme seçenekleri; Payda talep koduna karşılığı olan eşlenir ("Cam istiyor" → görüntülü,
-    /// "Buluşma" → buluşma), olmayan yalnız metin olarak gider (Payda `want` serbest metni kabul eder).
-    public static func touchOptions(order: [String]) -> [TouchOption] {
-        var seen = Set<String>()
-        return order.compactMap { label in
-            let key = TextFolding.fold(label)
-            guard !key.isEmpty, seen.insert(key).inserted else { return nil }
-            return TouchOption(id: "talep:" + label, label: label, code: requestCode(for: label))
+    /// Almadı: görüşmede "Ne istedi?" seçenekleri.
+    public static func touchOptions(paydaCategories: [String]) -> [TouchOption] {
+        let categories = unique(paydaCategories)
+        guard !categories.isEmpty else {
+            return PaydaRequest.options.map { TouchOption(id: "kod:" + $0.code, label: $0.label, code: $0.code) }
         }
+        let requests = categories.filter { meansNothingShown(code: requestCode(for: $0)) }
+        let rest = categories.filter { !meansNothingShown(code: requestCode(for: $0)) }
+        return (requests + rest).map { TouchOption(id: $0, label: $0, code: requestCode(for: $0)) }
     }
 
     /// Sahip (2026-12-02): "Cam istiyor" ve "Buluşma istiyor" = hiçbir şey gösterilmedi. Banka "Görmedi", fiyat listesi
-    /// "Göstermedim", sonuç "Almadı" olur (Payda'nın kendi "Cam istiyor" düğmesiyle aynı kayıt).
+    /// "Göstermedim", sonuç "Almadı" olur (Payda'nın kendi "Cam istiyor" / "Buluşma istiyor" düğmeleriyle aynı kayıt).
     public static let nothingShownCodes = ["goruntulu", "bulusma"]
     public static func meansNothingShown(code: String) -> Bool { nothingShownCodes.contains(code) }
 
-    static func requestCode(for label: String) -> String {
+    /// Karttaki tek dokunuşların Payda'ya yazdığı "ne istiyor" metni — Payda web'deki aynı düğmelerin yazdığıyla aynı
+    /// (`camIstiyor` / `bulusmaIstiyor`), böylece kayıt nereden girilirse girilsin Payda'da aynı görünür.
+    public static func quickWant(code: String) -> String {
+        switch code {
+        case "goruntulu": return "cam istiyor · dümdüz konuşuldu"
+        case "bulusma": return "buluşma istiyor"
+        default: return PaydaRequest.label(code) ?? code
+        }
+    }
+
+    /// Payda türü → Payda talep kodu (raporlarda sayılır). Payda'nın sözlüğünde karşılığı yoksa boş (Payda da öyle yazar).
+    public static func requestCode(for label: String) -> String {
         let key = TextFolding.fold(label)
-        if key.contains("cam") || key.contains("goruntulu") { return "goruntulu" }
+        if key.contains("cam") || key.contains("kamera") || key.contains("goruntulu") { return "goruntulu" }
         if key.contains("bulusma") { return "bulusma" }
         if key.contains("sesli") { return "sesli" }
+        if key == "sexchat" { return "sohbet" }
         return PaydaRequest.code(forCategory: label) ?? ""
+    }
+
+    private static func unique(_ names: [String]) -> [String] {
+        var seen = Set<String>()
+        return names.compactMap { name in
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = TextFolding.fold(trimmed)
+            guard !key.isEmpty, seen.insert(key).inserted else { return nil }
+            return trimmed
+        }
     }
 }

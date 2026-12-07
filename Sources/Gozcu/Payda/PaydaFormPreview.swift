@@ -7,7 +7,7 @@ import SwiftUI
 enum PaydaFormPreview {
     static func run(directory: String) {
         let config = PaydaProjectConfig(id: "onizleme", name: "Gözcü Demo", accounts: ["Lara", "Mia"], banks: ["Ziraat", "Akbank"],
-                                        saleCategories: ["Sexchat", "Fotoğraf", "Video", "Dominachat", "Bahşiş", "Sesli arama"], tones: ["Samimi", "Resmi", "Arkadaşça"],
+                                        saleCategories: ["Sexchat", "Kamera", "Fotoğraf", "Video", "Buluşma", "Dominachat", "Bahşiş"], tones: ["Samimi", "Resmi", "Arkadaşça"],
                                         priceListTitles: ["Fiyat listesi 2026"])
         let chat = ChatIdentity(bundleID: "org.ferdium.ferdium-app", appName: "Ferdium", windowTitle: "Ferdium - Mia - WhatsApp",
                                 phone: "+41791234567", chatName: nil)

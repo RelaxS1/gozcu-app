@@ -103,13 +103,35 @@ public class DraftTests
         Assert.Equal("ab", tracker.Context("c")!.TypedTail);
     }
 
-    [Fact] public void TouchOptionsMapToRequestCodes()
+    // Payda aynası (sahip 2026-12-07): seçenekler yalnız Payda'nın "Tür" listesinden; alan/almayan ayrı yerde (Mac ile aynı).
+    static readonly string[] PaydaTypes = ["Sexchat", "Kamera", "Fotograf", "Buluşma", "Tek kullanımlık", " sexchat ", "Bahşiş"];
+
+    [Fact] public void SaleOptionsMirrorPaydaWithoutRequests()
     {
-        var options = PaydaCategories.TouchOptions(PaydaCategories.DefaultTouch);
-        Assert.Equal(new[] { "Cam istiyor", "Buluşma", "Tek kullanımlık", "Video", "Sexchat" }, options.Select(o => o.Label));
-        Assert.Equal(new[] { "goruntulu", "bulusma", "", "video", "sohbet" }, options.Select(o => o.Code));
-        Assert.Equal("Video · 6 adet", options[3].RequestText("Video · 6 adet"));
-        Assert.Equal("Sexchat · 10 dakika", options[4].RequestText("10 dakika"));
+        var sale = PaydaCategories.SaleOptions(PaydaTypes);
+        Assert.Equal(new[] { "Sexchat", "Fotograf", "Tek kullanımlık", "Bahşiş" }, sale);
+        Assert.DoesNotContain("Video", sale);
+        Assert.Equal(new[] { "Kamera" }, PaydaCategories.SaleOptions(["Kamera"]));
+        Assert.Empty(PaydaCategories.SaleOptions([]));
+    }
+
+    [Fact] public void TouchOptionsMirrorPaydaRequestsFirst()
+    {
+        var options = PaydaCategories.TouchOptions(PaydaTypes);
+        Assert.Equal(new[] { "Kamera", "Buluşma", "Sexchat", "Fotograf", "Tek kullanımlık", "Bahşiş" }, options.Select(o => o.Label));
+        Assert.Equal(new[] { "goruntulu", "bulusma", "sohbet", "foto", "", "" }, options.Select(o => o.Code));
+        Assert.All(options, o => Assert.Contains(o.Id, PaydaTypes));
+        var codes = PaydaCategories.TouchOptions([]);
+        Assert.Equal(12, codes.Count);
+        Assert.Equal("kod:foto", codes[0].Id);
+    }
+
+    [Fact] public void QuickTouchWritesPaydaButtonText()
+    {
+        Assert.Equal("cam istiyor · dümdüz konuşuldu", PaydaCategories.QuickWant("goruntulu"));
+        Assert.Equal("buluşma istiyor", PaydaCategories.QuickWant("bulusma"));
+        Assert.Equal(new[] { "Sohbet", "Video", "Resim" }, PaydaProjectConfig.DefaultSaleCategories);
+        Assert.Equal(new[] { "Samimi", "Resmi", "Arkadaşça" }, PaydaProjectConfig.DefaultTones);
     }
 
     [Fact] public void AccountMatchesFerdiumService()

@@ -36,69 +36,73 @@ public static class PaydaAccountMatch
     }
 }
 
-public sealed record SaleOption(string Name, bool DefinedInPayda);
-public sealed record TouchOption(string Id, string Label, string Code)
-{
-    public string RequestText(string detail)
-    {
-        detail = detail.Trim();
-        if (detail.Length == 0) return Label;
-        var prefix = Label + " · ";
-        if (TextFolding.Fold(Label) is not ("video" or "sexchat")
-            || detail.Equals(Label, StringComparison.OrdinalIgnoreCase)
-            || detail.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return detail;
-        return prefix + detail;
-    }
-}
+/// <summary>Görüşmedeki "Ne istedi?" seçeneği. Id Payda türünün kendisi (kod listesinde "kod:&lt;kod&gt;"), Code Payda talep kodu.</summary>
+public sealed record TouchOption(string Id, string Label, string Code);
 
-/// <summary>Satış ve görüşme listeleri (sahip, 2026-11-29).</summary>
+/// <summary>
+/// Formdaki "ne aldı / ne istedi" seçenekleri — Payda'nın AYNASI (sahip, 2026-12-07: "Gözcü'deki Payda, Payda'nın aynası
+/// olmalı; Payda'daki seçenekleri alan müşteri ve almayan müşteri için gerekli yerlere koy"). Mac'teki PaydaCategories ile aynı.
+/// Tek kaynak Payda projesinin "Tür" listesi (saleCats); Gözcü kendi listesini tutmaz, Payda'da olmayan seçenek göstermez.
+/// Aldı (satış): satılabilen türler, Payda sırasıyla; cam/buluşma talepleri satış olamaz. Almadı (görüşme): önce o talepler,
+/// sonra kalan türler. Payda'da hiç tür yoksa görüşmede Payda'nın kendi talep türü listesi (Payda web'de de o çıkar).
+/// </summary>
 public static class PaydaCategories
 {
-    public static readonly string[] DefaultSale = ["Sexchat", "Fotoğraf", "Video", "Dominachat", "Dickrating", "Bahşiş"];
-    public static readonly string[] DefaultTouch = ["Cam istiyor", "Buluşma", "Tek kullanımlık", "Video", "Sexchat"];
-
-    public static List<SaleOption> SaleOptions(IEnumerable<string> order, IReadOnlyList<string> paydaCategories)
+    public static List<string> SaleOptions(IEnumerable<string> paydaCategories)
     {
-        var seen = new HashSet<string>();
-        var result = new List<SaleOption>();
-        foreach (var name in order)
-        {
-            var key = TextFolding.Fold(name);
-            if (key.Length == 0 || !seen.Add(key)) continue;
-            var match = paydaCategories.FirstOrDefault(c => TextFolding.Fold(c) == key);
-            result.Add(new SaleOption(match ?? name, match is not null));
-        }
-        return result;
+        var categories = Unique(paydaCategories);
+        var sellable = categories.Where(c => !MeansNothingShown(RequestCode(c))).ToList();
+        return sellable.Count == 0 ? categories : sellable;
     }
 
-    public static List<TouchOption> TouchOptions(IEnumerable<string> order)
+    public static List<TouchOption> TouchOptions(IEnumerable<string> paydaCategories)
     {
-        var seen = new HashSet<string>();
-        var result = new List<TouchOption>();
-        foreach (var label in order)
-        {
-            var key = TextFolding.Fold(label);
-            if (key.Length == 0 || !seen.Add(key)) continue;
-            result.Add(new TouchOption("talep:" + label, label, RequestCode(label)));
-        }
-        return result;
+        var categories = Unique(paydaCategories);
+        if (categories.Count == 0)
+            return PaydaRequest.Options.Select(o => new TouchOption("kod:" + o.Code, o.Label, o.Code)).ToList();
+        var requests = categories.Where(c => MeansNothingShown(RequestCode(c)));
+        var rest = categories.Where(c => !MeansNothingShown(RequestCode(c)));
+        return requests.Concat(rest).Select(c => new TouchOption(c, c, RequestCode(c))).ToList();
     }
 
     /// <summary>
     /// Sahip (2026-12-02): "Cam istiyor" ve "Buluşma istiyor" = hiçbir şey gösterilmedi → banka Görmedi, liste Göstermedim,
-    /// sonuç Almadı (Mac'teki PaydaCategories.nothingShownCodes ile aynı).
+    /// sonuç Almadı (Payda'nın kendi düğmeleriyle aynı kayıt).
     /// </summary>
     public static readonly string[] NothingShownCodes = ["goruntulu", "bulusma"];
     public static bool MeansNothingShown(string code) => NothingShownCodes.Contains(code);
 
-    internal static string RequestCode(string label)
+    /// <summary>Karttaki tek dokunuşların "ne istiyor" metni — Payda web'deki aynı düğmelerin yazdığıyla aynı.</summary>
+    public static string QuickWant(string code) => code switch
+    {
+        "goruntulu" => "cam istiyor · dümdüz konuşuldu",
+        "bulusma" => "buluşma istiyor",
+        _ => PaydaRequest.Options.Where(o => o.Code == code).Select(o => o.Label).FirstOrDefault() ?? code,
+    };
+
+    /// <summary>Payda türü → Payda talep kodu (raporlarda sayılır); karşılığı yoksa boş.</summary>
+    public static string RequestCode(string label)
     {
         var key = TextFolding.Fold(label);
-        if (key.Contains("cam") || key.Contains("goruntulu")) return "goruntulu";
+        if (key.Contains("cam") || key.Contains("kamera") || key.Contains("goruntulu")) return "goruntulu";
         if (key.Contains("bulusma")) return "bulusma";
         if (key.Contains("sesli")) return "sesli";
         if (key == "sexchat") return "sohbet";
         return PaydaRequest.CodeForCategory(label) ?? "";
+    }
+
+    static List<string> Unique(IEnumerable<string> names)
+    {
+        var seen = new HashSet<string>();
+        var result = new List<string>();
+        foreach (var raw in names)
+        {
+            var name = raw.Trim();
+            var key = TextFolding.Fold(name);
+            if (key.Length == 0 || !seen.Add(key)) continue;
+            result.Add(name);
+        }
+        return result;
     }
 }
 
@@ -106,6 +110,13 @@ public static class PaydaCategories
 public sealed record PaydaProjectConfig(string Id, string Name, List<string> Accounts, List<string> Banks,
     List<string> SaleCategories, List<string> Tones, List<string> PriceListTitles)
 {
+    /// <summary>
+    /// Payda projesinde saleCats / tones alanı HİÇ YOKSA Payda'nın varsayılanları (sunucu VARSAYILAN_SALE_CATS /
+    /// VARSAYILAN_TONES, web istemcisi aynı). Alan var ama boşsa yöneticinin kararıdır → boş kalır.
+    /// </summary>
+    public static readonly string[] DefaultSaleCategories = ["Sohbet", "Video", "Resim"];
+    public static readonly string[] DefaultTones = ["Samimi", "Resmi", "Arkadaşça"];
+
     /// <summary>Payda'nın "fiyat listesi gösterilmedi" cevabı.</summary>
     public const string NotShown = "Göstermedim";
 }

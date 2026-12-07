@@ -209,12 +209,12 @@ public sealed class PaydaClient
     public async Task<(PaydaProjectConfig Config, int RiskThreshold)> ProjectAsync(string pid, CancellationToken ct = default)
     {
         var fields = await DocumentAsync($"projects/{pid}", ct) ?? new();
-        var sale = FirestoreValue.Names(fields.Get("saleCats"));
-        var tones = FirestoreValue.Names(fields.Get("tones"));
+        // Payda'nın aynası (web work.saleCats/tones + sunucu txn.js): alan HİÇ YOKSA Payda'nın varsayılanı, boşsa boş.
+        List<string> sale = fields.Get("saleCats") is null ? [.. PaydaProjectConfig.DefaultSaleCategories] : FirestoreValue.Names(fields.Get("saleCats"));
+        List<string> tones = fields.Get("tones") is null ? [.. PaydaProjectConfig.DefaultTones] : FirestoreValue.Names(fields.Get("tones"));
         var config = new PaydaProjectConfig(pid, FirestoreValue.Text(fields.Get("name")) is { Length: > 0 } n ? n : "Proje",
             FirestoreValue.Names(fields.Get("accounts")), FirestoreValue.Names(fields.Get("banks")),
-            sale.Count == 0 ? ["Sohbet", "Video", "Resim"] : sale,
-            tones.Count == 0 ? ["Samimi", "Resmi", "Arkadaşça"] : tones,
+            sale, tones,
             FirestoreValue.Names(fields.Get("fiyatListeBasliklari")));
         var raw = fields.Get("musteriEngelEsik");
         var threshold = raw is null ? 4 : (int)FirestoreValue.Number(raw);

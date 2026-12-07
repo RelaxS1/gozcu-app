@@ -21,6 +21,11 @@ public struct PaydaProjectConfig: Equatable, Sendable {
         self.priceListTitles = priceListTitles
     }
 
+    /// Payda projesinde `saleCats` / `tones` alanı HİÇ YOKSA Payda'nın kullandığı varsayılanlar (sunucu txn.js
+    /// VARSAYILAN_SALE_CATS / VARSAYILAN_TONES ve web istemcisi aynı).
+    public static let defaultSaleCategories = ["Sohbet", "Video", "Resim"]
+    public static let defaultTones = ["Samimi", "Resmi", "Arkadaşça"]
+
     /// Payda'nın "fiyat listesi gösterilmedi" cevabı (`functions/lib/musteri.js` GOSTERMEDIM).
     public static let notShown = "Göstermedim"
 }

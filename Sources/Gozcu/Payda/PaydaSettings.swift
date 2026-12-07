@@ -29,16 +29,11 @@ struct PaydaSettings: Codable, Equatable {
     var lastTone: [String: String] = [:]
     /// Rehberde kayıtlı kişiler: "uygulama|ad" → numara (formda bir kez yazılınca hatırlanır; yalnız bu Mac'te).
     var knownNumbers: [String: String] = [:]
-    /// Satış formunda gösterilecek kategoriler (sırayla). İsteğe bağlı alan: eski kayıtlı ayarlar bozulmadan okunur.
-    var saleCategoryOrder: [String]?
-
-    var saleOrder: [String] { saleCategoryOrder ?? PaydaCategories.defaultSale }
-    /// Görüşmedeki "Ne istiyor?" seçenekleri (sırayla). İsteğe bağlı alan.
-    var touchCategoryOrder: [String]?
+    // Eski sürümlerdeki kendi satış/görüşme listeleri (saleCategoryOrder / touchCategoryOrder) kaldırıldı: seçenekler
+    // artık yalnız Payda'dan gelir (sahip 2026-12-07). Eski kayıtlı ayarlar bozulmadan okunur; o alanlar yok sayılır.
     /// Sohbet listesinde müşteri/boş yapıyor/yeni işaretleri (isteğe bağlı alan; varsayılan açık).
     var showListBadges: Bool?
     var listBadgesEnabled: Bool { showListBadges ?? true }
-    var touchOrder: [String] { touchCategoryOrder ?? PaydaCategories.defaultTouch }
     /// Gün sonu "doldurulmadı" bildirimi (yalnız bu Mac'e, kullanıcının kendisine). İsteğe bağlı alanlar.
     var endOfDayEnabled: Bool?
     /// Gece yarısından itibaren dakika (varsayılan 23:30).

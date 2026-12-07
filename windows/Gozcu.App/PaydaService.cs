@@ -154,8 +154,10 @@ public sealed class PaydaService
     public bool IsSignedIn => Client.Uid is not null;
     public bool IsReady => IsSignedIn && Config is not null;
     public IEnumerable<PaydaReminder> CurrentReminders => Reminders.Where(r => r.BelongsTo(CurrentChat?.Phone));
-    public List<SaleOption> SaleOptions => PaydaCategories.SaleOptions(Settings.SaleOrder, Config?.SaleCategories ?? []);
-    public List<TouchOption> TouchOptions => PaydaCategories.TouchOptions(PaydaCategories.DefaultTouch);
+    /// <summary>Aldı (satış) formundaki türler — Payda'nın kendi listesi (Gözcü ayrı liste tutmaz; sahip 2026-12-07).</summary>
+    public List<string> SaleOptions => PaydaCategories.SaleOptions(Config?.SaleCategories ?? []);
+    /// <summary>Almadı (görüşme) "Ne istedi?" seçenekleri — yine Payda'nın listesi; önce cam/buluşma talepleri.</summary>
+    public List<TouchOption> TouchOptions => PaydaCategories.TouchOptions(Config?.SaleCategories ?? []);
 
     public PaydaService(AppSettings settings, Dispatcher ui, ISessionStore store, bool persists = true, HttpMessageHandler? handler = null)
     {
@@ -730,15 +732,16 @@ public sealed class PaydaService
     public Task<bool> QuickCamAsync() => QuickTouchAsync("goruntulu", "Cam istiyor");
 
     /// <summary>Kartta tek dokunuş "Buluşma istiyor" (sahip: iç ayarları Cam istiyor ile aynı).</summary>
-    public Task<bool> QuickMeetAsync() => QuickTouchAsync("bulusma", "Buluşma");
+    public Task<bool> QuickMeetAsync() => QuickTouchAsync("bulusma", "Buluşma istiyor");
 
-    async Task<bool> QuickTouchAsync(string code, string fallback)
+    /// <summary>Payda web'deki aynı düğmelerle aynı kayıt: talep kodu, "ne istiyor" metni, banka Görmedi, liste Göstermedim, Almadı.</summary>
+    async Task<bool> QuickTouchAsync(string code, string title)
     {
         if (CurrentChat?.Phone is not { } phone) { Message = "Bu sohbette numara okunamadı."; Raise(); return false; }
         if (AccountFor(CurrentChat) is not { } account) { Message = "Hesap eşlenmedi — formdan hesabı seç."; Raise(); return false; }
-        var label = TouchOptions.FirstOrDefault(o => o.Code == code)?.Label ?? fallback;
-        var ok = await SubmitTouchAsync(PaydaPhone.Normalize(phone), account, code, label, "refused", "yok", PaydaProjectConfig.NotShown);
-        if (ok) { Message = $"{label} kaydedildi ({account}) · hiçbir şey gösterilmedi · Almadı."; Raise(); }
+        var ok = await SubmitTouchAsync(PaydaPhone.Normalize(phone), account, code, PaydaCategories.QuickWant(code), "refused", "yok",
+            PaydaProjectConfig.NotShown);
+        if (ok) { Message = $"{title} kaydedildi ({account}) · hiçbir şey gösterilmedi · Almadı."; Raise(); }
         return ok;
     }
 

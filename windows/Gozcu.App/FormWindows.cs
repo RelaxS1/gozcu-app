@@ -9,8 +9,9 @@ using Gozcu.Core;
 namespace Gozcu.App;
 
 /// <summary>
-/// Sohbetten doldurulan kayıt formu (Mac'teki PaydaFormView). Her zaman GÖRÜŞME olarak açılır; Tutar girilince SATIŞ'a
-/// döner. Sahibin varsayılanları: para birimi CHF; görüşmede Belirtmedi · Görmedi · Göstermedim · Almadı.
+/// Sohbetten doldurulan kayıt formu (Mac'teki PaydaFormView) — Payda'nın tek formunun aynası (Hesap → Tür → Banka → Liste →
+/// Üslup). Her zaman ALMADI (görüşme) olarak açılır; Tutar girilince ALDI (satış) olur. Seçeneklerin hepsi Payda'dan gelir
+/// (sahip 2026-12-07). Sahibin varsayılanları: para birimi CHF; görüşmede Belirtmedi · Görmedi · Göstermedim · Almadı.
 /// </summary>
 public sealed class FormContent : UserControl
 {
@@ -27,8 +28,11 @@ public sealed class FormContent : UserControl
     string? ocrSuggestion;
     readonly string clientTxnId = Guid.NewGuid().ToString();
 
-    string phone = "", account = "", bank = "", currency = "CHF", category = "", tone = "", priceList = PaydaProjectConfig.NotShown,
-        note = "", want = "", wantId = "", bankSeen = "yok", outcome = "refused";
+    // kind: Payda "Tür"ü — aldıysa ne aldı, almadıysa ne istedi (Payda web'de iki durumda aynı alan).
+    string phone = "", account = "", bank = "", currency = "CHF", kind = "", tone = "", priceList = PaydaProjectConfig.NotShown,
+        note = "", want = "", bankSeen = "yok", outcome = "refused";
+    /// <summary>Karttaki Cam/Buluşma istiyor'dan açıldı ve Payda'da o tür yok: Payda web'deki aynı düğmenin kaydı seçili gelir.</summary>
+    string? quickCode;
     readonly TextBox amountBox = new() { FontSize = 26, FontWeight = FontWeights.Bold, BorderThickness = new Thickness(0), Background = Brushes.Transparent, MinWidth = 90 };
     readonly ContentControl left = new();
     readonly TextBlock heading = Ui.Text("", 18, FontWeights.Bold);
@@ -105,18 +109,30 @@ public sealed class FormContent : UserControl
         account = draft.Account?.Value ?? "";
         bank = draft.Bank?.Value ?? "";
         currency = draft.Currency?.Value ?? "CHF";
-        category = draft.Category?.Value ?? "";
         tone = draft.Tone?.Value ?? "";
         priceList = draft.PriceList.Value;
-        if (draft.Category is { } c && service.TouchOptions.FirstOrDefault(o => string.Equals(o.Label, c.Value, StringComparison.CurrentCultureIgnoreCase)) is { } option)
-            wantId = option.Id;
+        if (draft.Category is { } c && TouchChoices.FirstOrDefault(o => string.Equals(o.Label, c.Value, StringComparison.CurrentCultureIgnoreCase)) is { } option)
+            kind = option.Id;
         if (draft.Amount is { } a) want = $"{(draft.Category is null ? "" : draft.Category.Value + " · ")}{a.Value} {draft.Currency?.Value}";
         bankSeen = draft.Bank?.Value ?? "yok";
         ApplyCamRule();
     }
 
+    /// <summary>Almadı: "Ne istedi?" seçenekleri (Payda listesi; gerekirse karttan gelen hızlı talep başta).</summary>
+    List<TouchOption> TouchChoices
+    {
+        get
+        {
+            var options = service.TouchOptions;
+            if (quickCode is { } code && !options.Any(o => o.Code == code))
+                options.Insert(0, new TouchOption("hizli:" + code, code == "bulusma" ? "Buluşma istiyor" : "Cam istiyor", code));
+            return options;
+        }
+    }
+    TouchOption? ChosenTouch => TouchChoices.FirstOrDefault(o => o.Id == kind);
+
     /// <summary>"Cam istiyor" ya da "Buluşma" seçili: hiçbir şey gösterilmedi (banka Görmedi, liste Göstermedim, sonuç Almadı).</summary>
-    bool CamChosen => PaydaCategories.MeansNothingShown(service.TouchOptions.FirstOrDefault(o => o.Id == wantId)?.Code ?? "");
+    bool CamChosen => !IsSale && PaydaCategories.MeansNothingShown(ChosenTouch?.Code ?? "");
 
     void ApplyCamRule()
     {
@@ -126,19 +142,36 @@ public sealed class FormContent : UserControl
         outcome = "refused";
     }
 
-    /// <summary>"Ne istiyor?" kutusundan seçenek seçilmiş gibi (karttaki Cam istiyor, hesap bilinmeden basılınca; sınama).</summary>
+    /// <summary>"Ne istedi?" kutusundan seçenek seçilmiş gibi (sınama).</summary>
     public void SelectWant(string label)
     {
-        wantId = service.TouchOptions.FirstOrDefault(o => o.Label == label)?.Id ?? "";
+        kind = TouchChoices.FirstOrDefault(o => o.Label == label)?.Id ?? "";
         ApplyCamRule();
         BuildLeft();
     }
 
+    /// <summary>Karttaki Cam/Buluşma istiyor hesap bilinmeden basıldı: form o talep seçili açılır, yalnız hesap seçilir.</summary>
+    public void SelectQuick(string code)
+    {
+        quickCode = code;
+        kind = TouchChoices.FirstOrDefault(o => o.Code == code)?.Id ?? "";
+        amountBox.Text = "";
+        ApplyCamRule();
+        BuildLeft();
+    }
+
+    /// <summary>Aldı ↔ Almadı geçişinde tür korunur (Payda'da tek alan); satılamayan talep (cam/buluşma) satışta temizlenir.</summary>
+    void KeepKindValid()
+    {
+        if (IsSale && !service.SaleOptions.Contains(kind)) kind = "";
+        if (!IsSale && kind.Length > 0 && ChosenTouch is null) kind = "";
+    }
+
     void Refresh()
     {
-        heading.Text = IsSale ? "Satış" : "Görüşme";
+        heading.Text = IsSale ? "Aldı · satış" : "Almadı · görüşme";
         heading.Foreground = IsSale ? Ui.Green : Ui.Purple;
-        subheading.Text = IsSale ? "Tutar girildi; satış olarak kaydedilecek." : "Tutar girersen satışa döner.";
+        subheading.Text = IsSale ? "Tutar girildi; satış olarak kaydedilecek." : "Aldıysa sağa tutarı yaz; satışa döner.";
         submit.Content = IsSale ? "Satışı kaydet" : "Görüşmeyi kaydet";
         ((TextBlock)accountInfo.Children[1]).Text = account.Length == 0 ? "seçilmedi" : account;
         ((TextBlock)accountInfo.Children[1]).Foreground = account.Length == 0 ? Ui.Orange : Ui.Primary;
@@ -146,6 +179,7 @@ public sealed class FormContent : UserControl
         if (renderedSale != IsSale)
         {
             renderedSale = IsSale;
+            KeepKindValid();
             BuildLeft();
         }
         BuildAmountExtras();
@@ -175,34 +209,43 @@ public sealed class FormContent : UserControl
         grid.AddRow("Hesap", Pick(config.Accounts, account, v => { account = v; Refresh(); }), accountSource ?? draft?.Account?.Source);
         if (IsSale)
         {
-            grid.AddRow("Banka", Pick(config.Banks, bank, v => bank = v, allowEmpty: config.Banks.Count <= 1), draft?.Bank?.Source);
+            // ALDI — Payda'nın satış kapıları: tür · banka · fiyat listesi · üslup (sunucu txn.js ile aynı).
             var categories = service.SaleOptions;
-            var categoryBox = new ComboBox { Width = 240, HorizontalAlignment = HorizontalAlignment.Left };
-            if (category.Length == 0) categoryBox.Items.Add(new ComboBoxItem { Content = "—", Tag = "" });
-            foreach (var option in categories)
-                categoryBox.Items.Add(new ComboBoxItem { Content = option.DefinedInPayda ? option.Name : option.Name + " · Payda’da yok", Tag = option.Name });
-            categoryBox.SelectedItem = categoryBox.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == category);
-            categoryBox.SelectionChanged += (_, _) => { if (categoryBox.SelectedItem is ComboBoxItem i) category = (string)i.Tag; };
-            grid.AddRow("Kategori", categoryBox, draft?.Category?.Source);
-            grid.AddRow("Üslup", Pick(config.Tones, tone, v => tone = v), draft?.Tone?.Source);
+            if (categories.Count == 0)
+                grid.AddRow("Ne aldı?", Ui.Text("Payda’da satış türü tanımlı değil — Payda → Ayarlar", 12, color: Ui.Orange));
+            else
+                grid.AddRow("Ne aldı?", Pick(categories, kind, v => kind = v), draft?.Category?.Source);
+            grid.AddRow("Para hangi bankaya?", Pick(config.Banks, bank, v => bank = v, allowEmpty: config.Banks.Count <= 1), draft?.Bank?.Source);
+            AddPriceList(grid, config);
+            if (config.Tones.Count > 0) grid.AddRow("Üslup", Pick(config.Tones, tone, v => tone = v), draft?.Tone?.Source);
+            var noteBox = new TextBox { Text = note, Width = 300, HorizontalAlignment = HorizontalAlignment.Left };
+            noteBox.TextChanged += (_, _) => note = noteBox.Text;
+            grid.AddRow("Not", noteBox);
         }
         else
         {
+            // ALMADI — Payda'nın görüşme kapıları: ne istedi · banka gördü mü · fiyat listesi · sonuç (logTouch ile aynı).
             var wantBox = new ComboBox { Width = 240, HorizontalAlignment = HorizontalAlignment.Left };
             wantBox.Items.Add(new ComboBoxItem { Content = UnspecifiedWant, Tag = "" });
-            foreach (var option in service.TouchOptions) wantBox.Items.Add(new ComboBoxItem { Content = option.Label, Tag = option.Id });
-            wantBox.SelectedItem = wantBox.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == wantId) ?? wantBox.Items[0];
+            foreach (var option in TouchChoices) wantBox.Items.Add(new ComboBoxItem { Content = option.Label, Tag = option.Id });
+            wantBox.SelectedItem = wantBox.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == kind) ?? wantBox.Items[0];
             wantBox.SelectionChanged += (_, _) =>
             {
-                if (wantBox.SelectedItem is not ComboBoxItem i || (string)i.Tag == wantId) return;
-                wantId = (string)i.Tag;
+                if (wantBox.SelectedItem is not ComboBoxItem i || (string)i.Tag == kind) return;
+                kind = (string)i.Tag;
                 ApplyCamRule();
                 Dispatcher.BeginInvoke(BuildLeft);   // banka/liste kutuları kilitlensin
             };
-            grid.AddRow("Ne istiyor?", wantBox, CamChosen ? $"{service.TouchOptions.FirstOrDefault(o => o.Id == wantId)?.Label ?? "Cam istiyor"}: hiçbir şey gösterilmedi" : (wantId.Length > 0 ? "Sohbetten önerildi, düzeltebilirsin" : null));
-            var detail = new TextBox { Text = want, Width = 300, HorizontalAlignment = HorizontalAlignment.Left };
-            detail.TextChanged += (_, _) => want = detail.Text;
-            grid.AddRow("Açıklama", detail);
+            grid.AddRow("Ne istedi?", wantBox, CamChosen ? $"{ChosenTouch?.Label ?? "Cam istiyor"}: hiçbir şey gösterilmedi"
+                : (kind.Length > 0 && draft?.Category is not null ? "Sohbetten önerildi, düzeltebilirsin" : null));
+            var bankBox = new ComboBox { Width = 240, HorizontalAlignment = HorizontalAlignment.Left };
+            bankBox.Items.Add(new ComboBoxItem { Content = "Görmedi", Tag = "yok" });
+            foreach (var b in config.Banks) bankBox.Items.Add(new ComboBoxItem { Content = b, Tag = b });
+            bankBox.SelectedItem = bankBox.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == bankSeen) ?? bankBox.Items[0];
+            bankBox.SelectionChanged += (_, _) => { if (bankBox.SelectedItem is ComboBoxItem i) bankSeen = (string)i.Tag; };
+            bankBox.IsEnabled = !CamChosen;
+            grid.AddRow("Banka gördü mü?", bankBox, CamChosen ? null : draft?.Bank?.Source);
+            AddPriceList(grid, config);
             var outcomes = new StackPanel { Orientation = Orientation.Horizontal };
             foreach (var (code, label) in Outcomes)
             {
@@ -211,25 +254,19 @@ public sealed class FormContent : UserControl
                 outcomes.Children.Add(radio);
             }
             grid.AddRow("Sonuç", outcomes);
-            var bankBox = new ComboBox { Width = 240, HorizontalAlignment = HorizontalAlignment.Left };
-            bankBox.Items.Add(new ComboBoxItem { Content = "Görmedi", Tag = "yok" });
-            foreach (var b in config.Banks) bankBox.Items.Add(new ComboBoxItem { Content = b, Tag = b });
-            bankBox.SelectedItem = bankBox.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == bankSeen) ?? bankBox.Items[0];
-            bankBox.SelectionChanged += (_, _) => { if (bankBox.SelectedItem is ComboBoxItem i) bankSeen = (string)i.Tag; };
-            bankBox.IsEnabled = !CamChosen;
-            grid.AddRow("Banka gördü mü?", bankBox, CamChosen ? null : draft?.Bank?.Source);
-        }
-        var lockList = !IsSale && CamChosen;
-        var listBox = Pick(config.PriceListTitles.Append(PaydaProjectConfig.NotShown).Distinct().ToList(), priceList, v => priceList = v);
-        listBox.IsEnabled = !lockList;
-        grid.AddRow("Fiyat listesi", listBox, lockList ? null : draft?.PriceList.Source);
-        if (IsSale)
-        {
-            var noteBox = new TextBox { Text = note, Width = 300, HorizontalAlignment = HorizontalAlignment.Left };
-            noteBox.TextChanged += (_, _) => note = noteBox.Text;
-            grid.AddRow("Not", noteBox);
+            var detail = new TextBox { Text = want, Width = 300, HorizontalAlignment = HorizontalAlignment.Left };
+            detail.TextChanged += (_, _) => want = detail.Text;
+            grid.AddRow("Ayrıntı", detail);
         }
         left.Content = grid;
+    }
+
+    void AddPriceList(Ui.FormGrid grid, PaydaProjectConfig config)
+    {
+        var lockList = CamChosen;
+        var listBox = Pick(new[] { PaydaProjectConfig.NotShown }.Concat(config.PriceListTitles).Distinct().ToList(), priceList, v => priceList = v);
+        listBox.IsEnabled = !lockList;
+        grid.AddRow("Fiyat listesi", listBox, lockList ? null : draft?.PriceList.Source);
     }
 
     static ComboBox Pick(IReadOnlyList<string> options, string value, Action<string> changed, bool allowEmpty = false)
@@ -279,21 +316,24 @@ public sealed class FormContent : UserControl
         {
             if (Amount is { } amount)
             {
-                if (category.Length == 0 || tone.Length == 0) { error.Text = "Kategori ve üslup seç."; return false; }
-                if (service.SaleOptions.FirstOrDefault(o => o.Name == category) is { DefinedInPayda: false })
-                {
-                    error.Text = $"“{category}” Payda’da satış kategorisi olarak tanımlı değil; Payda satışı reddeder. Payda → Ayarlar → Satış kategorilerine ekle.";
-                    return false;
-                }
-                ok = await service.SubmitSaleAsync(clientTxnId, number, account, bank, amount, currency, category, tone, priceList, note);
+                var config = service.Config!;
+                if (service.SaleOptions.Count == 0) { error.Text = "Payda’da satış türü tanımlı değil; Payda → Ayarlar’dan ekle."; return false; }
+                if (!service.SaleOptions.Contains(kind)) { error.Text = "Ne aldı? Seç."; return false; }
+                if (config.Tones.Count > 0 && tone.Length == 0) { error.Text = "Üslup seç."; return false; }
+                if (config.Banks.Count > 1 && bank.Length == 0) { error.Text = "Para hangi bankaya girdi? Banka seç."; return false; }
+                ok = await service.SubmitSaleAsync(clientTxnId, number, account, bank.Length == 0 ? config.Banks.FirstOrDefault() ?? "" : bank,
+                    amount, currency, kind, tone, priceList, note);
             }
             else
             {
                 if (number.Length == 0) { error.Text = "Görüşme için müşteri numarası gerekli."; return false; }
-                var option = service.TouchOptions.FirstOrDefault(o => o.Id == wantId);
+                var option = ChosenTouch;
                 if (CamChosen) ApplyCamRule();   // sohbetten gelen öneri ezilse bile kayıt "hiçbir şey gösterilmedi"
                 var text = want.Trim();
-                ok = await service.SubmitTouchAsync(number, account, option?.Code ?? "", option?.RequestText(text) ?? (text.Length == 0 ? UnspecifiedWant : text),
+                // Payda web gibi: ayrıntı yazılmadıysa "ne istiyor" metni seçilen türün adı; karttan gelen hızlı talepte
+                // Payda'nın aynı düğmesinin metni.
+                var label = option is null ? null : option.Id.StartsWith("hizli:") ? PaydaCategories.QuickWant(option.Code) : option.Label;
+                ok = await service.SubmitTouchAsync(number, account, option?.Code ?? "", text.Length > 0 ? text : label ?? UnspecifiedWant,
                     outcome, bankSeen, priceList);
             }
         }

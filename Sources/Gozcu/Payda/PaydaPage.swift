@@ -1,4 +1,5 @@
 import AppKit
+import GozcuCore
 import SwiftUI
 
 /// Gözcü → Payda: giriş, proje, hesap eşlemesi ve canlı durum.
@@ -11,8 +12,6 @@ struct PaydaPage: View {
     @State private var email = ""
     @State private var password = ""
     @State private var mapAccount = ""
-    @State private var saleText = ""
-    @State private var touchText = ""
 
     var body: some View {
         ScrollView {
@@ -119,32 +118,7 @@ struct PaydaPage: View {
                         .buttonStyle(.plain).accessibilityLabel("Eşlemeyi sil")
                 }
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Satış kategorileri (sırayla, virgülle)").font(.callout)
-                TextField("Sexchat, Fotoğraf, Video, Dominachat, Dickrating, Bahşiş", text: $saleText)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit {
-                        let list = saleText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                        bridge.settings.saleCategoryOrder = list.isEmpty ? nil : list
-                    }
-                let missing = bridge.saleOptions.filter { !$0.definedInPayda }.map(\.name)
-                Text(missing.isEmpty ? "Hepsi Payda’da tanımlı."
-                     : "Payda’da tanımlı değil (satış reddedilir): \(missing.joined(separator: ", ")) — Payda → Ayarlar → Satış kategorilerine ekle.")
-                    .font(.caption).foregroundStyle(missing.isEmpty ? Color.secondary : Color.orange)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Görüşme: “Ne istiyor?” seçenekleri (sırayla, virgülle)").font(.callout)
-                TextField("Cam istiyor, Buluşma, Tek kullanımlık", text: $touchText)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit {
-                        let list = touchText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                        bridge.settings.touchCategoryOrder = list.isEmpty ? nil : list
-                    }
-            }
-            .onAppear {
-                saleText = bridge.settings.saleOrder.joined(separator: ", ")
-                touchText = bridge.settings.touchOrder.joined(separator: ", ")
-            }
+            paydaOptionsMirror
             Toggle("Müşteri kartını göster", isOn: $bridge.settings.showCustomerCard).toggleStyle(.switch)
             HStack(spacing: 8) {
                 Text("Kart, ekranın köşesinde durur ve sohbetten çıkınca da kalır. Üstündeki çizgiden sürükleyerek taşı (köşeye yaklaşınca oturur, yeri hatırlanır); × o sohbet için gizler.")
@@ -161,6 +135,31 @@ struct PaydaPage: View {
             Toggle("Yazdıklarımdan banka, fiyat ve fiyat listesini algıla", isOn: $bridge.settings.collectHints).toggleStyle(.switch)
         }
         .card()
+    }
+
+    /// Formdaki seçenekler Payda'nın aynası: burada yalnız gösterilir, değiştirmek Payda → Ayarlar'dan (sahip 2026-12-07).
+    @ViewBuilder private var paydaOptionsMirror: some View {
+        if let config = bridge.config {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Formdaki seçenekler Payda’dan gelir").font(.callout.weight(.semibold))
+                mirrorLine("Aldı · ne aldı", bridge.saleOptions)
+                mirrorLine("Almadı · ne istedi", bridge.touchOptions.map(\.label))
+                mirrorLine("Banka", ["Görmedi"] + config.banks)
+                mirrorLine("Fiyat listesi", [PaydaProjectConfig.notShown] + config.priceListTitles)
+                mirrorLine("Üslup (satışta)", config.tones)
+                Text("Değiştirmek için Payda → Ayarlar. Gözcü ayrı liste tutmaz; Payda’da olmayan seçenek göstermez.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func mirrorLine(_ title: String, _ values: [String]) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).frame(width: 118, alignment: .leading)
+            Text(values.isEmpty ? "Payda’da tanımlı değil" : values.joined(separator: " · "))
+                .font(.caption).foregroundStyle(values.isEmpty ? Color.orange : Color.primary)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }
     }
 
     private var liveCard: some View {

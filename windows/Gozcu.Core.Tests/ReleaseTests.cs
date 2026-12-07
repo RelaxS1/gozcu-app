@@ -50,7 +50,7 @@ public class ReleaseTests
 
     [Fact] public void CamMeansNothingShown()
     {
-        var options = PaydaCategories.TouchOptions(PaydaCategories.DefaultTouch);
+        var options = PaydaCategories.TouchOptions(["Sexchat", "Cam istiyor", "Buluşma"]);
         Assert.True(PaydaCategories.MeansNothingShown(options[0].Code));
         Assert.Equal("bulusma", options[1].Code);
         Assert.True(PaydaCategories.MeansNothingShown(options[1].Code));

@@ -398,9 +398,7 @@ public sealed class Shell : IDisposable, IShellHost
                     || !ReferenceEquals(chat, Service.CurrentChat) || project != Service.Settings.ProjectId) return;
             }
             var form = new FormContent(Service, CloseDialog, ocrSuggestion: suggestion);
-            if (requestCode is not null)
-                form.SelectWant(Service.TouchOptions.FirstOrDefault(o => o.Code == requestCode)?.Label
-                    ?? (requestCode == "bulusma" ? "Buluşma" : "Cam istiyor"));
+            if (requestCode is not null) form.SelectQuick(requestCode);
             OpenDialog("Payda — kayıt", form, 760);
         }
         finally { openingPaydaForm = false; }

@@ -128,8 +128,10 @@ actor PaydaClient {
             id: pid, name: fields["name"] as? String ?? "Proje",
             accounts: FirestoreValue.names(fields["accounts"]),
             banks: FirestoreValue.names(fields["banks"]),
-            saleCategories: FirestoreValue.names(fields["saleCats"]).isEmpty ? ["Sohbet", "Video", "Resim"] : FirestoreValue.names(fields["saleCats"]),
-            tones: FirestoreValue.names(fields["tones"]).isEmpty ? ["Samimi", "Resmi", "Arkadaşça"] : FirestoreValue.names(fields["tones"]),
+            // Payda'nın aynası (web `work.saleCats/tones` + sunucu txn.js): alan HİÇ YOKSA Payda'nın varsayılanı,
+            // alan var ama boşsa yöneticinin kararı → boş (Payda da o zaman satış almaz).
+            saleCategories: fields["saleCats"] == nil ? PaydaProjectConfig.defaultSaleCategories : FirestoreValue.names(fields["saleCats"]),
+            tones: fields["tones"] == nil ? PaydaProjectConfig.defaultTones : FirestoreValue.names(fields["tones"]),
             priceListTitles: FirestoreValue.names(fields["fiyatListeBasliklari"]))
         let raw = fields["musteriEngelEsik"]
         let threshold = raw == nil ? 4 : Int(FirestoreValue.number(raw))

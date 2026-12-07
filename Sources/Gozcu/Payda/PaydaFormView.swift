@@ -1,8 +1,9 @@
 import GozcuCore
 import SwiftUI
 
-/// Sohbetten doldurulan kayıt formu. Her zaman GÖRÜŞME olarak açılır; sağdaki Tutar kutusuna tutar
-/// girilince SATIŞ'a döner (tutar silinince yeniden görüşme). Kayıt yalnız "Kaydet" ile gider.
+/// Sohbetten doldurulan kayıt formu — Payda'nın tek formunun aynası (Hesap → Tür → Banka → Liste → Üslup).
+/// Her zaman ALMADI (görüşme) olarak açılır; sağdaki Tutar kutusuna tutar girilince ALDI (satış) olur, silinince geri döner.
+/// Seçeneklerin hepsi Payda'dan gelir (sahip 2026-12-07); kayıt yalnız "Kaydet" ile gider.
 @MainActor
 struct PaydaFormView: View {
     @ObservedObject var bridge: PaydaBridge
@@ -18,12 +19,12 @@ struct PaydaFormView: View {
     @State private var bank = ""
     @State private var amountText = ""
     @State private var currency = "CHF"   // sahip: varsayılan para birimi CHF
-    @State private var category = ""
+    /// Payda "Tür"ü: aldıysa ne aldı, almadıysa ne istedi (Payda web'de de iki durumda aynı alan).
+    @State private var kind = ""
     @State private var tone = ""
     @State private var priceList = PaydaProjectConfig.notShown
     @State private var note = ""
     @State private var want = ""
-    @State private var wantCode = ""
     @State private var bankSeen = "yok"   // varsayılan "Görmedi" — tek tek seçmek gerekmesin
     @State private var outcome = "refused"
     @State private var error = ""
@@ -39,10 +40,20 @@ struct PaydaFormView: View {
         Double(amountText.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 ? $0 : nil }
     }
     private var isSale: Bool { amount != nil }
-    /// "Cam istiyor" ya da "Buluşma" seçili: hiçbir şey gösterilmedi (banka Görmedi, liste Göstermedim, sonuç Almadı).
-    private var camChosen: Bool {
-        PaydaCategories.meansNothingShown(code: bridge.touchOptions.first { $0.id == wantCode }?.code ?? "")
+
+    /// Almadı: "Ne istedi?" seçenekleri (Payda listesi). Karttaki Cam/Buluşma istiyor'dan açıldıysa ve Payda'da o tür
+    /// yoksa, Payda web'deki aynı düğmenin kaydı seçili gelir.
+    private var touchChoices: [PaydaCategories.TouchOption] {
+        var options = bridge.touchOptions
+        if let initialWant, !options.contains(where: { $0.code == initialWant }) {
+            options.insert(.init(id: "hizli:" + initialWant, label: initialWant == "bulusma" ? "Buluşma istiyor" : "Cam istiyor",
+                                 code: initialWant), at: 0)
+        }
+        return options
     }
+    private var chosenTouch: PaydaCategories.TouchOption? { touchChoices.first { $0.id == kind } }
+    /// "Cam istiyor" ya da "Buluşma" seçili: hiçbir şey gösterilmedi (banka Görmedi, liste Göstermedim, sonuç Almadı).
+    private var camChosen: Bool { !isSale && PaydaCategories.meansNothingShown(code: chosenTouch?.code ?? "") }
 
     private func applyCamRule() {
         guard camChosen else { return }
@@ -51,14 +62,20 @@ struct PaydaFormView: View {
         outcome = "refused"
     }
 
+    /// Aldı ↔ Almadı geçişinde tür korunur (Payda'da tek alan); satılamayan talep (cam/buluşma) satışta temizlenir.
+    private func keepKindValid() {
+        if isSale, !bridge.saleOptions.contains(kind) { kind = "" }
+        if !isSale, !kind.isEmpty, chosenTouch == nil { kind = "" }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 ToolIcon(symbol: isSale ? "cart.fill.badge.plus" : "bubble.left.and.text.bubble.right.fill",
                          tint: isSale ? .green : .purple, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(isSale ? "Satış" : "Görüşme").font(.title3.weight(.bold))
-                    Text(isSale ? "Tutar girildi; satış olarak kaydedilecek." : "Tutar girersen satışa döner.")
+                    Text(isSale ? "Aldı · satış" : "Almadı · görüşme").font(.title3.weight(.bold))
+                    Text(isSale ? "Tutar girildi; satış olarak kaydedilecek." : "Aldıysa sağa tutarı yaz; satışa döner.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -98,6 +115,7 @@ struct PaydaFormView: View {
         .padding(18)
         .frame(width: 680)
         .onAppear(perform: fill)
+        .onChange(of: isSale) { keepKindValid() }
         .task { await bridge.refreshRates() }
     }
 
@@ -110,32 +128,30 @@ struct PaydaFormView: View {
             }
             row("Hesap", source: bridge.accountSource(for: bridge.currentChat) ?? draft?.account?.source) { picker($account, config.accounts) }
             if isSale {
-                row("Banka", source: draft?.bank?.source) { picker($bank, config.banks, allowEmpty: config.banks.count <= 1) }
-                row("Kategori", source: draft?.category?.source) {
-                    Picker("", selection: $category) {
-                        if category.isEmpty { Text("—").tag("") }
-                        ForEach(bridge.saleOptions, id: \.name) { option in
-                            Text(option.definedInPayda ? option.name : "\(option.name) · Payda’da yok").tag(option.name)
-                        }
+                // ALDI — Payda'nın satış kapıları: tür · banka · fiyat listesi · üslup (sunucu txn.js ile aynı).
+                row("Ne aldı?", source: draft?.category?.source) {
+                    if bridge.saleOptions.isEmpty {
+                        Text("Payda’da satış türü tanımlı değil — Payda → Ayarlar").font(.caption).foregroundStyle(.orange)
+                    } else {
+                        picker($kind, bridge.saleOptions)
                     }
-                    .labelsHidden()
                 }
-                row("Üslup", source: draft?.tone?.source) { picker($tone, config.tones) }
+                row("Para hangi bankaya?", source: draft?.bank?.source) { picker($bank, config.banks, allowEmpty: config.banks.count <= 1) }
+                priceListRow(config)
+                if !config.tones.isEmpty {
+                    row("Üslup", source: draft?.tone?.source) { picker($tone, config.tones) }
+                }
+                row("Not", source: nil) { TextField("İsteğe bağlı", text: $note).textFieldStyle(.roundedBorder) }
             } else {
-                row("Ne istiyor?", source: camChosen ? "\(bridge.touchOptions.first { $0.id == wantCode }?.label ?? "Cam istiyor"): hiçbir şey gösterilmedi" : (wantCode.isEmpty ? nil : "Sohbetten önerildi, düzeltebilirsin")) {
-                    Picker("", selection: $wantCode) {
+                // ALMADI — Payda'nın görüşme kapıları: ne istedi · banka gördü mü · fiyat listesi · sonuç (logTouch ile aynı).
+                row("Ne istedi?", source: camChosen ? "\(chosenTouch?.label ?? "Cam istiyor"): hiçbir şey gösterilmedi"
+                    : (kind.isEmpty || draft?.category == nil ? nil : "Sohbetten önerildi, düzeltebilirsin")) {
+                    Picker("", selection: $kind) {
                         Text(Self.unspecifiedWant).tag("")
-                        ForEach(bridge.touchOptions, id: \.id) { Text($0.label).tag($0.id) }
+                        ForEach(touchChoices, id: \.id) { Text($0.label).tag($0.id) }
                     }
                     .labelsHidden()
-                    .onChange(of: wantCode) { applyCamRule() }
-                }
-                row("Açıklama", source: nil) {
-                    TextField("İsteğe bağlı, ör. 6 video + 10 resim", text: $want).textFieldStyle(.roundedBorder)
-                }
-                row("Sonuç", source: nil) {
-                    Picker("", selection: $outcome) { ForEach(Self.outcomes, id: \.0) { Text($0.1).tag($0.0) } }
-                        .pickerStyle(.segmented).labelsHidden()
+                    .onChange(of: kind) { applyCamRule() }
                 }
                 row("Banka gördü mü?", source: camChosen ? nil : draft?.bank?.source) {
                     Picker("", selection: $bankSeen) {
@@ -145,16 +161,24 @@ struct PaydaFormView: View {
                     .labelsHidden()
                     .disabled(camChosen)
                 }
-            }
-            row("Fiyat listesi", source: !isSale && camChosen ? nil : draft?.priceList.source) {
-                picker($priceList, config.priceListTitles + [PaydaProjectConfig.notShown])
-                    .disabled(!isSale && camChosen)
-            }
-            if isSale {
-                row("Not", source: nil) { TextField("İsteğe bağlı", text: $note).textFieldStyle(.roundedBorder) }
+                priceListRow(config)
+                row("Sonuç", source: nil) {
+                    Picker("", selection: $outcome) { ForEach(Self.outcomes, id: \.0) { Text($0.1).tag($0.0) } }
+                        .pickerStyle(.segmented).labelsHidden()
+                }
+                row("Ayrıntı", source: nil) {
+                    TextField("İsteğe bağlı, ör. 6 video + 10 resim", text: $want).textFieldStyle(.roundedBorder)
+                }
             }
         }
         .animation(.easeOut(duration: 0.15), value: isSale)
+    }
+
+    private func priceListRow(_ config: PaydaProjectConfig) -> some View {
+        row("Fiyat listesi", source: !isSale && camChosen ? nil : draft?.priceList.source) {
+            picker($priceList, [PaydaProjectConfig.notShown] + config.priceListTitles)
+                .disabled(!isSale && camChosen)
+        }
     }
 
     // MARK: - Sağ: tutar
@@ -233,18 +257,17 @@ struct PaydaFormView: View {
         account = draft.account?.value ?? ""
         bank = draft.bank?.value ?? ""
         currency = draft.currency?.value ?? "CHF"
-        category = draft.category?.value ?? ""
         tone = draft.tone?.value ?? ""
         priceList = draft.priceList.value
         if let category = draft.category?.value,
-           let option = bridge.touchOptions.first(where: { $0.label.localizedCaseInsensitiveCompare(category) == .orderedSame }) {
-            wantCode = option.id
+           let option = touchChoices.first(where: { $0.label.localizedCaseInsensitiveCompare(category) == .orderedSame }) {
+            kind = option.id
         }
         if let amount = draft.amount?.value { want = "\(draft.category.map { $0.value + " · " } ?? "")\(amount) \(draft.currency?.value ?? "")" }
         bankSeen = draft.bank?.value ?? "yok"
         if !initialAmount.isEmpty { amountText = initialAmount }
-        if let initialWant, let chosen = bridge.touchOptions.first(where: { $0.code == initialWant }) {
-            wantCode = chosen.id
+        if let initialWant, let chosen = touchChoices.first(where: { $0.code == initialWant }) {
+            kind = chosen.id
             amountText = ""
         }
         applyCamRule()
@@ -256,21 +279,24 @@ struct PaydaFormView: View {
         guard !account.isEmpty else { error = "Hesap seç."; return }
         let ok: Bool
         if let amount {
-            guard !category.isEmpty, !tone.isEmpty else { error = "Kategori ve üslup seç."; return }
-            if bridge.saleOptions.first(where: { $0.name == category })?.definedInPayda == false {
-                error = "“\(category)” Payda’da satış kategorisi olarak tanımlı değil; Payda satışı reddeder. Payda → Ayarlar → Satış kategorilerine ekle."
-                return
-            }
-            ok = await bridge.submitSale(clientTxnID: clientTxnID, phone: number, account: account, bank: bank, amount: amount,
-                                         currency: currency, category: category, tone: tone, priceList: priceList, note: note)
+            guard bridge.saleOptions.isEmpty || bridge.saleOptions.contains(kind) else { error = "Ne aldı? Seç."; return }
+            guard !bridge.saleOptions.isEmpty else { error = "Payda’da satış türü tanımlı değil; Payda → Ayarlar’dan ekle."; return }
+            guard bridge.config?.tones.isEmpty != false || !tone.isEmpty else { error = "Üslup seç."; return }
+            guard (bridge.config?.banks.count ?? 0) <= 1 || !bank.isEmpty else { error = "Para hangi bankaya girdi? Banka seç."; return }
+            ok = await bridge.submitSale(clientTxnID: clientTxnID, phone: number, account: account,
+                                         bank: bank.isEmpty ? (bridge.config?.banks.first ?? "") : bank, amount: amount,
+                                         currency: currency, category: kind, tone: tone, priceList: priceList, note: note)
         } else {
             guard !number.isEmpty else { error = "Görüşme için müşteri numarası gerekli."; return }
             let text = want.trimmingCharacters(in: .whitespaces)
             guard !bankSeen.isEmpty else { error = "Banka gördü mü? Seç — görmediyse “Görmedi”."; return }
-            let option = bridge.touchOptions.first { $0.id == wantCode }
+            let option = chosenTouch
             if camChosen { applyCamRule() }   // sohbetten gelen öneri ezilmiş olsa bile kayıt "hiçbir şey gösterilmedi"
+            // Payda web gibi: ayrıntı yazılmadıysa "ne istiyor" metni seçilen türün adıdır; karttan gelen hızlı talepte
+            // Payda'nın aynı düğmesinin metni.
+            let label = option.map { $0.id.hasPrefix("hizli:") ? PaydaCategories.quickWant(code: $0.code) : $0.label }
             ok = await bridge.submitTouch(phone: number, account: account, wantCode: option?.code ?? "",
-                                          want: text.isEmpty ? (option?.label ?? Self.unspecifiedWant) : text,
+                                          want: text.isEmpty ? (label ?? Self.unspecifiedWant) : text,
                                           outcome: outcome, bank: bankSeen, priceList: priceList)
         }
         if ok { close() } else { error = bridge.message }

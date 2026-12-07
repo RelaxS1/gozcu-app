@@ -173,8 +173,6 @@ final class PaydaBridge: ObservableObject {
             config = loaded.config
             riskThreshold = loaded.riskThreshold
             Self.log("proje yüklendi: \(loaded.config.accounts.count) hesap, \(loaded.config.banks.count) banka, \(loaded.config.saleCategories.count) kategori")
-            let missing = saleOptions.filter { !$0.definedInPayda }.map(\.name)
-            Self.log(missing.isEmpty ? "satış kategorilerinin hepsi Payda'da tanımlı" : "Payda'da tanımlı OLMAYAN satış kategorileri: \(missing.joined(separator: ", "))")
             // Sohbet, proje bilgisinden önce tanınmış olabilir: kartı ve müşteri bilgisini şimdi tazele.
             loadCustomer(force: true)
             onChatChanged?()
@@ -417,17 +415,16 @@ final class PaydaBridge: ObservableObject {
 
     // MARK: - Form
 
-    /// Satış formundaki kategoriler (Gözcü sırası; Payda'da tanımlı olup olmadığıyla).
-    var saleOptions: [PaydaCategories.SaleOption] {
-        PaydaCategories.saleOptions(order: settings.saleOrder, paydaCategories: config?.saleCategories ?? [])
+    /// Aldı (satış) formundaki türler — Payda'nın kendi listesi (Gözcü ayrı liste tutmaz; sahip 2026-12-07).
+    var saleOptions: [String] { PaydaCategories.saleOptions(paydaCategories: config?.saleCategories ?? []) }
+
+    /// Almadı (görüşme) "Ne istedi?" seçenekleri — yine Payda'nın listesi; önce cam/buluşma talepleri.
+    var touchOptions: [PaydaCategories.TouchOption] {
+        PaydaCategories.touchOptions(paydaCategories: config?.saleCategories ?? [])
     }
 
-    /// Görüşmedeki "Ne istiyor?" seçenekleri (sahip: Cam istiyor, Buluşma, Tek kullanımlık).
-    var touchOptions: [PaydaCategories.TouchOption] { PaydaCategories.touchOptions(order: settings.touchOrder) }
-
     func makeDraft() -> SaleDraft? {
-        guard var config else { return nil }
-        config.saleCategories = saleOptions.map(\.name)   // tahmin Gözcü'nün satış listesinden
+        guard let config else { return nil }
         let chat = currentChat
         let account = self.account(for: chat)
         return SaleDraftBuilder.build(phone: chat?.phone, context: chat.flatMap { tracker.context(for: $0.conversationKey) },
@@ -528,16 +525,16 @@ final class PaydaBridge: ObservableObject {
     func quickCam() async -> Bool { await quickTouch(code: "goruntulu", fallback: "Cam istiyor") }
 
     /// Kartta tek dokunuş "Buluşma istiyor" (sahip: iç ayarları Cam istiyor ile aynı).
-    func quickMeet() async -> Bool { await quickTouch(code: "bulusma", fallback: "Buluşma") }
+    func quickMeet() async -> Bool { await quickTouch(code: "bulusma", fallback: "Buluşma istiyor") }
 
+    /// Payda web'deki aynı düğmelerle aynı kayıt: talep kodu, "ne istiyor" metni, banka Görmedi, liste Göstermedim, Almadı.
     private func quickTouch(code: String, fallback: String) async -> Bool {
         guard let phone = currentChat?.phone else { message = "Bu sohbette numara okunamadı."; return false }
         guard let account = account(for: currentChat) else { message = "Hesap eşlenmedi — formdan hesabı seç."; return false }
-        let option = touchOptions.first { $0.code == code }
-        let label = option?.label ?? fallback
         let ok = await submitTouch(phone: PaydaPhone.normalize(phone), account: account, wantCode: code,
-                                   want: label, outcome: "refused", bank: "yok", priceList: PaydaProjectConfig.notShown)
-        if ok { message = "\(label) kaydedildi (\(account)) · hiçbir şey gösterilmedi · Almadı." }
+                                   want: PaydaCategories.quickWant(code: code), outcome: "refused", bank: "yok",
+                                   priceList: PaydaProjectConfig.notShown)
+        if ok { message = "\(fallback) kaydedildi (\(account)) · hiçbir şey gösterilmedi · Almadı." }
         return ok
     }
 

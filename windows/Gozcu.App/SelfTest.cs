@@ -543,8 +543,12 @@ public static partial class SelfTest
         }
         // Cam istiyor = hiçbir şey gösterilmedi: sohbet "akbank" ve fiyat listesi önerse bile banka Görmedi, liste Göstermedim.
         service.RecordTypedForPreview("zahlung bitte auf akbank", "Fiyat listesi 2026", "Sexchat 30min 55.-");
+        // Payda aynası: formdaki seçenekler yalnız Payda'nın türleri (uydurma "Cam istiyor / Tek kullanımlık" yok).
+        r.Check(service.TouchOptions.Select(o => o.Label).SequenceEqual(PreviewConfig.SaleCategories)
+                && service.SaleOptions.SequenceEqual(PreviewConfig.SaleCategories),
+            "form seçenekleri Payda'nın aynası: Aldı ve Almadı listeleri Payda türleri", string.Join(", ", service.TouchOptions.Select(o => o.Label)));
         var camForm = new FormContent(service, () => { });
-        camForm.SelectWant("Cam istiyor");
+        camForm.SelectQuick("goruntulu");   // Payda'da kamera türü yok → Payda'daki "Cam istiyor" düğmesinin kaydı
         var camOk = await camForm.SubmitForTestAsync();
         var cam = fake.Calls.LastOrDefault(c => c.Url.EndsWith("/logTouch"));
         using (var doc = JsonDocument.Parse(cam.Body ?? "{}"))
@@ -552,6 +556,7 @@ public static partial class SelfTest
             var data = doc.RootElement.TryGetProperty("data", out var d) ? d : default;
             string Get(string name) => data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var v) ? v.ToString() : "?";
             r.Check(camOk && fake.Calls.Count(c => c.Url.EndsWith("/logTouch")) == 2 && Get("wantKod") == "goruntulu" && Get("bankSeen") == "False"
+                    && Get("want") == "cam istiyor · dümdüz konuşuldu"
                     && Get("fiyatListesi") == "Göstermedim" && Get("outcome") == "refused",
                 "Cam istiyor: banka Görmedi · liste Göstermedim · Almadı (sohbet önerisi ezildi)", cam.Body ?? "istek yok");
         }
@@ -563,7 +568,7 @@ public static partial class SelfTest
         {
             var data = doc.RootElement.TryGetProperty("data", out var d) ? d : default;
             string Get(string name) => data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var v) ? v.ToString() : "?";
-            r.Check(quick && fake.Calls.Count(c => c.Url.EndsWith("/logTouch")) == before + 1 && Get("wantKod") == "goruntulu" && Get("want") == "Cam istiyor"
+            r.Check(quick && fake.Calls.Count(c => c.Url.EndsWith("/logTouch")) == before + 1 && Get("wantKod") == "goruntulu" && Get("want") == "cam istiyor · dümdüz konuşuldu"
                     && Get("bankSeen") == "False" && Get("fiyatListesi") == "Göstermedim" && Get("outcome") == "refused" && Get("acc") == "Mia",
                 "kartta tek dokunuş Cam istiyor: Görmedi · Göstermedim · Almadı · hesap Mia", q.Body ?? "istek yok");
         }
@@ -575,7 +580,7 @@ public static partial class SelfTest
         {
             var data = doc.RootElement.TryGetProperty("data", out var d) ? d : default;
             string Get(string name) => data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var v) ? v.ToString() : "?";
-            r.Check(meet && fake.Calls.Count(c => c.Url.EndsWith("/logTouch")) == meetBefore + 1 && Get("wantKod") == "bulusma" && Get("want") == "Buluşma"
+            r.Check(meet && fake.Calls.Count(c => c.Url.EndsWith("/logTouch")) == meetBefore + 1 && Get("wantKod") == "bulusma" && Get("want") == "buluşma istiyor"
                     && Get("bankSeen") == "False" && Get("fiyatListesi") == "Göstermedim" && Get("outcome") == "refused" && Get("acc") == "Mia",
                 "kartta tek dokunuş Buluşma istiyor: Görmedi · Göstermedim · Almadı · hesap Mia", m.Body ?? "istek yok");
         }

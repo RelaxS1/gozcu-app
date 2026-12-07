@@ -769,7 +769,7 @@ do {
     check(PaydaAccountMatch.match("lara wp", accounts: ["Lara", "Mia"]) == "Lara", "servis adı hesabı içeriyor → eşleşir")
     check(PaydaAccountMatch.match("Mi", accounts: ["Mia", "Mira"]) == nil, "OLUMSUZ: belirsiz/kısa ad eşlenmez")
     check(PaydaAccountMatch.match("Zoe", accounts: ["Lara", "Mia"]) == nil, "OLUMSUZ: tanımsız ad eşlenmez")
-    let mine = PaydaCategories.defaultSale
+    let mine = ["Sexchat", "Fotoğraf", "Video", "Dominachat", "Dickrating", "Bahşiş"]
     let mineList = "Sexchat 30min 55.-\nDominachat 30min 60.-\n20 Fotos 40.-\n5 videos 45.-\nDickrating 25.-\nTrinkgeld 10.-"
     check(CategoryGuesser.guess(line: "Sexchat 30min 55.-", categories: mine) == "Sexchat", "Sexchat satırı → Sexchat")
     check(CategoryGuesser.guess(line: "Dominachat 30min 60.-", categories: mine) == "Dominachat", "Dominachat satırında “chat” değil Domina")
@@ -778,13 +778,26 @@ do {
     check(CategoryGuesser.guess(line: "Trinkgeld 10.-", categories: mine) == "Bahşiş", "Trinkgeld → Bahşiş")
     check(CategoryGuesser.guess(price: DetectedPrice(amount: 45, currency: "CHF", evidence: "45.-"), priceList: mineList, categories: mine) == "Video",
           "fiyat listesinde 45.- satırı → Video")
-    let sale = PaydaCategories.saleOptions(order: mine + ["Fotoğraf"], paydaCategories: ["Video", "Fotograf", "Sexchat", "Sesli arama"])
-    check(sale.count == 6 && sale.map(\.name).filter { $0.hasPrefix("Foto") }.count == 1, "satış listesi 6 kategori, tekrar eden Fotoğraf bir kez")
-    check(sale.first { $0.name == "Video" }?.definedInPayda == true && sale.first { $0.name == "Dickrating" }?.definedInPayda == false,
-          "Payda'da tanımlı olmayan satış kategorisi işaretlenir")
-    let touch = PaydaCategories.touchOptions(order: PaydaCategories.defaultTouch)
-    check(touch.map(\.label) == ["Cam istiyor", "Buluşma", "Tek kullanımlık"], "görüşme seçenekleri sırasıyla yalnız üçü")
-    check(touch.map(\.code) == ["goruntulu", "bulusma", ""], "Cam → görüntülü, Buluşma → buluşma, Tek kullanımlık yalnız metin")
+    // Payda aynası (sahip 2026-12-07): seçenekler yalnız Payda'nın "Tür" listesinden; alan/almayan ayrı yerde.
+    let payda = ["Sexchat", "Kamera", "Fotograf", "Buluşma", "Tek kullanımlık", " sexchat ", "Bahşiş"]
+    let sale = PaydaCategories.saleOptions(paydaCategories: payda)
+    check(sale == ["Sexchat", "Fotograf", "Tek kullanımlık", "Bahşiş"],
+          "Aldı: Payda'nın türleri Payda sırasıyla, tekrar bir kez, cam/buluşma (satış olamaz) yok")
+    check(!sale.contains("Video") && !sale.contains("Dickrating"), "OLUMSUZ: Payda'da olmayan tür (Video, Dickrating) satışta çıkmaz")
+    let touch = PaydaCategories.touchOptions(paydaCategories: payda)
+    check(touch.map(\.label) == ["Kamera", "Buluşma", "Sexchat", "Fotograf", "Tek kullanımlık", "Bahşiş"],
+          "Almadı: önce cam/buluşma talepleri, sonra kalan Payda türleri")
+    check(touch.map(\.code) == ["goruntulu", "bulusma", "sohbet", "foto", "", ""], "Payda türü → talep kodu (Kamera → görüntülü, Sexchat → sohbet)")
+    check(touch.allSatisfy { payda.contains($0.id) }, "görüşme seçeneği Payda türünün kendisi (uydurma seçenek yok)")
+    let noCats = PaydaCategories.touchOptions(paydaCategories: [])
+    check(noCats.count == 12 && noCats.first?.id == "kod:foto" && PaydaCategories.saleOptions(paydaCategories: []).isEmpty,
+          "Payda'da tür yoksa görüşmede Payda'nın 12 talep türü (Payda web gibi), satışta tür yok")
+    check(PaydaCategories.saleOptions(paydaCategories: ["Kamera"]) == ["Kamera"], "yalnız cam türü varsa satış yine de girilebilir")
+    check(PaydaCategories.quickWant(code: "goruntulu") == "cam istiyor · dümdüz konuşuldu"
+          && PaydaCategories.quickWant(code: "bulusma") == "buluşma istiyor",
+          "karttaki tek dokunuşlar Payda web'deki aynı düğmelerin metnini yazar")
+    check(PaydaProjectConfig.defaultSaleCategories == ["Sohbet", "Video", "Resim"] && PaydaProjectConfig.defaultTones == ["Samimi", "Resmi", "Arkadaşça"],
+          "alan hiç yoksa Payda'nın varsayılanları (sunucu VARSAYILAN_SALE_CATS / VARSAYILAN_TONES)")
     typealias L = PaydaListStatus
     let refusedTouch = PaydaRisk.Touch(account: "Lara", outcome: "refused", want: "Cam istiyor", atMs: 1)
     check(L.classify(exists: false, count: 0, purchaseCount: 0, touches: [], blocked: false, threshold: 4) == .new, "Payda'da kaydı yok → Yeni")
