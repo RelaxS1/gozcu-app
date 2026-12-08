@@ -29,6 +29,13 @@
       "lines": [[4, 11, 12, 4, 20, 11, 20, 20, 15, 20, 15, 14, 9, 14, 9, 20, 4, 20, 4, 11]]
     },
     {
+      "id": "awake",
+      "title": "Sürekli açık",
+      "detail": "Mac uyumasın: ekran kararsa da arka plandaki işler sürer.",
+      "tint": "#B7791F",
+      "lines": [[5, 9, 17, 9, 16, 19, 6, 19, 5, 9], [17, 11, 20, 11, 20, 15, 16.5, 15], [9, 3, 9, 6], [13, 3, 13, 6]]
+    },
+    {
       "id": "tasks",
       "title": "Görev Yöneticisi",
       "detail": "Uygulamaları, kaynak kullanımını ve başlangıç öğelerini yönet.",

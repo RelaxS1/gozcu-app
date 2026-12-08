@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import GozcuCore
 import SwiftUI
 
@@ -23,6 +24,7 @@ final class StatusPanelController: NSObject {
     private let onWillShow: () -> Void
     private let addToolItems: (NSMenu) -> Void
     private var outsideMonitor: Any?
+    private var awakeWatch: AnyCancellable?
 
     init(store: Store, openTools: @escaping () -> Void, onWillShow: @escaping () -> Void, addToolItems: @escaping (NSMenu) -> Void) {
         self.store = store
@@ -41,6 +43,11 @@ final class StatusPanelController: NSObject {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         updateBadge(store.newCount)
+        // Sürekli açık sayfadan/menüden değişince ipucu güncellensin (@Published değişmeden önce yayar → sonraki tur).
+        awakeWatch = KeepAwake.shared.$isOn.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            guard let self else { return }
+            self.updateBadge(self.store.newCount)
+        }
     }
 
     var window: NSWindow? { panelIfVisibleOnce }

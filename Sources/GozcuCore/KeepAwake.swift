@@ -1,17 +1,18 @@
+import Combine
 import Foundation
 import IOKit.pwr_mgt
 
 /// "Sürekli açık": Mac boşta kalınca uyumasın. Ekran kararabilir, ekran koruyucu açılabilir;
 /// arka plandaki işler (ör. kripto botu) durmaz. macOS'un kendi uyku engeli (IOPMAssertion) kullanılır:
 /// sistem ayarı değişmez, Gözcü kapanınca engel kendiliğinden kalkar. Seçim hatırlanır.
-public final class KeepAwake {
+public final class KeepAwake: ObservableObject {
     public static let shared = KeepAwake()
     public static let defaultsKey = "surekliAcik"
     public static let assertionName = "Gözcü: Sürekli açık (Mac uyumasın)"
 
     private let defaults: UserDefaults
     private var assertionID: IOPMAssertionID = 0
-    public private(set) var isOn = false
+    @Published public private(set) var isOn = false
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
