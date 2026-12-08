@@ -1,4 +1,5 @@
 import AppKit
+import GozcuCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -36,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func startTools() {
+        KeepAwake.shared.restore()
         connectTools()
         installMainMenu()
         hub.start()
@@ -56,6 +58,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             hub.openVideos(pendingVideos)
             pendingVideos.removeAll()
         }
+    }
+
+    @objc func toggleKeepAwake() {
+        let want = !KeepAwake.shared.isOn
+        if !KeepAwake.shared.set(want) {
+            Self.alert("Sürekli açık", "macOS uyku engelini kabul etmedi; Mac her zamanki gibi uyuyabilir.")
+        }
+        statusPanel?.updateBadge(store.newCount)
     }
 
     private var hasRunningCopy: Bool {

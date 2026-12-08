@@ -1,4 +1,5 @@
 import AppKit
+import GozcuCore
 import SwiftUI
 
 /// Kenarlıksız panel: uygulamayı öne getirmeden klavye odağı alabilir (arama kutusu için).
@@ -112,9 +113,10 @@ final class StatusPanelController: NSObject {
     func updateBadge(_ n: Int) {
         guard let button = statusItem.button else { return }
         button.title = n > 0 ? " \(n)" : ""
-        button.toolTip = n > 0
+        let base = n > 0
             ? "Gözcü — \(n) yeni sistem öğesi incelenmeyi bekliyor"
             : "Gözcü — çalışan uygulamalar ve sistem etkisi"
+        button.toolTip = KeepAwake.shared.isOn ? base + "\nSürekli açık: Mac uyumuyor" : base
     }
 
     @objc private func statusClicked() {
