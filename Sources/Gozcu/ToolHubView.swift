@@ -23,6 +23,8 @@ struct ToolHubView: View {
         switch hub.section {
         case .home:
             HomeView { hub.section = $0 }
+        case .awake:
+            KeepAwakePage()
         case .tasks:
             VStack(alignment: .leading, spacing: 14) {
                 PageHeader(section: .tasks).padding(.horizontal, Theme.pagePadding).padding(.top, Theme.pagePadding)

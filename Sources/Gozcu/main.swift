@@ -1,3 +1,4 @@
+import GozcuCore
 import AppKit
 
 let arguments = CommandLine.arguments
@@ -28,7 +29,10 @@ if arguments.contains("--kart-yeri-sinama") {
 if let i = arguments.firstIndex(of: "--arac-kutusu-onizleme"), i + 1 < arguments.count {
     let success = MainActor.assumeIsolated {
         _ = NSApplication.shared
-        return ToolboxPreview.write(arguments[i + 1])
+        // İsteğe bağlı: bölüm adı (ör. awake); "--acik" ile Sürekli açık bu önizleme süresince açılır.
+        let section = arguments.dropFirst(i + 2).first.flatMap(HubSection.resolve) ?? .home
+        if arguments.contains("--acik") { KeepAwake.shared.set(true, remember: false) }
+        return ToolboxPreview.write(arguments[i + 1], section: section)
     }
     exit(success ? 0 : 1)
 }

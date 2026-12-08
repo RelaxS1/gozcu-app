@@ -16,7 +16,7 @@ public sealed record ToolboxCatalog(ToolboxLayout Layout, ToolboxTool[] Tools)
     /// Mac ile ortak listede olup Windows'ta İSTENMEYEN araçlar (sahip, 2026-12-06: "Windows'ta Görev Yöneticisi istemiyorum").
     /// Mac'teki liste değişmez.
     /// </summary>
-    public static readonly string[] HiddenOnWindows = ["tasks"];
+    public static readonly string[] HiddenOnWindows = ["tasks", "awake"];
 
     public static ToolboxCatalog Shared { get; } = Load();
 

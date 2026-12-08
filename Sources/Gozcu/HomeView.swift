@@ -1,3 +1,4 @@
+import GozcuCore
 import SwiftUI
 
 /// Başlangıç ekranı yalnızca araç kataloğunu okur. Arka plan işlerini veya canlı taramaları gözlemlemez.
@@ -27,7 +28,11 @@ struct HomeView: View {
     private func card(_ section: HubSection) -> some View {
         Button { open(section) } label: {
             VStack(alignment: .leading, spacing: 10) {
-                ToolboxIcon(section: section, size: 44)
+                HStack(alignment: .top) {
+                    ToolboxIcon(section: section, size: 44)
+                    Spacer(minLength: 8)
+                    if section == .awake { KeepAwakeBadge(awake: .shared) }
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(section.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(ToolboxStyle.text)
                     if let detail = section.detail {
@@ -45,5 +50,19 @@ struct HomeView: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 ? section : (hovered == section ? nil : hovered) }
+    }
+}
+
+/// "Sürekli açık" kartında canlı durum: AÇIK (yeşil) / KAPALI (gri).
+struct KeepAwakeBadge: View {
+    @ObservedObject var awake: KeepAwake
+
+    var body: some View {
+        Text(awake.isOn ? "AÇIK" : "KAPALI")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(awake.isOn ? Color.white : ToolboxStyle.secondary)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(awake.isOn ? Color.green.opacity(0.85) : ToolboxStyle.border, in: Capsule())
+            .accessibilityLabel(awake.isOn ? "Sürekli açık: açık" : "Sürekli açık: kapalı")
     }
 }

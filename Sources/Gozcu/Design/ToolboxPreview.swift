@@ -4,14 +4,17 @@ import SwiftUI
 /// Görsel doğrulama için ayarları ve arka plan motorlarını başlatmadan aynı kabuğu çizer.
 @MainActor
 enum ToolboxPreview {
-    static func write(_ path: String) -> Bool {
+    /// section: önizlenecek sayfa (varsayılan Başlangıç). Yalnız Başlangıç ve Sürekli açık çizilir.
+    static func write(_ path: String, section: HubSection = .home) -> Bool {
         let layout = ToolboxStyle.layout
         let host = NSHostingView(rootView:
             HStack(spacing: 0) {
-                ToolboxSidebar(selected: .home, open: { _ in }, version: Updater.currentVersion) { EmptyView() }
+                ToolboxSidebar(selected: section, open: { _ in }, version: Updater.currentVersion) { EmptyView() }
                     .frame(width: CGFloat(layout.sidebarWidth))
                 ToolboxStyle.border.frame(width: 1)
-                HomeView(open: { _ in })
+                Group {
+                    if section == .awake { KeepAwakePage() } else { HomeView(open: { _ in }) }
+                }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(ToolboxStyle.canvas)
             }
