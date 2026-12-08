@@ -944,6 +944,28 @@ do {
     check(VoiceAliasPicker.pick(account: "Nina", aliases: ["Lara", "Mia"], override: nil) == nil, "eşleşme yoksa tahmin edilmez")
 }
 
+// MARK: - Sürekli açık (gerçek macOS uyku engeli; kendi süreci, ayar yazmaz)
+
+section("CANLI sürekli açık — macOS uyku engeli")
+do {
+    let suite = "gozcu.test.surekliacik.\(getpid())"
+    let defaults = UserDefaults(suiteName: suite)!
+    let awake = KeepAwake(defaults: defaults)
+    check(!awake.savedChoice && !awake.isOn, "ilk kurulumda kapalı")
+    check(!KeepAwake.systemSeesAssertion(), "kapalıyken sistemde engel yok")
+    check(awake.set(true) && awake.isOn, "açılır")
+    check(KeepAwake.systemSeesAssertion(), "macOS engeli bu süreç adına kayıtlı görüyor")
+    check(awake.set(true) && KeepAwake.systemSeesAssertion(), "iki kez açmak tek engel bırakır")
+    check(KeepAwake(defaults: defaults).savedChoice, "seçim hatırlanır")
+    let second = KeepAwake(defaults: defaults)
+    check(second.restore() && second.isOn, "yeniden açılışta son seçim uygulanır")
+    second.set(false, remember: false)
+    check(awake.set(false) && !awake.isOn, "kapanır")
+    check(!KeepAwake.systemSeesAssertion(), "kapatınca sistemdeki engel kalkar")
+    check(!KeepAwake(defaults: defaults).savedChoice, "kapalı seçimi de hatırlanır")
+    defaults.removePersistentDomain(forName: suite)
+}
+
 try? FileManager.default.removeItem(at: tmpRoot)
 print("\n\(failed == 0 ? "GEÇTİ" : "KALDI"): \(passed) kontrol geçti, \(failed) başarısız")
 exit(failed == 0 ? 0 : 1)

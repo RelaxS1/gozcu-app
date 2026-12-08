@@ -1,4 +1,5 @@
 import AppKit
+import GozcuCore
 
 @MainActor
 extension AppDelegate {
@@ -57,6 +58,12 @@ extension AppDelegate {
             item.target = self
             item.representedObject = section.rawValue
         }
+        menu.addItem(.separator())
+        let awake = menu.addItem(withTitle: "Sürekli açık (Mac uyumasın)", action: #selector(toggleKeepAwake),
+                                 keyEquivalent: "")
+        awake.target = self
+        awake.state = KeepAwake.shared.isOn ? .on : .off
+        awake.toolTip = "Ekran kararabilir, ekran koruyucu açılabilir; Mac uyumaz, arka plandaki işler sürer."
         menu.addItem(.separator())
         if let update = Updater.shared.available {
             let item = menu.addItem(withTitle: Updater.shared.busy ? "Güncelleniyor…" : "Gözcü \(update.version) sürümüne güncelle",
