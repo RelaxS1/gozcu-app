@@ -441,16 +441,26 @@ public static partial class ChatReader
         // Boyutsuz düğümler (çerçevesi boş: gizli/kırpılmış öğeler) sona bırakılır: gerçek WhatsApp sayfasında yüzlercesi
         // var ve bütçeyi başlığa ulaşmadan bitiriyorlardı.
         var later = new Queue<(AutomationElement Element, int Depth)>();
-        // Kırpılmış (ekran dışı) öğeler en sona: görünür ve boyutsuz düğümlerin bütçesinden yemesin.
-        var clippedQueue = new Queue<(AutomationElement Element, int Depth)>();
+        // Kırpılmış (ekran dışı) dallar en sona ve küçük ayrı bütçeyle: içleri görünür/boyutsuz kuyruklara hiç karışmaz
+        // (gizli yüzlerce düğümlü bir dal gezinti bütçesini yiyip başlığı yarım bırakıyordu). Kırpılmış başlık yazısı
+        // çoğunlukla doğrudan görünür bir kutunun çocuğudur; içine en çok birkaç kat inilir.
+        var clippedQueue = new Queue<(AutomationElement Element, int Hops)>();
+        const int ClippedExpandLimit = 24, ClippedHops = 3;
+        var clippedExpanded = 0;
         queue.Enqueue((scope, 0));
         var watch = Stopwatch.StartNew();
         var expanded = 0;
         var unsized = 0;
         var clipped = 0;
-        while ((queue.Count > 0 || later.Count > 0 || clippedQueue.Count > 0) && expanded < maxExpand && watch.ElapsedMilliseconds < maxMilliseconds)
+        while ((queue.Count > 0 || later.Count > 0 || clippedQueue.Count > 0 && clippedExpanded < ClippedExpandLimit)
+               && expanded < maxExpand && watch.ElapsedMilliseconds < maxMilliseconds)
         {
-            var (node, depth) = queue.Count > 0 ? queue.Dequeue() : later.Count > 0 ? later.Dequeue() : clippedQueue.Dequeue();
+            AutomationElement node;
+            int depth;
+            var hops = 0;   // > 0: kırpılmış dalın içi
+            if (queue.Count > 0) (node, depth) = queue.Dequeue();
+            else if (later.Count > 0) (node, depth) = later.Dequeue();
+            else { (node, hops) = clippedQueue.Dequeue(); depth = 0; clippedExpanded++; }
             AutomationElementCollection children;
             try { using (WalkCache.Activate()) children = node.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition); }
             catch { continue; }
@@ -473,11 +483,10 @@ public static partial class ChatReader
                 var sized = !frame.IsEmpty && frame.Width > 0 && frame.Height > 0;
                 if (sized && !areas.Any(a => a.IntersectsWith(frame))) continue;
                 if (type == ControlType.Document) continue;
-                if (sized && offscreen)
+                if (hops > 0 || sized && offscreen)
                 {
-                    found.Add(new Node(child, frame, name, type, id, Clipped: true));
-                    clipped++;
-                    if (depth < 64) clippedQueue.Enqueue((child, depth + 1));
+                    if (sized) { found.Add(new Node(child, frame, name, type, id, Clipped: true)); clipped++; }
+                    if (hops < ClippedHops) clippedQueue.Enqueue((child, hops + 1));
                     continue;
                 }
                 if (sized) found.Add(new Node(child, frame, name, type, id));
