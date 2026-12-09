@@ -58,11 +58,12 @@ struct KeepAwakeBadge: View {
     @ObservedObject var awake: KeepAwake
 
     var body: some View {
-        Text(awake.isOn ? "AÇIK" : "KAPALI")
+        Text(awake.isActive ? "AÇIK" : "KAPALI")
             .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(awake.isOn ? Color.white : ToolboxStyle.secondary)
+            .foregroundStyle(awake.isActive ? Color.white : ToolboxStyle.secondary)
             .padding(.horizontal, 9).padding(.vertical, 4)
-            .background(awake.isOn ? Color.green.opacity(0.85) : ToolboxStyle.border, in: Capsule())
-            .accessibilityLabel(awake.isOn ? "Sürekli açık: açık" : "Sürekli açık: kapalı")
+            .background(awake.isActive ? Color.green.opacity(0.85) : ToolboxStyle.border, in: Capsule())
+            .help(awake.isActive ? "Mac uyumuyor: \(awake.reason)" : "Mac boşta kalınca uyur")
+            .accessibilityLabel(awake.isActive ? "Sürekli açık: açık" : "Sürekli açık: kapalı")
     }
 }

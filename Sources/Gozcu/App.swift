@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let permissions = GozcuPermissions()
     private lazy var access = AccessController()
     private var startupGate: StartupGate?
+    private var awakeObservers: [NSObjectProtocol] = []
     private(set) lazy var productivity = Productivity(permissions: permissions)
     private(set) lazy var hub = ToolHub(store: store, productivity: productivity, access: access,
                                       permissions: permissions)
@@ -38,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func startTools() {
         KeepAwake.shared.restore()
+        watchAwakeApps()
         connectTools()
         installMainMenu()
         hub.start()
@@ -57,6 +59,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if !pendingVideos.isEmpty {
             hub.openVideos(pendingVideos)
             pendingVideos.removeAll()
+        }
+    }
+
+    /// Sürekli açık listesindeki uygulamalar açılıp kapandıkça uyku engelini güncelle.
+    private func watchAwakeApps() {
+        let workspace = NSWorkspace.shared
+        let update = {
+            KeepAwake.shared.updateRunning(Set(workspace.runningApplications.compactMap(\.bundleIdentifier)))
+        }
+        update()
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            awakeObservers.append(workspace.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { update() }
+            })
         }
     }
 

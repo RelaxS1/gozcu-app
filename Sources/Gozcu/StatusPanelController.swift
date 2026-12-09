@@ -44,7 +44,7 @@ final class StatusPanelController: NSObject {
         }
         updateBadge(store.newCount)
         // Sürekli açık sayfadan/menüden değişince ipucu güncellensin (@Published değişmeden önce yayar → sonraki tur).
-        awakeWatch = KeepAwake.shared.$isOn.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+        awakeWatch = KeepAwake.shared.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self else { return }
             self.updateBadge(self.store.newCount)
         }
@@ -123,7 +123,8 @@ final class StatusPanelController: NSObject {
         let base = n > 0
             ? "Gözcü — \(n) yeni sistem öğesi incelenmeyi bekliyor"
             : "Gözcü — çalışan uygulamalar ve sistem etkisi"
-        button.toolTip = KeepAwake.shared.isOn ? base + "\nSürekli açık: Mac uyumuyor" : base
+        let awake = KeepAwake.shared
+        button.toolTip = awake.isActive ? base + "\nSürekli açık: Mac uyumuyor (\(awake.reason))" : base
     }
 
     @objc private func statusClicked() {
