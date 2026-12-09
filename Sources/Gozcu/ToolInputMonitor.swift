@@ -133,6 +133,7 @@ final class ToolInputMonitor {
     }
 
     private static func logShortcut(_ line: String) {
+        Raporlayici.shared.gunluk("kisayol", line)
         let stamp = ISO8601DateFormatter().string(from: Date())
         let data = Data("\(stamp) \(line)\n".utf8)
         if let handle = try? FileHandle(forWritingTo: shortcutLog) {

@@ -181,6 +181,7 @@ final class Updater: ObservableObject {
     func installFromButton() {
         Task {
             guard let problem = await install() else { return }
+            Raporlayici.shared.gunluk("guncelleme", "güncelleme kurulamadı: \(problem)")
             let alert = NSAlert()
             alert.messageText = "Güncellenemedi"
             alert.informativeText = problem

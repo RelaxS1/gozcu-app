@@ -152,6 +152,7 @@ enum SentenceSelectionFixer {
     // MARK: - Günlük
 
     private static func log(_ line: String) {
+        Raporlayici.shared.gunluk("cumle", line)
         let stamp = ISO8601DateFormatter().string(from: Date())
         let data = Data("\(stamp) \(line)\n".utf8)
         if let handle = try? FileHandle(forWritingTo: logURL) {

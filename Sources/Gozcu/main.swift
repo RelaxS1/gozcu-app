@@ -10,6 +10,19 @@ if arguments.contains("--akis-sinamasi") {
     FlowTest.run()
 }
 
+if arguments.contains("--rapor-sinama") {
+    RaporSinamasi.run()
+}
+
+if let i = arguments.firstIndex(of: "--rapor-dene"), i + 1 < arguments.count {
+    // Verilen adrese tek bir `tani` raporu (sürüm sonu "-sinama") gönderir, komut kayıtlarını bir kez okur.
+    let reporter = Raporlayici(adres: RaporKurallari.adres(ortam: ["GOZCU_RAPOR_ADRESI": arguments[i + 1]]))
+    let (code, id) = reporter.denemeGonder()
+    print("rapor: HTTP \(code.map(String.init) ?? "yok (ağ hatası)") · id \(id) · kurulum \(reporter.kurulum())")
+    for line in reporter.denemeKomutlar() { print(line) }
+    exit(code.map { (200..<300).contains($0) } == true ? 0 : 1)
+}
+
 if let i = arguments.firstIndex(of: "--liste-onizleme"), i + 1 < arguments.count {
     MainActor.assumeIsolated {
         _ = NSApplication.shared

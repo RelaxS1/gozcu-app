@@ -14,6 +14,8 @@ swift run GozcuTests --canli 2>&1 | grep -vE '^\[|^Building|^Build '
 
 echo "== 3/4 arayüz akışı (gerçek süreçler) =="
 "$(swift build --show-bin-path)/Gozcu" --akis-sinamasi | grep -E '✗|GEÇTİ|KALDI|^•'
+echo "-- hata raporları (yerel sahte sunucu; gerçek sunucuya yazmaz) --"
+GOZCU_RAPOR_ADRESI=kapali "$(swift build --show-bin-path)/Gozcu" --rapor-sinama
 echo "-- müşteri kartı yeri (gerçek panel, görünmez) --"
 "$(swift build --show-bin-path)/Gozcu" --kart-yeri-sinama
 

@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         notifications.addObserver(self, selector: #selector(showFromOutside),
                                   name: Self.reopenNotification, object: nil)
+        Raporlayici.shared.baslat { [weak self] in self?.reportSummary() ?? [:] }
 
         let gate = StartupGate(permissions: permissions, updater: .shared) { [weak self] in
             self?.startupGate = nil
@@ -73,6 +74,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return NSRunningApplication.runningApplications(withBundleIdentifier: id).contains {
             $0.processIdentifier != getpid() && $0.executableURL?.lastPathComponent == "Gozcu"
         }
+    }
+
+    /// Rapor için araç/ayar özeti (kişisel veri yok: e-posta, numara, ad yazılmaz).
+    private func reportSummary() -> [String: String] {
+        var summary: [String: String] = [
+            "erisilebilirlik": "\(AXIsProcessTrusted())",
+            "acilistaBaslat": "\(store.launchAtLogin)",
+            "surekliAcik": "\(KeepAwake.shared.isOn)",
+            "noktalama": "\(UserDefaults.standard.object(forKey: "noktalamaDuzelticiAcik") as? Bool ?? true)",
+            "araclarHazir": "\(statusPanel != nil)",
+        ]
+        guard statusPanel != nil else { return summary }   // araçlar başlamadan hub oluşturulmasın
+        let payda = hub.payda
+        summary["paydaGiris"] = "\(payda.signedInEmail != nil)"
+        summary["paydaHazir"] = "\(payda.isReady)"
+        summary["paydaOrtam"] = payda.settings.environment.rawValue
+        summary["paydaKart"] = "\(payda.settings.showCustomerCard)"
+        summary["paydaListeIsaretleri"] = "\(payda.settings.listBadgesEnabled)"
+        summary["paydaHesapEslemesi"] = "\(payda.settings.mappings.count)"
+        summary["hazirYanitlar"] = "\(hub.replies.library.expansionEnabled)"
+        return summary
     }
 
     private func connectTools() {

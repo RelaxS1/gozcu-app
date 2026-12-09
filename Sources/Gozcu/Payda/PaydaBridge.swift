@@ -95,6 +95,7 @@ final class PaydaBridge: ObservableObject {
     nonisolated static let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Gozcu-payda.log")
 
     nonisolated static func log(_ line: String) {
+        Raporlayici.shared.gunluk("payda", line)
         let data = Data("\(ISO8601DateFormatter().string(from: Date())) \(line)\n".utf8)
         if let handle = try? FileHandle(forWritingTo: logURL) {
             handle.seekToEndOfFile(); handle.write(data); try? handle.close()
@@ -233,7 +234,7 @@ final class PaydaBridge: ObservableObject {
         let revision = chatRevision
         let pid = app.processIdentifier
         chatReadQueue.async { [weak self] in
-            let result = ChatIdentityReader.read(app)
+            let (result, note) = ChatIdentityReader.readWithNote(app)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.chatReadInFlight = false
@@ -242,10 +243,19 @@ final class PaydaBridge: ObservableObject {
                 guard self.timer != nil else { return }
                 if self.chatRevision == revision, self.frontChatApp?.processIdentifier == pid {
                     self.applyChatRead(result)
+                    self.reportRead(result, note: note, app: app)
                 }
                 if pending { self.pollChat() }
             }
         }
+    }
+
+    /// Okuma sonucu rapor kara kutusuna; uzun süre okunamazsa raporlayıcı `eksik` gönderir (numara maskeli, ad yalnız var/yok).
+    private func reportRead(_ result: ChatIdentity?, note: ChatIdentityReader.ReadNote, app: NSRunningApplication) {
+        let event = PaydaOkumaOlayi(uygulama: app.localizedName ?? app.bundleIdentifier ?? "?", hesap: result?.accountKey ?? "",
+                                    numaraMaskeli: result?.phone.map { Self.mask($0) }, adVar: result?.chatName != nil,
+                                    sohbetAcik: note.chatOpen, belirsiz: note.ambiguous, ms: note.milliseconds)
+        Raporlayici.shared.paydaOkuma(event, iz: note.trace)
     }
 
     private func applyChatRead(_ result: ChatIdentity?) {

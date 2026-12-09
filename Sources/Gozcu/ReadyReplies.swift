@@ -281,6 +281,7 @@ final class ReadyReplies: ObservableObject {
     }
 
     private static func log(_ line: String) {
+        Raporlayici.shared.gunluk("yanitlar", line)
         let stamp = ISO8601DateFormatter().string(from: Date())
         let data = Data("\(stamp) \(line)\n".utf8)
         if let handle = try? FileHandle(forWritingTo: logURL) {

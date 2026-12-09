@@ -26,6 +26,7 @@ struct GeneralToolPage: View {
     @ObservedObject var store: Store
     @ObservedObject private var updater = Updater.shared
     @State private var updateStatus = ""
+    @AppStorage(Raporlayici.ayarAnahtari) private var reportsEnabled = true
 
     var body: some View {
         Form {
@@ -43,6 +44,9 @@ struct GeneralToolPage: View {
                     }
                 }
                 if !updateStatus.isEmpty { Text(updateStatus).foregroundStyle(.secondary) }
+            }
+            Section {
+                Toggle("Hata raporlarını otomatik gönder (numara ve mesaj gönderilmez)", isOn: $reportsEnabled)
             }
         }
         .formStyle(.grouped)

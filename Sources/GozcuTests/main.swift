@@ -966,6 +966,126 @@ do {
     defaults.removePersistentDomain(forName: suite)
 }
 
+section("Raporlar: maskeleme, imza, sınırlar, kuyruk (Windows ile aynı kurallar)")
+do {
+    for (girdi, beklenen) in [
+        ("başlık +41 79 845 79 55 okundu", "başlık …55 okundu"),
+        ("numara +41798457955", "numara …55"),
+        ("(0532) 123-45-67 aradı", "…67 aradı"),
+        ("kişi 0090 505 991 58 41", "kişi …41"),
+        ("liste …53 · 25 ms · 12345", "liste …53 · 25 ms · 12345"),
+        ("hesap Mia: 3 sayfa", "hesap Mia: 3 sayfa"),
+        ("2026-12-09 10:42:01 Gözcü başladı 3.4.0", "2026-12-09 10:42:01 Gözcü başladı 3.4.0"),
+        ("07:38:32 · 575 ms · numara +41 79 845 79 53", "07:38:32 · 575 ms · numara …53"),
+        ("2026-12-09T07:38:32Z sohbet: numara +41 79 845 79 53", "2026-12-09T07:38:32Z sohbet: numara …53"),
+        ("giriş ali.veli+x@ornek.com.tr tamam", "giriş e-posta tamam"),
+        ("12   34   56 · 3 ayraç ayırır", "12   34   56 · 3 ayraç ayırır"),
+    ] {
+        check(RaporKurallari.maskele(girdi) == beklenen, "maskele: \(girdi) → \(RaporKurallari.maskele(girdi))")
+    }
+    for (satir, hata) in [
+        ("başlık okunamadı: COMException", true), ("ayarlar yazılamadı: IOException", true),
+        ("erişim: indirme hatası: zaman aşımı", true), ("erişim tt: başarısız — bağlantı yok", true),
+        ("erişim: tt yetmedi — 2/5", true), ("beklenmeyen hata: System.NullReferenceException", true),
+        ("noktalama: kayıtlı kısayol kullanılamıyor (Ctrl+V)", true), ("proje yüklenemedi: zaman aşımı", true),
+        ("  Erişilebilirlik izni yok — işlem yapılmadı", true),
+        ("Gözcü başladı 3.4.0", false), ("Payda girişi yapıldı", false), ("hatırlatma bildirildi", false),
+        ("rapor: kuyruk 0", false), ("ses üretildi (1200 bayt, 40 karakter)", false), ("proje yüklendi: 3 hesap", false),
+        ("pano: ⌘C sonrası pano değişmedi (seçim yok ya da uygulama kopyalamadı)", true),
+    ] {
+        check(RaporKurallari.hataMi(satir) == hata, "hata satırı: \(satir) → \(hata)")
+    }
+    let a = RaporKurallari.imza(alan: "erişim", ileti: #"C:\Users\ali\AppData\x.dll kopyalanamadı (hata 5)"#)
+    let b = RaporKurallari.imza(alan: "erişim", ileti: #"C:\Users\veli\AppData\y.dll kopyalanamadı (hata 32)"#)
+    check(a == b && a == "erişim/<yol> kopyalanamadı (hata #)", "imza rakam ve yolları soyutlar: \(a)")
+    check(RaporKurallari.imza(alan: "x", ileti: "/Users/sami/Library/Logs/a.log yazılamadı") == "x/<yol> yazılamadı", "imza Mac yolu")
+    check(RaporKurallari.imza(alan: "x", ileti: String(repeating: "a", count: 500)).count <= RaporKurallari.imzaSiniri, "imza ≤ 200")
+    check(RaporKurallari.ayir("erişim: indirme hatası: x") == ("erişim", "indirme hatası: x"), "satır alana ayrılır")
+    check(RaporKurallari.ayir("beklenmeyen bir şey oldu").alan == "beklenmeyen", "iki noktasız satırda ilk sözcük alan")
+
+    let id = RaporKurallari.kimlik(kurulum: "3f2a9c1e-77aa-4b1c", ms: 1_796_803_339_825, rastgele: "ab12")
+    check(id == "3f2a9c1e-1796803339825-ab12" && RaporKurallari.kimlikGecerli(id), "kimlik biçimi: \(id)")
+    check(!RaporKurallari.kimlikGecerli("a/b") && !RaporKurallari.kimlikGecerli(String(repeating: "a", count: 41)), "geçersiz kimlik")
+    check(RaporKurallari.izKirp(String(repeating: "x", count: 100_000)).count == RaporKurallari.izSiniri
+          && RaporKurallari.izKirp("a" + String(repeating: "x", count: 100_000)).hasPrefix("…x"), "iz sondan kırpılır")
+    check(RaporKurallari.ozetKirp(String(repeating: "y", count: 900) + "\nz").count == 500
+          && !RaporKurallari.ozetKirp("a\nb").contains("\n"), "özet tek satır, ≤ 500")
+
+    check(RaporKurallari.kuyrukKarari(durum: 200) == .gonderildi && RaporKurallari.kuyrukKarari(durum: 204).silinsin,
+          "2xx gönderildi")
+    check([400, 401, 403].allSatisfy { RaporKurallari.kuyrukKarari(durum: $0) == .reddedildi }, "400/401/403 atılır")
+    check([nil, 500, 503, 429, 404].allSatisfy { RaporKurallari.kuyrukKarari(durum: $0) == .kalsin }, "ağ hatası/5xx kalır")
+    let dosyalar = (0..<55).map { String(format: "%013d~x.json", 1_000 + $0) }
+    let fazla = RaporKurallari.fazlalar(dosyalar.shuffled())
+    check(fazla.count == 5 && fazla == Array(dosyalar.prefix(5)), "kuyruk 50'yi aşınca en eskiler silinir")
+
+    check(RaporKurallari.adres(ortam: ["GOZCU_RAPOR_ADRESI": "kapali"]) == nil, "adres: kapali → kapalı")
+    check(RaporKurallari.adres(ortam: ["GOZCU_RAPOR_ADRESI": "http://127.0.0.1:9/"]) == "http://127.0.0.1:9", "adres: değer yerine geçer")
+    check(RaporKurallari.adres(ortam: ["GITHUB_ACTIONS": "true"]) == nil, "adres: CI'da kapalı")
+    check(RaporKurallari.adres(ortam: ["GITHUB_ACTIONS": "true", "GOZCU_RAPOR_ADRESI": "http://x"]) == "http://x", "adres: CI'da açık adres")
+    check(RaporKurallari.adres(ortam: [:]) == RaporKurallari.varsayilanAdres, "adres: varsayılan")
+
+    var takvim = Calendar(identifier: .gregorian)
+    takvim.timeZone = TimeZone(identifier: "Europe/Istanbul")!
+    let t0 = takvim.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 10))!
+    var s = RaporSiniri()
+    check(s.karar(.hata, imza: "a", simdi: t0, takvim: takvim) == (true, 1), "ilk hata gönderilir")
+    check(s.karar(.hata, imza: "a", simdi: t0.addingTimeInterval(60), takvim: takvim).gonder == false, "aynı hata 6 sa içinde bastırılır")
+    _ = s.karar(.hata, imza: "a", simdi: t0.addingTimeInterval(120), takvim: takvim)
+    check(s.karar(.hata, imza: "b", simdi: t0.addingTimeInterval(130), takvim: takvim).gonder, "başka imza gönderilir")
+    check(s.karar(.hata, imza: "a", simdi: t0.addingTimeInterval(6 * 3600 + 1), takvim: takvim) == (true, 3),
+          "6 sa sonra gönderilir, arada görülenler sayılır (3)")
+    check(s.karar(.eksik, imza: "e", simdi: t0, takvim: takvim).gonder
+          && !s.karar(.eksik, imza: "e", simdi: t0.addingTimeInterval(1800), takvim: takvim).gonder
+          && s.karar(.eksik, imza: "e", simdi: t0.addingTimeInterval(3601), takvim: takvim).gonder, "eksik: saatte 1")
+    var c = RaporSiniri()
+    let cokme = (0..<12).map { c.karar(.cokme, imza: "c\($0)", simdi: t0.addingTimeInterval(Double($0)), takvim: takvim).gonder }
+    check(cokme.filter { $0 }.count == 10, "çökme: günde en çok 10")
+    var t = RaporSiniri()
+    let toplam = (0..<70).map { t.karar(.hata, imza: "h\($0)", simdi: t0.addingTimeInterval(Double($0)), takvim: takvim).gonder }
+    check(toplam.filter { $0 }.count == 60, "toplam: günde en çok 60")
+    check(t.karar(.nabiz, imza: "nabiz", simdi: t0.addingTimeInterval(100), takvim: takvim).gonder == false, "toplam sınır nabzı da kapsar")
+    check(t.karar(.nabiz, imza: "nabiz", simdi: t0.addingTimeInterval(86_400), takvim: takvim).gonder, "yeni günde sınır sıfırlanır")
+    check(t.sayaclariAl()["hata|h0"] == 1 && t.sayaclariAl().isEmpty, "nabız sayaçları alınınca sıfırlanır")
+    let kodlu = try! JSONDecoder().decode(RaporSiniri.self, from: try! JSONEncoder().encode(s))
+    check(kodlu == s, "sınır durumu diske yazılıp okunur")
+
+    var iz = PaydaOkumaIzleyici()
+    func olay(_ numara: String? = nil, ad: Bool = false, acik: Bool = true, belirsiz: Bool = false) -> PaydaOkumaOlayi {
+        PaydaOkumaOlayi(uygulama: "Ferdium", hesap: "Mia", numaraMaskeli: numara, adVar: ad, sohbetAcik: acik, belirsiz: belirsiz, ms: 30)
+    }
+    check(iz.isle(olay("…53"), simdi: t0).durumSatiri == "payda okuma: Ferdium·Mia numara …53 (30 ms)", "okuma durum satırı")
+    check(iz.isle(olay("…53"), simdi: t0.addingTimeInterval(1.5)).durumSatiri == nil, "aynı durum tekrar yazılmaz")
+    var eksikler: [String] = []
+    for i in 0...25 { if let e = iz.isle(olay(), simdi: t0.addingTimeInterval(3 + Double(i) * 1.5)).eksik { eksikler.append(e.imza) } }
+    check(eksikler == ["payda-okuma/baslik-yok"], "30 sn okunamayan açık sohbet → tek eksik: \(eksikler)")
+    var iz2 = PaydaOkumaIzleyici()
+    var kopuk: [String] = []
+    for i in 0...25 { if let e = iz2.isle(olay(), simdi: t0.addingTimeInterval(Double(i) * 8)).eksik { kopuk.append(e.imza) } }
+    check(kopuk.isEmpty, "okumalar arası kopukluk sayacı sıfırlar (uygulama arkadaydı)")
+    var iz3 = PaydaOkumaIzleyici()
+    var kapali: [String] = []
+    for i in 0...25 { if let e = iz3.isle(olay(acik: false), simdi: t0.addingTimeInterval(Double(i) * 1.5)).eksik { kapali.append(e.imza) } }
+    check(kapali.isEmpty, "sohbet açık değilken (liste ekranı) eksik sayılmaz")
+    var iz4 = PaydaOkumaIzleyici()
+    var belirsiz: [String] = []
+    for i in 0...8 { if let e = iz4.isle(olay(belirsiz: true), simdi: t0.addingTimeInterval(Double(i) * 1.5)).eksik { belirsiz.append(e.imza) } }
+    check(belirsiz == ["payda-okuma/hesap-belirsiz"], "Ferdium'da 10 sn belirsiz hesap → eksik: \(belirsiz)")
+    let ist = iz.istatistikAl()
+    check(ist["okunan"] == 2 && ist["okunamayan"] == 26 && ist["ortalamaMs"] == 30, "okuma istatistiği: \(ist)")
+
+    let ips = """
+    {"app_name":"Gozcu","app_version":"3.4.0","bug_type":"309"}
+    {"exception":{"type":"EXC_BAD_ACCESS","signal":"SIGSEGV"},"faultingThread":1,"usedImages":[{"name":"Gozcu"},{"name":"libsystem_kernel.dylib"}],"threads":[{"frames":[]},{"frames":[{"imageIndex":1,"symbol":"__pthread_kill"},{"imageIndex":0,"symbol":"ChatIdentityReader.read(_:)"}]}],"crashInfo":{"message":"Fatal error: +41 79 845 79 55"}}
+    """
+    let ozet = CokmeOzeti.ozetle(ips)
+    check(ozet?.ozet.contains("EXC_BAD_ACCESS") == true && ozet?.ozet.contains("Gozcu ChatIdentityReader.read(_:)") == true,
+          "çökme özeti: istisna + ilk Gözcü çerçevesi: \(ozet?.ozet ?? "-")")
+    check(ozet?.ayrinti.contains("…55") == true && ozet?.ayrinti.contains("845 79") == false, "çökme ayrıntısı maskeli")
+    check(ozet?.imza.hasPrefix("cokme/") == true, "çökme imzası")
+    check(CokmeOzeti.ozetle("bozuk") == nil, "bozuk .ips özetlenmez")
+}
+
 try? FileManager.default.removeItem(at: tmpRoot)
 print("\n\(failed == 0 ? "GEÇTİ" : "KALDI"): \(passed) kontrol geçti, \(failed) başarısız")
 exit(failed == 0 ? 0 : 1)

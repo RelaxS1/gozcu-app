@@ -60,18 +60,60 @@ enum ChatIdentityReader {
         return (root, window)
     }
 
-    static func read(_ app: NSRunningApplication) -> ChatIdentity? {
-        guard let bundleID = app.bundleIdentifier, let (root, window) = focusedWindow(for: app) else { return nil }
+    static func read(_ app: NSRunningApplication) -> ChatIdentity? { readWithNote(app).identity }
+
+    /// Okumanın tanı notu (rapor için; kişisel veri yok): sohbet açık mı, açık hesap belirsiz mi, nasıl bulundu.
+    struct ReadNote: Sendable {
+        var chatOpen = false
+        var ambiguous = false
+        var trace = ""
+        var milliseconds = 0
+    }
+
+    static func readWithNote(_ app: NSRunningApplication) -> (identity: ChatIdentity?, note: ReadNote) {
+        let start = ContinuousClock.now
+        var note = ReadNote()
+        guard let bundleID = app.bundleIdentifier, let (root, window) = focusedWindow(for: app) else {
+            note.trace = "pencere yok"
+            return (nil, note)
+        }
         let title = string(window, kAXTitleAttribute) ?? ""
-        let header = self.frame(window).map { self.header(in: window, root: root, windowFrame: $0) }
-        return ChatIdentity(bundleID: bundleID, appName: app.localizedName ?? bundleID, windowTitle: title,
-                            phone: header?.phone, chatName: header?.phone == nil ? header?.name : nil)
+        var header: HeaderRead?
+        if let windowFrame = self.frame(window) {
+            let read = self.header(in: window, root: root, windowFrame: windowFrame)
+            header = read
+            // Sohbet açık: odak sağ bölmenin alt yarısındaki yazı kutusunda (WhatsApp'ta mesaj kutusu).
+            var focusPart = "odak yok"
+            if let focused = element(root, kAXFocusedUIElementAttribute) {
+                let role = string(focused, kAXRoleAttribute) ?? "?"
+                focusPart = "odak \(role)"
+                if role == "AXTextArea", let f = frame(focused),
+                   f.midX > windowFrame.minX + windowFrame.width * 0.32, f.midY > windowFrame.midY {
+                    note.chatOpen = true
+                    focusPart += " (yazı kutusu)"
+                }
+            }
+            note.ambiguous = bundleID == "org.ferdium.ferdium-app" && read.how == "yok" && read.phoneCount > 1
+            note.trace = "görünüm \(read.how) · şeritte \(read.phoneCount) numara · ad \(read.name == nil ? "yok" : "var") · "
+                + "\(read.visited) öğe · \(focusPart)"
+        } else {
+            note.trace = "pencere çerçevesi yok"
+        }
+        let elapsed = ContinuousClock.now - start
+        note.milliseconds = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+        note.trace += " · \(note.milliseconds) ms"
+        return (ChatIdentity(bundleID: bundleID, appName: app.localizedName ?? bundleID, windowTitle: title,
+                             phone: header?.phone, chatName: header?.phone == nil ? header?.name : nil), note)
     }
 
     /// Ferdium gibi çok hesaplı Electron uygulamalarında GİZLİ hesapların sohbet görünümleri de aynı konumda,
     /// erişilebilirlik ağacında durur (ölçüldü: başlık noktasında 3-4 numara üst üste). Açık hesap, klavye
     /// odağının (sohbet yazı kutusu) bulunduğu büyük web görünümüdür; arama yalnız onun içinde yapılır.
     static func activeWebArea(_ root: AXUIElement, windowFrame: CGRect) -> AXUIElement? {
+        activeWebAreaWithSource(root, windowFrame: windowFrame)?.area
+    }
+
+    static func activeWebAreaWithSource(_ root: AXUIElement, windowFrame: CGRect) -> (area: AXUIElement, how: String)? {
         func bigWebArea(from start: AXUIElement) -> AXUIElement? {
             var node = start
             for _ in 0..<80 {
@@ -84,13 +126,13 @@ enum ChatIdentityReader {
             return nil
         }
         // 1) Klavye odağı (sohbet yazı kutusu) açık hesabın görünümündedir.
-        if let focused = element(root, kAXFocusedUIElementAttribute), let web = bigWebArea(from: focused) { return web }
+        if let focused = element(root, kAXFocusedUIElementAttribute), let web = bigWebArea(from: focused) { return (web, "odak") }
         // 2) Odak başka yerdeyse: sohbet bölmesinde EKRANDA GÖRÜNEN öğeyi sor (isabet testi gizli görünümlere değmez).
         for (fx, fy) in [(0.66, 0.5), (0.66, 0.3), (0.5, 0.75)] {
             var hit: AXUIElement?
             let point = CGPoint(x: windowFrame.minX + windowFrame.width * fx, y: windowFrame.minY + windowFrame.height * fy)
             if AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit) == .success, let hit,
-               let web = bigWebArea(from: hit) { return web }
+               let web = bigWebArea(from: hit) { return (web, "isabet") }
         }
         return nil
     }
@@ -98,10 +140,20 @@ enum ChatIdentityReader {
     /// Sağ bölmenin üst şeridi (pencerenin sol %32'si sohbet listesi sayılır, üstten 150 pt).
     /// Numara bulunursa numara; bulunamazsa "Ad, durum" biçimli başlık düğmesinden kişi adı.
     /// Etkin web görünümü bulunamazsa ve şeritte birden çok FARKLI numara varsa hiçbirini almaz (yanlış kişi yerine boş).
-    private static func header(in window: AXUIElement, root: AXUIElement, windowFrame: CGRect) -> (phone: String?, name: String?) {
+    struct HeaderRead {
+        var phone: String?
+        var name: String?
+        var how: String
+        var phoneCount: Int
+        var visited: Int
+    }
+
+    private static func header(in window: AXUIElement, root: AXUIElement, windowFrame: CGRect) -> HeaderRead {
         let band = CGRect(x: windowFrame.minX + windowFrame.width * 0.32, y: windowFrame.minY,
                           width: windowFrame.width * 0.68, height: 150)
-        let active = activeWebArea(root, windowFrame: windowFrame)
+        let found = activeWebAreaWithSource(root, windowFrame: windowFrame)
+        let active = found?.area
+        let how = found?.how ?? "yok"
         var queue: [(AXUIElement, Int)] = [(active ?? window, 0)]
         var name: String?
         var phones: [String] = []
@@ -116,7 +168,7 @@ enum ChatIdentityReader {
                     for text in strings(node, keys: [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute]) {
                         let subject = ChatHeader.subject(text)
                         if let phone = PaydaPhone.detect(in: subject) {
-                            if active != nil { return (phone, nil) }
+                            if active != nil { return HeaderRead(phone: phone, name: nil, how: how, phoneCount: 1, visited: visited) }
                             if !phones.contains(phone) { phones.append(phone) }
                         } else if name == nil, text.contains(","), !subject.isEmpty, subject.count <= 60,
                                   string(node, kAXRoleAttribute) == kAXButtonRole {
@@ -127,7 +179,9 @@ enum ChatIdentityReader {
             }
             if depth < 45 { queue.append(contentsOf: array(node, kAXChildrenAttribute).map { ($0, depth + 1) }) }
         }
-        return phones.count == 1 ? (phones[0], nil) : (nil, phones.isEmpty ? name : nil)
+        return phones.count == 1
+            ? HeaderRead(phone: phones[0], name: nil, how: how, phoneCount: 1, visited: visited)
+            : HeaderRead(phone: nil, name: phones.isEmpty ? name : nil, how: how, phoneCount: phones.count, visited: visited)
     }
 
     /// Sohbet listesinin ekranda görünen satırları (yalnız açık hesabın listesi): numara, satır çerçevesi
