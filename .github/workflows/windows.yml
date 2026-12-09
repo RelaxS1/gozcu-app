@@ -13,6 +13,10 @@ on:
         description: Yayımlanan Windows paketini terminal komutuyla sına
         type: boolean
         default: false
+      rapor_gercek:
+        description: Hata raporlayıcıyı GERÇEK rapor sunucusuna tek deneme raporuyla sına (sürüm sonu -sinama)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -84,6 +88,14 @@ jobs:
           $kanit = Join-Path $PWD 'kanit'
           $p = Start-Process -FilePath out\Gozcu.exe -ArgumentList '--self-test', "`"$kanit`"" -Wait -PassThru
           Get-Content -Encoding utf8 (Join-Path $kanit 'sinama.txt')
+          exit $p.ExitCode
+
+      - name: Hata raporu gerçek sunucuya (yalnız istenince)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.rapor_gercek }}
+        run: |
+          $sonuc = Join-Path $env:RUNNER_TEMP 'rapor-dene.txt'
+          $p = Start-Process -FilePath out\Gozcu.exe -ArgumentList '--rapor-dene', 'https://gozcu-raporlar-default-rtdb.europe-west1.firebasedatabase.app', "`"$sonuc`"" -Wait -PassThru
+          Get-Content -Encoding utf8 $sonuc
           exit $p.ExitCode
 
       - name: Kurulum paketi (Inno Setup)

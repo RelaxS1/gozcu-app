@@ -44,11 +44,11 @@ public static partial class SelfTest
             try
             {
                 File.WriteAllText(Path.Combine(directory, "sinama.txt"), string.Join(Environment.NewLine, report.Lines)
-                    + Environment.NewLine + "WINDOWS SINAMASI: ZAMAN AŞIMI (330 sn)" + Environment.NewLine, new UTF8Encoding(true));
+                    + Environment.NewLine + "WINDOWS SINAMASI: ZAMAN AŞIMI (360 sn)" + Environment.NewLine, new UTF8Encoding(true));
             }
             catch { }
             Environment.Exit(2);
-        }, null, TimeSpan.FromSeconds(330), Timeout.InfiniteTimeSpan);
+        }, null, TimeSpan.FromSeconds(360), Timeout.InfiniteTimeSpan);
         var app = Program.CreateApplication();
         app.Startup += async (_, _) =>
         {
@@ -180,6 +180,7 @@ public static partial class SelfTest
 
         // 8) Ferdium'da 5 WhatsApp hesabı (sahibin kurulumu): Electron ile birebir yapı kopyası
         await FerdiumTest(r, dir);
+        await RaporTest(r, dir);
     }
 
     /// <summary>

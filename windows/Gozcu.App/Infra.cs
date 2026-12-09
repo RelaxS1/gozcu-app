@@ -41,6 +41,8 @@ public static class Log
             }
         }
         catch { /* günlük yazılamazsa uygulama durmasın */ }
+        // Hata raporlayıcının kara kutusu ve hata satırı tanıması (kapalıysa hemen döner).
+        try { Raporlayici.Gozle(line); } catch { }
     }
 }
 
@@ -66,6 +68,8 @@ public sealed class AppSettings
     /// <summary>Müşteri kartının yeri (sürükleyip bırakınca kaydedilir; yoksa sağ üst köşe).</summary>
     public CardPlacement? CardPlacement { get; set; }
     public bool FirstRunDone { get; set; }
+    /// <summary>Hata raporlarını (numara/mesaj olmadan) geliştiriciye otomatik gönder (raporlar/PROTOKOL.md).</summary>
+    public bool SendReports { get; set; } = true;
     /// <summary>Bildirimi gösterilmiş hatırlatmalar (her biri bir kez).</summary>
     public List<string> NotifiedReminders { get; set; } = [];
     /// <summary>Balonu gösterilmiş yeni sürüm (her sürüm bir kez uyarılır).</summary>

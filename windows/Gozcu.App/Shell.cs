@@ -66,7 +66,17 @@ public sealed class Shell : IDisposable, IShellHost
         ui = app.Dispatcher;
         Updater = updater;
         Settings = AppSettings.Load();
+        Raporlayici.Ayar = Settings;
         Service = new PaydaService(Settings, ui, new DpapiSessionStore());
+        Raporlayici.KabukBilgisi = () => new System.Text.Json.Nodes.JsonObject
+        {
+            ["paydaHazir"] = Service.IsReady,
+            ["paydaGirisli"] = Service.IsSignedIn,
+            // Pencere ve sözlük arayüz iş parçacığına ait: rapor iş parçacığından oraya sorulur (takılırsa 1 sn'de vazgeçilir).
+            ["gorulenPencereler"] = new System.Text.Json.Nodes.JsonArray(ui.Invoke(() => SeenWindows.Values.Distinct().ToArray(),
+                System.Windows.Threading.DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(1)).Select(v => (System.Text.Json.Nodes.JsonNode?)v).ToArray()),
+            ["kartGorunur"] = ui.Invoke(() => card.IsVisible, System.Windows.Threading.DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(1)),
+        };
         Replies = new RepliesStore(AppPaths.Replies);
         keyboard = new KeyboardWatcher(ui);
         keyboard.Update(Replies.Library.ActiveReplies);
@@ -304,6 +314,7 @@ public sealed class Shell : IDisposable, IShellHost
                         observedWindow = foreground;
                         unchanged = !refresh && chat?.SameChat(lastRead) == true;
                         lastRead = chat;
+                        Raporlayici.PaydaOkuma(chat, foreground);
                         // Titremesizlik: aynı pencerede numara okunmuşken TEK okumalık boşluk (WhatsApp'ın anlık yeniden çizimi)
                         // kartı "numara okunamadı"ya düşürmez; boşluk art arda 3 okuma (~0,5 sn) sürerse kabul edilir.
                         var known = Volatile.Read(ref delivered);
@@ -447,6 +458,7 @@ public sealed class Shell : IDisposable, IShellHost
         InputHooks.Shared.Stop();
         if (tray is not null) { tray.Visible = false; tray.Dispose(); tray = null; }
         Log.Write("Gözcü kapandı");
+        Raporlayici.Durdur();
     }
 }
 
@@ -458,6 +470,7 @@ public static class Program
         if (args.Length > 0 && args[0] == AccessAdmin.Flag) return AccessAdmin.Run(args);
         if (args.Length > 0 && args[0] == ChildProcessJob.ProofFlag) return ChildProcessJob.ProofChild();
         if (args.Length > 0 && args[0] == "--self-test") return SelfTest.Run(args.Length > 1 ? args[1] : Path.Combine(Path.GetTempPath(), "gozcu-sinama"));
+        if (args.Length > 1 && args[0] == "--rapor-dene") return Raporlayici.Dene(args[1], args.Length > 2 ? args[2] : null);
         using var mutex = new Mutex(true, @"Local\Gozcu.TekKopya", out var first);
         using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Gozcu.Goster");
         if (!first && args.Contains("--wait-for-instance"))
@@ -470,10 +483,17 @@ public static class Program
             if (!args.Contains("--tray")) showSignal.Set();   // ikinci açılış: var olan pencereyi öne getir
             return 0;
         }
+        // Hata raporları açılıştan itibaren (açılış hataları da gelsin); kabuk açılınca canlı ayar nesnesine bağlanır.
+        Raporlayici.Ayar = AppSettings.Load();
+        Raporlayici.Baslat();
         var app = CreateApplication();
-        app.DispatcherUnhandledException += (_, e) => { Log.Write("beklenmeyen hata: " + e.Exception); e.Handled = true; };
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write("beklenmeyen hata (iş parçacığı): " + e.ExceptionObject);
-        TaskScheduler.UnobservedTaskException += (_, e) => { Log.Write("gözlenmeyen görev hatası: " + e.Exception); e.SetObserved(); };
+        app.DispatcherUnhandledException += (_, e) => { Log.Write("beklenmeyen hata: " + e.Exception); Raporlayici.Cokme(e.Exception, olumcul: false); e.Handled = true; };
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            Log.Write("beklenmeyen hata (iş parçacığı): " + e.ExceptionObject);
+            Raporlayici.Cokme(e.ExceptionObject, olumcul: e.IsTerminating);
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) => { Log.Write("gözlenmeyen görev hatası: " + e.Exception); Raporlayici.Cokme(e.Exception, olumcul: false); e.SetObserved(); };
         using var stopListener = new ManualResetEvent(false);
         Shell? shell = null;
         StartupGate? gate = null;

@@ -17,7 +17,9 @@ public sealed partial class MainWindow
             Ui.Check("Windows oturumu açılınca Gözcü’yü başlat", Autostart.IsEnabled, v => { try { Autostart.Set(v); } catch (Exception e) { Log.Write("başlangıç: " + e.Message); } })));
         page.Children.Add(Section("Gizlilik", null,
             Ui.Caption("Gözcü sohbet içeriğini okumaz: yalnız açık sohbetin başlığındaki numarayı ve senin kendi yazdıklarını (bellekte, ipucu için) kullanır. " +
-                       "Payda’ya yalnız sen Kaydet / Hatırlat / Ses üret / İşaretle düğmesine basınca yazar.", wrap: true)));
+                       "Payda’ya yalnız sen Kaydet / Hatırlat / Ses üret / İşaretle düğmesine basınca yazar.", wrap: true),
+            Ui.Check("Hata raporlarını otomatik gönder (numara ve mesaj gönderilmez)", service.Settings.SendReports,
+                v => { service.Settings.SendReports = v; service.Settings.Save(); })));
         var updater = shell.Updater;
         var status = Ui.Caption(updater.Available is { } u ? $"Yeni sürüm hazır: {u.Version}" : "Yeni sürüm çıkınca burada ve saatin yanında uyarı görünür.", wrap: true);
         if (updater.Available is not null) status.Foreground = Ui.Green;

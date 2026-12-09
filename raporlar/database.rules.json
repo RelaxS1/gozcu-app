@@ -1,0 +1,33 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "raporlar": {
+      ".indexOn": ["zaman", "kurulum", "tur"],
+      "$id": {
+        ".write": "!data.exists() && $id.length <= 40",
+        ".validate": "newData.hasChildren(['tur', 'platform', 'surum', 'kurulum', 'zaman', 'ozet'])",
+        "tur": { ".validate": "newData.isString() && newData.val().matches(/^(cokme|hata|eksik|nabiz|tani)$/)" },
+        "platform": { ".validate": "newData.val() === 'windows' || newData.val() === 'mac'" },
+        "surum": { ".validate": "newData.isString() && newData.val().length <= 64" },
+        "kurulum": { ".validate": "newData.isString() && newData.val().length <= 40" },
+        "cihaz": { ".validate": "newData.isString() && newData.val().length <= 64" },
+        "os": { ".validate": "newData.isString() && newData.val().length <= 120" },
+        "zaman": { ".validate": "newData.val() === now" },
+        "olay": { ".validate": "newData.isString() && newData.val().length <= 40" },
+        "imza": { ".validate": "newData.isString() && newData.val().length <= 200" },
+        "ozet": { ".validate": "newData.isString() && newData.val().length <= 500" },
+        "iz": { ".validate": "newData.isString() && newData.val().length <= 100000" },
+        "ek": { ".validate": "newData.isString() && newData.val().length <= 30000" },
+        "sayi": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 1000000" },
+        "istek": { ".validate": "newData.isString() && newData.val().length <= 40" },
+        "$diger": { ".validate": false }
+      }
+    },
+    "komutlar": {
+      "$kurulum": {
+        ".read": "$kurulum.length <= 40"
+      }
+    }
+  }
+}
