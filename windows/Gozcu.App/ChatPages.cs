@@ -441,26 +441,14 @@ public static partial class ChatReader
         // Boyutsuz düğümler (çerçevesi boş: gizli/kırpılmış öğeler) sona bırakılır: gerçek WhatsApp sayfasında yüzlercesi
         // var ve bütçeyi başlığa ulaşmadan bitiriyorlardı.
         var later = new Queue<(AutomationElement Element, int Depth)>();
-        // Kırpılmış (ekran dışı) dallar en sona ve küçük ayrı bütçeyle: içleri görünür/boyutsuz kuyruklara hiç karışmaz
-        // (gizli yüzlerce düğümlü bir dal gezinti bütçesini yiyip başlığı yarım bırakıyordu). Kırpılmış başlık yazısı
-        // çoğunlukla doğrudan görünür bir kutunun çocuğudur; içine en çok birkaç kat inilir.
-        var clippedQueue = new Queue<(AutomationElement Element, int Hops)>();
-        const int ClippedExpandLimit = 24, ClippedHops = 3;
-        var clippedExpanded = 0;
         queue.Enqueue((scope, 0));
         var watch = Stopwatch.StartNew();
         var expanded = 0;
         var unsized = 0;
         var clipped = 0;
-        while ((queue.Count > 0 || later.Count > 0 || clippedQueue.Count > 0 && clippedExpanded < ClippedExpandLimit)
-               && expanded < maxExpand && watch.ElapsedMilliseconds < maxMilliseconds)
+        while ((queue.Count > 0 || later.Count > 0) && expanded < maxExpand && watch.ElapsedMilliseconds < maxMilliseconds)
         {
-            AutomationElement node;
-            int depth;
-            var hops = 0;   // > 0: kırpılmış dalın içi
-            if (queue.Count > 0) (node, depth) = queue.Dequeue();
-            else if (later.Count > 0) (node, depth) = later.Dequeue();
-            else { (node, hops) = clippedQueue.Dequeue(); depth = 0; clippedExpanded++; }
+            var (node, depth) = queue.Count > 0 ? queue.Dequeue() : later.Dequeue();
             AutomationElementCollection children;
             try { using (WalkCache.Activate()) children = node.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition); }
             catch { continue; }
@@ -483,12 +471,9 @@ public static partial class ChatReader
                 var sized = !frame.IsEmpty && frame.Width > 0 && frame.Height > 0;
                 if (sized && !areas.Any(a => a.IntersectsWith(frame))) continue;
                 if (type == ControlType.Document) continue;
-                if (hops > 0 || sized && offscreen)
-                {
-                    if (sized) { found.Add(new Node(child, frame, name, type, id, Clipped: true)); clipped++; }
-                    if (hops < ClippedHops) clippedQueue.Enqueue((child, hops + 1));
-                    continue;
-                }
+                // Kırpılmış öğe yalnız toplanır, içine inilmez: gizli yüzlerce düğümlü dallar gezinti bütçesini yiyordu.
+                // İçine gerekirse (görünür aday yoksa) ClippedInside küçük bütçeyle iner.
+                if (sized && offscreen) { found.Add(new Node(child, frame, name, type, id, Clipped: true)); clipped++; continue; }
                 if (sized) found.Add(new Node(child, frame, name, type, id));
                 else unsized++;
                 if (depth < 64) (sized ? queue : later).Enqueue((child, depth + 1));
@@ -499,6 +484,43 @@ public static partial class ChatReader
         note = $"{expanded} açılım{(unsized > 0 ? $", {unsized} boyutsuz" : "")}{(clipped > 0 ? $", {clipped} ekran dışı" : "")}"
             + $"{(complete && later.Count > 0 ? $" ({later.Count} boyutsuz açılmadı)" : "")}";
         return found;
+    }
+
+    /// <summary>Kırpılmış kutuların içindeki öğeler (yalnız başlıkta görünür aday yoksa): en çok 3 kat, 24 açılım, 120 ms.</summary>
+    static List<Node> ClippedInside(List<Node> boxes, Rect band)
+    {
+        var result = new List<Node>();
+        var queue = new Queue<(AutomationElement Element, int Hops)>(boxes.Select(b => (b.Element, 0)));
+        var watch = Stopwatch.StartNew();
+        var expanded = 0;
+        while (queue.Count > 0 && expanded < 24 && watch.ElapsedMilliseconds < 120)
+        {
+            var (node, hops) = queue.Dequeue();
+            AutomationElementCollection children;
+            try { using (WalkCache.Activate()) children = node.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition); }
+            catch { continue; }
+            expanded++;
+            foreach (AutomationElement child in children)
+            {
+                Rect frame;
+                string name, id;
+                ControlType type;
+                try
+                {
+                    frame = (Rect)child.GetCachedPropertyValue(AutomationElement.BoundingRectangleProperty);
+                    name = child.Cached.Name ?? "";
+                    type = child.Cached.ControlType;
+                    id = child.Cached.AutomationId ?? "";
+                }
+                catch { continue; }
+                if (type == ControlType.Document) continue;
+                var sized = !frame.IsEmpty && frame.Width > 0 && frame.Height > 0;
+                if (sized && !band.IntersectsWith(frame)) continue;
+                if (sized) result.Add(new Node(child, frame, name, type, id, Clipped: true));
+                if (hops + 1 < 3) queue.Enqueue((child, hops + 1));
+            }
+        }
+        return result;
     }
 
     /// <summary>
@@ -576,14 +598,23 @@ public static partial class ChatReader
         string? clippedName = null;
         Node? clippedNameNode = null;
         var clippedNote = "";
-        if (phone is null && firstText is null && commaName is null)
-            foreach (var n in nodes)
+        void ScanClipped(IEnumerable<Node> candidates)
+        {
+            foreach (var n in candidates)
             {
-                if (!n.Clipped || n.Type != ControlType.Text || n.Name.Length == 0 || !Inside(band, n.Frame)) continue;
+                if (n.Type != ControlType.Text || n.Name.Length == 0 || !Inside(band, n.Frame)) continue;
                 var subject = ChatHeader.Subject(n.Name);
-                if (PaydaPhone.Detect(subject) is { } clippedPhone) { phone = clippedPhone; phoneNode = n; clippedNote = " · numara kırpılmış başlık yazısında"; break; }
+                if (PaydaPhone.Detect(subject) is { } clippedPhone) { phone = clippedPhone; phoneNode = n; clippedNote = " · numara kırpılmış başlık yazısında"; return; }
                 if (clippedName is null && LooksLikeName(subject)) { clippedName = subject; clippedNameNode = n; }
             }
+        }
+        if (phone is null && firstText is null && commaName is null)
+        {
+            var clippedInBand = nodes.Where(n => n.Clipped && band.IntersectsWith(n.Frame)).ToList();
+            ScanClipped(clippedInBand);
+            if (phone is null && clippedName is null && clippedInBand.Where(n => n.Type != ControlType.Text).ToList() is { Count: > 0 } boxes)
+                ScanClipped(ClippedInside(boxes, band));
+        }
         if (phone is null && clippedName is not null) clippedNote = " · ad kırpılmış başlık yazısında";
         var trace = $"kapsamlı okuma · bölme {source} · başlık altı {bottomHow} · {nodes.Count} öğe, {walkNote}{(complete ? "" : " (yarım)")} · " +
             $"şeritte {inBand}{(skipped > 0 ? $" ({skipped} gün/düğme yazısı atlandı)" : "")}{clippedNote} · {watch.ElapsedMilliseconds} ms ";
