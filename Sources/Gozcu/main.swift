@@ -31,8 +31,21 @@ if let i = arguments.firstIndex(of: "--arac-kutusu-onizleme"), i + 1 < arguments
         _ = NSApplication.shared
         // İsteğe bağlı: bölüm adı (ör. awake); "--acik" ile Sürekli açık bu önizleme süresince açılır.
         let section = arguments.dropFirst(i + 2).first.flatMap(HubSection.resolve) ?? .home
-        if arguments.contains("--acik") { KeepAwake.shared.set(true, remember: false) }
-        return ToolboxPreview.write(arguments[i + 1], section: section)
+        let sample = arguments.contains("--acik")
+        let apps = [WatchedApp(bundleID: "com.apple.finder", name: "Finder", path: "/System/Library/CoreServices/Finder.app"),
+                    WatchedApp(bundleID: "com.apple.Safari", name: "Safari", path: "/Applications/Safari.app")]
+        if sample {   // örnek: anahtar açık, iki uygulama (biri açık), fare açık; bitince geri alınır
+            KeepAwake.shared.set(true, remember: false)
+            apps.forEach(KeepAwake.shared.addApp)
+            KeepAwake.shared.updateRunning(["com.apple.finder"])
+            KeepAwake.shared.setJiggle(true)
+        }
+        let written = ToolboxPreview.write(arguments[i + 1], section: section)
+        if sample {
+            apps.forEach { KeepAwake.shared.removeApp(bundleID: $0.bundleID) }
+            KeepAwake.shared.setJiggle(false)
+        }
+        return written
     }
     exit(success ? 0 : 1)
 }
