@@ -479,17 +479,32 @@ public static partial class ChatReader
 
     static readonly Regex Leading = new(@"^\+?\d[\d \u00A0().\-]{6,20}\d");
 
-    /// <summary>Metnin BAŞINDAKİ numara ("+41 79 841 79 53 çevrimiçi" → +41798417953).</summary>
+    /// <summary>Simge adları ("default-user", "ic_verified") ya da nokta işaretleri: düğmenin adında numaradan önce gelebilir.</summary>
+    static readonly Regex IconTokens = new(@"^(?:(?:[a-z0-9]+[_\-][a-z0-9_\-]*|[·•]+)\s*)+");
+
+    /// <summary>
+    /// Metnin BAŞINDAKİ numara ("+41 79 841 79 53 çevrimiçi" → +41798417953). Chromium başlık düğmesinin adını içeriğinden
+    /// birleştirir; varsayılan profil simgesinin adı ("default-user") numaranın önüne düşebilir — simge adları atlanır.
+    /// Grup adı (büyük harf / Türkçe harf / tiresiz kelime) atlanmaz: grupta katılımcı numarası okunmasın.
+    /// </summary>
     public static string? LeadingPhone(string text)
     {
-        var m = Leading.Match(text.Trim());
+        var t = new string(text.Where(c => c is not ('\u200E' or '\u200F' or '\u202A' or '\u202B' or '\u202C' or '\u2066' or '\u2067' or '\u2068' or '\u2069')).ToArray()).Trim();
+        var m = Leading.Match(t);
+        if (!m.Success && IconTokens.Match(t) is { Success: true, Length: > 0 } icons) m = Leading.Match(t[icons.Length..].TrimStart());
         return m.Success ? PaydaPhone.Detect(m.Value) : null;
     }
 
     static readonly Regex Status = new(@"\s+(çevrimiçi|son görülme.*|yazıyor.*|ses kaydediyor.*|online|zuletzt.*|schreibt.*|tippt.*|last seen.*|typing.*|recording.*|kişi bilgi.*|grup bilgi.*|click here.*|buraya tıkla.*|hier klicken.*|klicke hier.*|cliquez.*)$", RegexOptions.IgnoreCase);
 
     /// <summary>Başlık düğmesinin adından durum yazısını atar ("Anna Müller son görülme bugün 14:02" → "Anna Müller").</summary>
-    public static string WithoutStatus(string text) => Status.Replace(text.Trim(), "").Trim();
+    public static string WithoutStatus(string text)
+    {
+        var t = text.Trim();
+        // Düğme adının başındaki simge adı ("default-user Anna Müller …") addan sayılmaz.
+        if (IconTokens.Match(t) is { Success: true, Length: > 0 } icons && icons.Length < t.Length) t = t[icons.Length..].TrimStart();
+        return Status.Replace(t, "").Trim();
+    }
 
     static readonly Regex StatusWords = new(@"^(çevrimiçi|online|yazıyor|schreibt|typing|son görülme|zuletzt|last seen|kişi bilgi|grup bilgi|profil|buraya tıkla|click here|hier klicken|klicke hier|cliquez)", RegexOptions.IgnoreCase);
 

@@ -566,8 +566,8 @@ public static partial class ChatReader
         {
             var r = n.Frame;
             // Sohbet sütunu: sayfanın sağ kenarına dayanır, sol kenarı listenin sağında.
-            // (Sol kenar tahminse — "main" bulunamadı — 60 px pay.)
-            if (r.Right < page.Right - 10 * scale || r.Left < page.X + page.Width * 0.15 || r.Left > left + 60 * scale
+            // (Sol kenar tahminse — "main" bulunamadı, yazı kutusundan — 120 px pay.)
+            if (r.Right < page.Right - 10 * scale || r.Left < page.X + page.Width * 0.15 || r.Left > left + 120 * scale
                 || r.Width < Math.Max(page.Width * 0.3, (page.Right - Math.Max(left, r.Left)) * 0.85)) continue;
             if (Math.Abs(r.Top - page.Top) <= 6 * scale && r.Height >= 24 && r.Height <= 100 * scale)
                 header = Math.Max(header ?? 0, r.Bottom);

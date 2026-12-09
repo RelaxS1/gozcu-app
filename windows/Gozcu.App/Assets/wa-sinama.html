@@ -123,18 +123,27 @@
   // EFE (9 Ara 2026) videosundaki gerçek düzen: Ferdium'da sayfa küçültülmüş (%75), başlığın hemen altında "Bugün" gün
   // ayırıcısı ve kayıtsız kişi için "Kişilere ekle / Engelle" düğmeleri; gerçek WhatsApp başlığı derin iç içe ve önünde
   // boyutsuz çok sayıda düğüm var (gezinti bütçesi başlığa yetmiyordu → altındaki "Bugün" ad sanıldı).
-  window.sinamaGercekci = () => {
+  // mod "derin": başlık metni ayrı ve derin, önünde boyutsuz düğümler. mod "simge": başlık düğmesinin adı varsayılan profil
+  // simgesinin adıyla başlar ("default-user +41 …").
+  window.sinamaGercekci = (mod) => {
     if (document.body.dataset.gercekci) return;
-    document.body.dataset.gercekci = '1';
-    document.body.style.zoom = '0.75';
+    document.body.dataset.gercekci = mod || 'derin';   // küçültme Ferdium gibi dışarıdan: webview.setZoomFactor(0.75)
     document.querySelector('.conv').insertAdjacentHTML('afterbegin',
       '<div class="gun"><span dir="auto">Bugün</span></div>' +
       '<div class="yeni"><div role="button" tabindex="0" class="hap">Kişilere ekle</div><div role="button" tabindex="0" class="hap">Engelle</div></div>');
     const info = document.querySelector('header .info');
+    if (mod === 'simge') {
+      info.insertAdjacentHTML('afterbegin', '<span data-icon="default-user"><svg viewBox="0 0 10 10" width="10" height="10"><title>default-user</title><circle cx="5" cy="5" r="4"/></svg></span>');
+      return;
+    }
     const title = document.getElementById('title');
     const status = document.getElementById('status');
     let heavy = '';
     for (let k = 0; k < 900; k++) heavy += '<div role="group" class="agir"><span>·</span></div>';
+    // Başlık metni düğmenin İÇİNDE değil (düğme içi ağaçta görünmez): ayrı metin öğesi, boyutsuz düğümlerden sonra ve derinde.
+    info.removeAttribute('role');
+    info.removeAttribute('tabindex');
+    info.setAttribute('role', 'group');
     info.innerHTML = '<div role="group">' + heavy + '</div><div role="group"><div role="group"><div role="group" id="derin"></div></div></div>' +
       '<div role="group" id="durum"></div>';
     document.getElementById('derin').appendChild(title);

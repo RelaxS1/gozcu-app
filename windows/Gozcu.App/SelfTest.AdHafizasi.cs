@@ -31,5 +31,14 @@ public static partial class SelfTest
         r.Check(PaydaService.RememberedPhone(map, Chat("Destek", "Cem")) == "+41790001111" && PaydaService.RememberedPhone(map, Chat("Hevin", "Cem")) is null,
             "ad hafızası: yeni kayıt hesaba bağlı (başka hesaptaki aynı ad başka kişi)");
         r.Check(Chat("Hevin", "Cem").NameKey == "Ferdium|Hevin|Cem", "ad hafızası anahtarı hesabı içeriyor", Chat("Hevin", "Cem").NameKey ?? "");
+
+        // Başlık düğmesinin adı içerikten birleşir: varsayılan profil simgesinin adı numaranın önüne düşebilir.
+        r.Check(ChatReader.LeadingPhone("default-user ‪+41 79 841 79 53‬ kişi bilgileri için buraya tıklayın") == "+41798417953"
+                && ChatReader.LeadingPhone("··· +41 79 841 79 53 çevrimiçi") == "+41798417953"
+                && ChatReader.LeadingPhone("+41 79 841 79 53 çevrimiçi") == "+41798417953",
+            "başlık düğmesi: simge adı / nokta önekli numara okunuyor");
+        r.Check(ChatReader.LeadingPhone("Familie +41 79 841 79 53") is null && ChatReader.LeadingPhone("familie +41 79 841 79 53") is null
+                && ChatReader.LeadingPhone("Kişi bilgileri +41 79 841 79 53") is null,
+            "başlık düğmesi: grup adının yanındaki katılımcı numarası okunmuyor");
     }
 }

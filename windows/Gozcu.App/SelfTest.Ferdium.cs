@@ -256,13 +256,10 @@ public static partial class SelfTest
             r.Check(dump.Contains("üst üste sayfalar") && !dump.Contains("79 84") && !dump.Contains("Anna"),
                 "tanı paketi Ferdium'daki üst üste hesapları gösteriyor (numara yok)", dump.Split('\n').FirstOrDefault(x => x.StartsWith("açık sayfa")) ?? "");
 
-            // 8) EFE videosu (9 Ara 2026): sayfa küçültülmüş, başlığın hemen altında "Bugün" ayırıcısı ve "Engelle" düğmesi,
-            //    başlık derin ve önünde boyutsuz yüzlerce düğüm. 3.4.0 "Bugün"ü kişi adı sandı (kayıtlı numara yapıştı).
-            //    Beklenen: kayıtlı kişide ADI, kayıtsızda NUMARASI; gün/düğme yazısı bir an bile ad olarak okunmaz.
-            await Click(hwnd, "sekme 2");
-            await WaitTitle(hwnd, "Ferdium - Destek");
-            var real = await Command("gercekci 2");
-            await Task.Delay(300);
+            // 8) EFE videosu (9 Ara 2026): servis küçültülmüş (%75), başlığın hemen altında "Bugün" ayırıcısı ve "Engelle"
+            //    düğmesi. 3.4.0 başlıktaki numaraya ulaşamayınca "Bugün"ü kişi adı sandı (kaydedilen numara her sohbete yapıştı).
+            //    İki başlık biçimi: "derin" (metin derinde, önünde yüzlerce boyutsuz düğüm) ve "simge" (düğme adı
+            //    "default-user +41 …" diye başlar). Beklenen: kayıtlı kişide ADI, kayıtsızda NUMARASI; gün/düğme yazısı hiç.
             var badNames = new List<string>();
             async Task<(ChatIdentity? Chat, List<string> Seen)> ReadWatching(Func<ChatIdentity?, bool> done)
             {
@@ -279,18 +276,28 @@ public static partial class SelfTest
                 }
                 return (chat, seen);
             }
-            var savedSent = await Command("sohbet 2 3");
-            var (savedChat, savedSeen) = await ReadWatching(c => c?.ChatName == "Anna Müller");
-            var savedTrace = ChatReader.LastTrace;
-            r.Check(real && savedSent && savedChat?.ChatName == "Anna Müller" && savedChat.Phone is null
-                    && savedSeen.All(p => p == Canon(Rows(2)[1])),
-                "küçültülmüş sayfada (başlık altında \"Bugün\" / \"Engelle\") kayıtlı kişinin ADI okundu",
-                $"ad {(savedChat?.ChatName is { } sn ? (ChatHeader.NotAName(sn) ? "GÜN/DÜĞME YAZISI" : sn == "Anna Müller" ? "doğru" : "başka") : "yok")} · {savedTrace}");
-            var phoneSent = await Command("sohbet 2 1");
-            var (phoneChat, phoneSeen) = await ReadWatching(c => Canon(c?.Phone) == Canon(Rows(2)[1]));
-            r.Check(phoneSent && Canon(phoneChat?.Phone) == Canon(Rows(2)[1]) && phoneSeen.All(p => p == Canon(Rows(2)[1])),
-                "küçültülmüş sayfada kayıtsız kişinin NUMARASI okundu (derin başlık, önünde boyutsuz düğümler)",
-                $"{Mask(phoneChat?.Phone)} · {ChatReader.LastTrace}");
+            async Task RealLayout(int n, string mode)
+            {
+                await Click(hwnd, $"sekme {n}");
+                await WaitTitle(hwnd, $"Ferdium - {names[n - 1]}");
+                var (before, _) = await ReadUntil(hwnd, c => c?.Phone is not null, 10);
+                var real = await Command($"gercekci {n} {mode}");
+                await Task.Delay(300);
+                var savedSent = await Command($"sohbet {n} 3");
+                var (savedChat, savedSeen) = await ReadWatching(c => c?.ChatName == "Anna Müller");
+                var savedTrace = ChatReader.LastTrace;
+                r.Check(real && savedSent && savedChat?.ChatName == "Anna Müller" && savedChat.Phone is null
+                        && savedSeen.All(p => p == Canon(before?.Phone)),
+                    $"[{mode}] küçültülmüş sayfada (başlık altında \"Bugün\" / \"Engelle\") kayıtlı kişinin ADI okundu",
+                    $"ad {(savedChat?.ChatName is { } sn ? (ChatHeader.NotAName(sn) ? "GÜN/DÜĞME YAZISI" : sn == "Anna Müller" ? "doğru" : "başka") : "yok")} · {savedTrace}");
+                var phoneSent = await Command($"sohbet {n} 1");
+                var (phoneChat, phoneSeen) = await ReadWatching(c => Canon(c?.Phone) == Canon(Rows(n)[1]));
+                r.Check(phoneSent && Canon(phoneChat?.Phone) == Canon(Rows(n)[1]) && phoneSeen.All(p => p == Canon(Rows(n)[1])),
+                    $"[{mode}] küçültülmüş sayfada kayıtsız kişinin NUMARASI okundu",
+                    $"{Mask(phoneChat?.Phone)} · {ChatReader.LastTrace}");
+            }
+            await RealLayout(2, "derin");
+            await RealLayout(5, "simge");
             r.Check(badNames.Count == 0, "\"Bugün\" / \"Engelle\" hiçbir okumada kişi adı sayılmadı",
                 badNames.Count == 0 ? "" : string.Join(", ", badNames.Distinct()));
         }
