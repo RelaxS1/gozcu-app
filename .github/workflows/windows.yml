@@ -78,6 +78,17 @@ jobs:
           Copy-Item windows/sinama/ferdium/main.js, windows/sinama/ferdium/index.html, windows/sinama/ferdium/package.json $app
           Get-Item (Join-Path $hedef 'Ferdium.exe') | Select-Object Name, Length
 
+      - name: WhatsApp masaüstü (Store paketi, yalnız sınama)
+        continue-on-error: true
+        run: |
+          winget install --id 9NKSQGP7F2NH --source msstore --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null
+          $pkg = Get-AppxPackage *WhatsAppDesktop* | Select-Object -First 1
+          if ($pkg) {
+            $id = ((Get-AppxPackageManifest $pkg).Package.Applications.Application | Select-Object -First 1).Id
+            "GOZCU_SINAMA_WHATSAPP=$($pkg.PackageFamilyName)!$id" >> $env:GITHUB_ENV
+            Write-Host "WhatsApp masaüstü $($pkg.Version) kuruldu"
+          } else { Write-Host "WhatsApp masaüstü kurulamadı; gerçek uygulama sınaması atlanacak" }
+
       - name: Uygulama içi sınama
         env:
           # Doğrulanmış zapret motorunun kopyası buraya bırakılır; kaldırıcı sınaması Aç'ı kurulu Gözcü ile bununla çalıştırır.

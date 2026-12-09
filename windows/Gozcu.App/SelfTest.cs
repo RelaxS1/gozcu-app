@@ -182,6 +182,9 @@ public static partial class SelfTest
         NameMemoryTest(r);
         await FerdiumTest(r, dir);
         await RaporTest(r, dir);
+
+        // 9) Gerçek WhatsApp masaüstü (WinUI 3 + WebView2): sayfa WebView2'nin kendi penceresinde
+        await WhatsAppDesktopTest(r);
     }
 
     /// <summary>

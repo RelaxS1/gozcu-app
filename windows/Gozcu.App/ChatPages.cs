@@ -284,7 +284,8 @@ public static partial class ChatReader
             {
                 var point = new Point(window.X + window.Width * fx, window.Y + window.Height * fy);
                 // Nokta gerçekten bu pencerenin üstünde mi (kart ya da başka pencere örtmüyor)? Öyleyse kopuk ağaç da kabul.
-                var ours = foreground && Native.GetAncestor(Native.WindowFromPoint(new Native.POINT((int)point.X, (int)point.Y)), 2) == hwnd;
+                var top = Native.GetAncestor(Native.WindowFromPoint(new Native.POINT((int)point.X, (int)point.Y)), 2);
+                var ours = foreground && (top == hwnd || top == ChatContentWindow.For(hwnd));
                 AutomationElement? hit;
                 using (DocumentCache.Activate()) hit = AutomationElement.FromPoint(point);
                 docs = DocsAbove(hit, rootId, window, ours, out var detached);

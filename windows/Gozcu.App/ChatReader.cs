@@ -190,7 +190,10 @@ public static partial class ChatReader
     static (string? Phone, string? Name) ReadHeaderCore(IntPtr hwnd, StringBuilder trace, bool refresh)
     {
         var revision = ChatSignals.Revision;
-        var root = AutomationElement.FromHandle(hwnd);
+        // WhatsApp masaüstü: sayfa WebView2'nin kendi penceresinde (bkz. ChatContentWindow).
+        var content = ChatContentWindow.For(hwnd, out var contentHow);
+        if (contentHow.Length > 0) trace.Append(contentHow + " · ");
+        var root = AutomationElement.FromHandle(content);
         var window = root.Current.BoundingRectangle;
         if (window.IsEmpty || window.Width < 200)
         {
@@ -557,7 +560,7 @@ public static partial class ChatReader
         LastListTrace = "";
         try
         {
-            var root = AutomationElement.FromHandle(hwnd);
+            var root = AutomationElement.FromHandle(ChatContentWindow.For(hwnd));
             var window = root.Current.BoundingRectangle;
             if (window.IsEmpty || window.Width < 300) return null;
             var scale = Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0);
@@ -799,7 +802,12 @@ public static class ChatSignals
         {
             var foreground = Native.GetForegroundWindow();
             const uint root = 2; // GA_ROOT
-            if (hwnd == IntPtr.Zero || (hwnd != foreground && Native.GetAncestor(hwnd, root) != foreground)) return;
+            if (hwnd == IntPtr.Zero) return;
+            // WhatsApp masaüstü: odak olayları WebView2'nin kendi penceresinden gelir (uygulama penceresinin altı değil).
+            var content = ChatContentWindow.LastHost == foreground ? ChatContentWindow.LastContent : IntPtr.Zero;
+            var ofForeground = hwnd == foreground || Native.GetAncestor(hwnd, root) == foreground;
+            var ofContent = content != IntPtr.Zero && (hwnd == content || Native.GetAncestor(hwnd, root) == content);
+            if (!ofForeground && !ofContent) return;
             if (kind is Native.EVENT_OBJECT_LOCATIONCHANGE or Native.EVENT_OBJECT_NAMECHANGE)
             {
                 // Mesaj balonlarının olaylarını değil, yalnız ana pencerenin boyut ve başlık değişimini kullan.

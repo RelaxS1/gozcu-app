@@ -53,12 +53,13 @@ public static class ChatDiagnostics
         try
         {
             var app = ChatReader.ChatApp(hwnd);
-            var root = AutomationElement.FromHandle(hwnd);
+            var content = ChatContentWindow.For(hwnd, out var contentHow);
+            var root = AutomationElement.FromHandle(content);
             var window = root.Current.BoundingRectangle;
             var scale = Native.GetDpiForWindow(hwnd) / 96.0;
             sb.AppendLine($"Gözcü {Updater.CurrentVersion} · Windows {Environment.OSVersion.Version} · ölçek {scale:0.##}");
             sb.AppendLine($"uygulama: {app?.Process ?? "?"} ({app?.App ?? "sohbet uygulaması değil"}) · başlık: {Shape(Native.WindowTitle(hwnd))}");
-            sb.AppendLine($"pencere: {(int)window.Width}x{(int)window.Height}");
+            sb.AppendLine($"pencere: {(int)window.Width}x{(int)window.Height}{(contentHow.Length > 0 ? " · " + contentHow : "")}");
             var resolution = new StringBuilder();
             var scope = ChatReader.ResolvePage(hwnd, root, window, scale, resolution, out var undecided);
             var doc = scope?.Doc;
