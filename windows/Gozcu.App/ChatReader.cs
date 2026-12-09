@@ -220,9 +220,10 @@ public static partial class ChatReader
             return (null, null);
         }
         if (scope is not null) trace.Append($"sayfa: {scope.How}{(scope.Shared ? ", üst üste sayfalar" : "")} · ");
-        if (scope is { Shared: true })
+        if (scope is { Shared: true } || scope?.How == "WebView2 penceresi")
         {
             // Ferdium: nokta sorusu gizli hesaba değebilir → yalnız açık hesabın sayfasının içinde okunur.
+            // WhatsApp masaüstü: nokta sorusu sayfaya hiç ulaşmaz (isabeti uygulama penceresi alır) → aynı yol.
             var head = ScopedHeader(new PageDoc(scope.Doc, "", scope.Page), scale);
             trace.Append(head.Trace);
             Volatile.Write(ref headerRegion, head.Region is { } hr ? new HeaderRegion(hwnd, revision, Stopwatch.GetTimestamp(), hr) : null);
