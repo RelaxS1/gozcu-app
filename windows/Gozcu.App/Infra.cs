@@ -101,11 +101,14 @@ public sealed class AppSettings
     }
 
     /// <summary>
-    /// 3.4.1 öncesi okuyucu başlığın altındaki gün ayırıcısını ("Bugün", "Pazar") ya da "Engelle" düğmesini kişi adı sanıyordu;
-    /// kullanıcı o "ada" numara kaydedince numara her sohbete yapışıyordu. Böyle kayıtlar silinir (kişi adları kalır).
+    /// Güvenilmez ad kayıtları silinir:
+    /// - gün ayırıcısı ("Bugün", "Pazar") ya da WhatsApp düğmesi ("Engelle") — 3.4.1 öncesi okuyucu bunları kişi adı sanıyordu;
+    /// - 3.4.1 öncesi hesapsız Ferdium kayıtları ("Ferdium|ad") — o sürümler dar sayfada başlık DÜĞMESİNİN yazısını da ad
+    ///   okuyordu; kullanıcı o "ada" numara kaydedince numara her sohbete yapıştı (EFE: …27). Yeni kayıtlar hesaba bağlıdır.
     /// </summary>
     internal static List<string> BadNameKeys(IReadOnlyDictionary<string, string> map) =>
-        map.Keys.Where(k => ChatHeader.NotAName(k[(k.LastIndexOf('|') + 1)..])).ToList();
+        map.Keys.Where(k => ChatHeader.NotAName(k[(k.LastIndexOf('|') + 1)..])
+            || k.Split('|') is { Length: 2 } parts && parts[0].Equals("ferdium", StringComparison.OrdinalIgnoreCase)).ToList();
 
     internal int DropBadNames()
     {
@@ -113,7 +116,7 @@ public sealed class AppSettings
         foreach (var key in bad) NameToPhone.Remove(key);
         if (bad.Count > 0)
         {
-            Log.Write($"ad hafızası: {bad.Count} hatalı kayıt silindi (gün/düğme yazısı)");
+            Log.Write($"ad hafızası: {bad.Count} güvenilmez kayıt silindi (gün/düğme yazısı ya da 3.4.1 öncesi Ferdium kaydı)");
             Save();
         }
         return bad.Count;

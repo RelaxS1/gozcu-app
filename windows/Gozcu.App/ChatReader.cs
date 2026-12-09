@@ -12,8 +12,6 @@ public sealed record ChatIdentity(string ProcessName, string AppName, string Win
 {
     /// <summary>Kayıtlı kişi için hatırlanan numaranın anahtarı. Ferdium'da hesaba bağlı: iki hesaptaki aynı ad farklı kişidir.</summary>
     public string? NameKey => ChatName is null ? null : AccountKey.Length > 0 ? $"{ProcessName}|{AccountKey}|{ChatName}" : $"{ProcessName}|{ChatName}";
-    /// <summary>3.4.1 öncesi anahtar (hesapsız): eski kayıtlar bulunabilsin diye yalnız okunur.</summary>
-    public string? LegacyNameKey => ChatName is null ? null : $"{ProcessName}|{ChatName}";
     /// <summary>Sohbet ipuçlarının bağlandığı anahtar: numara, yoksa kişi adı, yoksa pencere.</summary>
     public string ConversationKey => Phone ?? NameKey ?? $"{ProcessName}|{WindowTitle}";
 
@@ -433,6 +431,7 @@ public static partial class ChatReader
         string? commaName = null, firstText = null, wideButton = null;
         (AutomationElement Element, string Text)? phoneHit = null, commaHit = null, textHit = null;
         var wideWidth = 0.0;
+        var minNameButton = Math.Max(120 * scale, band.Width * 0.3);   // eylem düğmeleri ad değil (bkz. ScopedHeader)
         var phones = new List<string>();
         var inBand = 0;
         lastHit = null;
@@ -460,7 +459,7 @@ public static partial class ChatReader
             if (info.Type == ControlType.Button)
             {
                 if (commaName is null && info.Text.Contains(',') && LooksLikeName(subject)) { commaName = subject; commaHit = (element, info.Text); }
-                if (info.Frame.Width > wideWidth) { wideWidth = info.Frame.Width; wideButton = WithoutStatus(subject); }
+                if (info.Frame.Width >= minNameButton && info.Frame.Width > wideWidth) { wideWidth = info.Frame.Width; wideButton = WithoutStatus(subject); }
             }
             if (firstText is null && info.Type == ControlType.Text && LooksLikeName(subject)) { firstText = subject; textHit = (element, info.Text); }
         }

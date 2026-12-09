@@ -193,6 +193,14 @@ public static partial class SelfTest
             Raporlayici.OkumaIsle("WhatsApp", null, null, "12:02:01 · 20 ms · yazı kutusu yok (Pane>Pane) → numara yok, ad yok", t1.AddMinutes(1.1), IntPtr.Zero);
             await Task.Delay(500);
             r.Check(sunucu.Raporlar(j => Alan(j, "tur") == "eksik").Count == 2, "rapor: sohbet seçilmemiş ana ekran (yazı kutusu yok) eksik sayılmadı");
+            // WhatsApp masaüstü (EFE, 3.4.1): sohbet sayfası hiç bulunamıyor → 30 sn sonra döküm o anda alınıp "eksik" gider.
+            var t2 = t1.AddMinutes(2);
+            for (var i = 0; i <= 6; i++)
+                Raporlayici.OkumaIsle("WhatsApp", null, null,
+                    $"12:03:{i * 5:00} · 40 ms · açık görünüm YOK (pencere şeridi) · şeritte 3 öğe, 0 farklı numara → numara yok, ad yok", t2.AddSeconds(i * 5), IntPtr.Zero);
+            var gorunumYok = await RaporBekle(sunucu, j => Alan(j, "imza") == "payda-okuma/gorunum-yok");
+            r.Check(gorunumYok is not null && Alan(gorunumYok, "tur") == "eksik" && Alan(gorunumYok, "ek").Contains("sonOkuma"),
+                "rapor: 30 sn bulunamayan sohbet sayfası (WhatsApp masaüstü) 'eksik' olarak gitti (okuma izi ekli)", gorunumYok is null ? "gelmedi" : Alan(gorunumYok, "ozet"));
 
             // 7) Hiçbir raporda açık numara / e-posta yok.
             var hepsi = sunucu.Istekler.Where(i => i.Yontem == "PUT").Select(i => i.Govde).ToList();

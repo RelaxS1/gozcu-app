@@ -635,14 +635,14 @@ public sealed class PaydaService
     // ---------- Kayıt (Payda callable) ----------
 
     /// <summary>
-    /// Ada kaydedilmiş numara. Önce hesaba bağlı anahtar, sonra 3.4.1 öncesi hesapsız anahtar. Gün/düğme yazısı ("Bugün",
-    /// "Engelle") hiçbir zaman ad sayılmaz: eskiden bunlara kaydedilen numara her sohbete yapışıyordu.
+    /// Ada kaydedilmiş numara (hesaba bağlı anahtarla). Gün/düğme yazısı ("Bugün", "Engelle") hiçbir zaman ad sayılmaz:
+    /// eskiden bunlara kaydedilen numara her sohbete yapışıyordu. 3.4.1 öncesi hesapsız Ferdium kayıtlarına bakılmaz —
+    /// o sürümlerin okuduğu "ad" çoğu zaman başlık düğmesinin yazısıydı (EFE: "…" düğmesine bağlı …27 her sohbete yapıştı).
     /// </summary>
     internal static string? RememberedPhone(IReadOnlyDictionary<string, string> map, ChatIdentity chat)
     {
         if (chat.ChatName is not { } name || ChatHeader.NotAName(name)) return null;
-        if (chat.NameKey is { } key && map.TryGetValue(key, out var phone)) return phone;
-        return chat.LegacyNameKey is { } legacy && map.TryGetValue(legacy, out var old) ? old : null;
+        return chat.NameKey is { } key && map.TryGetValue(key, out var phone) ? phone : null;
     }
 
     void Remember(string phone)

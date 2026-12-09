@@ -170,7 +170,7 @@ public static class Raporlayici
     struct OkumaDurumu
     {
         public string? Son;
-        public DateTime? BelirsizBas, BaslikYokBas;
+        public DateTime? BelirsizBas, BaslikYokBas, GorunumYokBas;
         public Queue<int>? Sureler;
     }
     static OkumaDurumu okuma;
@@ -184,7 +184,7 @@ public static class Raporlayici
     public static void PaydaOkuma(ChatIdentity? chat, IntPtr hwnd)
     {
         if (!Etkin) return;
-        if (chat is null) { okuma.BelirsizBas = okuma.BaslikYokBas = null; okuma.Son = null; return; }
+        if (chat is null) { okuma.BelirsizBas = okuma.BaslikYokBas = okuma.GorunumYokBas = null; okuma.Son = null; return; }
         sonSohbet = hwnd;
         var hesap = chat.AccountKey.Length > 0 ? $"{chat.AppName} · {chat.AccountKey}" : chat.AppName;
         OkumaIsle(hesap, chat.Phone, chat.ChatName, ChatReader.LastTrace, DateTime.Now, hwnd);
@@ -216,6 +216,10 @@ public static class Raporlayici
         var baslikYok = !belirsiz && numara is null && ad is null && !iz.Contains("yazı kutusu yok", StringComparison.Ordinal)
             && iz.Contains("yazı kutusu", StringComparison.Ordinal);
         okuma.BaslikYokBas = baslikYok ? okuma.BaslikYokBas ?? simdi : null;
+        // Sohbet sayfası hiç bulunamıyor (WhatsApp masaüstü: WebView2 ağacı pencereye bağlı değil). Döküm O ANDA, pencere
+        // öndeyken alınır: odak zinciri ve ağaç ancak böyle görülür (tanı isteği geldiğinde başka pencere önde olabiliyor).
+        var gorunumYok = !belirsiz && numara is null && ad is null && iz.Contains("açık görünüm YOK", StringComparison.Ordinal);
+        okuma.GorunumYokBas = gorunumYok ? okuma.GorunumYokBas ?? simdi : null;
         if (sure >= 0)
         {
             okuma.Sureler ??= new Queue<int>();
@@ -227,6 +231,8 @@ public static class Raporlayici
             Eksik("payda-okuma/hesap-belirsiz", $"{hesap}: açık hesap {(int)(simdi - b).TotalSeconds} sn belirlenemedi (Ferdium'da üst üste hesaplar)", () => OkumaEki(iz, hwnd));
         if (okuma.BaslikYokBas is { } y && simdi - y >= TimeSpan.FromSeconds(30))
             Eksik("payda-okuma/baslik-yok", $"{hesap}: sohbet açık ama başlıktaki numara/ad {(int)(simdi - y).TotalSeconds} sn okunamadı", () => OkumaEki(iz, hwnd));
+        if (okuma.GorunumYokBas is { } g && simdi - g >= TimeSpan.FromSeconds(30))
+            Eksik("payda-okuma/gorunum-yok", $"{hesap}: sohbet sayfası {(int)(simdi - g).TotalSeconds} sn bulunamadı (açık görünüm yok)", () => OkumaEki(iz, hwnd));
         if (okuma.Sureler is { Count: 30 } q && q.OrderBy(x => x).ElementAt(15) is var ortanca && ortanca > 1500)
             Eksik("payda-okuma/yavas", $"{hesap}: başlık okuma yavaş (ortanca {ortanca} ms)", () => OkumaEki(iz, hwnd));
     }

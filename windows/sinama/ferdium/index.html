@@ -69,7 +69,7 @@
   window.addEventListener('focus', () => { if (!keepShell) refocus(active); });   // AppStore: pencere odak alınca açık servis
   activate(0, true);
 
-  // Sınama komutları (dosya): "<sıra> hesap N [odaksiz]" | "<sıra> sohbet N K" | "<sıra> gercekci N [derin|simge]". Bitince "<dosya>.ok" içine sıra yazılır.
+  // Sınama komutları (dosya): "<sıra> hesap N [odaksiz]" | "<sıra> sohbet N K" | "<sıra> gercekci N [derin|simge|dar]". Bitince "<dosya>.ok" içine sıra yazılır.
   let last = '';
   setInterval(async () => {
     if (!control) return;

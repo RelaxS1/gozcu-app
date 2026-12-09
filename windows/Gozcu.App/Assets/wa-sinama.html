@@ -124,7 +124,7 @@
   // ayırıcısı ve kayıtsız kişi için "Kişilere ekle / Engelle" düğmeleri; gerçek WhatsApp başlığı derin iç içe ve önünde
   // boyutsuz çok sayıda düğüm var (gezinti bütçesi başlığa yetmiyordu → altındaki "Bugün" ad sanıldı).
   // mod "derin": başlık metni ayrı ve derin, önünde boyutsuz düğümler. mod "simge": başlık düğmesinin adı varsayılan profil
-  // simgesinin adıyla başlar ("default-user +41 …").
+  // simgesinin adıyla başlar ("default-user +41 …"). mod "dar": başlık yazısı kırpılmış, yanında geniş eylem düğmeleri.
   window.sinamaGercekci = (mod) => {
     if (document.body.dataset.gercekci) return;
     document.body.dataset.gercekci = mod || 'derin';   // küçültme Ferdium gibi dışarıdan: webview.setZoomFactor(0.75)
@@ -132,6 +132,20 @@
       '<div class="gun"><span dir="auto">Bugün</span></div>' +
       '<div class="yeni"><div role="button" tabindex="0" class="hap">Kişilere ekle</div><div role="button" tabindex="0" class="hap">Engelle</div></div>');
     const info = document.querySelector('header .info');
+    if (mod === 'dar') {
+      // EFE 3.4.1 tanısı: sohbet sütunu dar (Ferdium 752 px'te liste + sohbet), eylem düğmeleri yeri doldurur; başlık yazısı
+      // sıfır genişliğe sıkışır — Chromium "ekran dışı" der, çerçevesi gerçek kalır. En geniş düğme "Listeye ekle": ad DEĞİL.
+      info.removeAttribute('role');
+      info.removeAttribute('tabindex');
+      info.style.cssText = 'flex: 0 1 0; width: 0; min-width: 0; overflow: hidden; white-space: nowrap;';
+      const ara = info.nextElementSibling;
+      ara.style.flex = 'none';
+      ara.insertAdjacentHTML('beforebegin',
+        '<div role="button" tabindex="0" aria-label="Listeye ekle" style="width:74px;height:40px;flex:none;margin-left:auto"></div>' +
+        '<div role="button" tabindex="0" aria-label="Görüntülü arama" style="width:72px;height:40px;flex:none"></div>');
+      ara.insertAdjacentHTML('afterend', '<div role="button" tabindex="0" aria-label="Menü" style="width:40px;height:40px;flex:none"></div>');
+      return;
+    }
     if (mod === 'simge') {
       info.insertAdjacentHTML('afterbegin', '<span data-icon="default-user"><svg viewBox="0 0 10 10" width="10" height="10"><title>default-user</title><circle cx="5" cy="5" r="4"/></svg></span>');
       return;

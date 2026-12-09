@@ -269,7 +269,8 @@ public static partial class SelfTest
                 {
                     try { chat = await Task.Run(() => ChatReader.Read(hwnd, refreshHeader: true)); } catch { chat = null; }
                     if (chat?.Phone is { } p) seen.Add(Canon(p));
-                    if (chat?.ChatName is { } name && (ChatHeader.NotAName(name) || name.Contains("Kişilere", StringComparison.Ordinal)))
+                    if (chat?.ChatName is { } name && (ChatHeader.NotAName(name) || name.Contains("Kişilere", StringComparison.Ordinal)
+                            || name is "Listeye ekle" or "Görüntülü arama" or "Profil ayrıntıları"))
                         badNames.Add(name);
                     if (done(chat)) break;
                     await Task.Delay(120);
@@ -301,7 +302,8 @@ public static partial class SelfTest
             }
             await RealLayout(2, "derin");
             await RealLayout(5, "simge");
-            r.Check(badNames.Count == 0, "\"Bugün\" / \"Engelle\" hiçbir okumada kişi adı sayılmadı",
+            await RealLayout(3, "dar");
+            r.Check(badNames.Count == 0, "\"Bugün\" / \"Engelle\" / başlık düğmesi yazısı hiçbir okumada kişi adı sayılmadı",
                 badNames.Count == 0 ? "" : string.Join(", ", badNames.Distinct()));
         }
         catch (Exception e) { r.Check(false, "Ferdium 5 hesap sınaması durdu", e.GetType().Name + ": " + e.Message); }

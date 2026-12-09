@@ -39,7 +39,9 @@ public static partial class ChatReader
         public string Key => Phone is { } p ? PaydaPhone.Canonical(p) : Name is { } n ? "ad:" + n : "";
     }
 
-    readonly record struct Node(AutomationElement Element, Rect Frame, string Name, ControlType Type, string AutomationId);
+    /// <param name="Clipped">Chromium "ekran dışı" diyor ama çerçevesi alana değiyor: kırpılmış öğe (dar sohbet sütununda sıfır
+    /// genişliğe sıkışmış başlık yazısı — EFE, 3.4.1). Yalnız başlıkta görünür aday kalmazsa kullanılır.</param>
+    readonly record struct Node(AutomationElement Element, Rect Frame, string Name, ControlType Type, string AutomationId, bool Clipped = false);
 
     static readonly System.Windows.Automation.Condition DocumentCondition =
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document);
@@ -439,13 +441,16 @@ public static partial class ChatReader
         // Boyutsuz düğümler (çerçevesi boş: gizli/kırpılmış öğeler) sona bırakılır: gerçek WhatsApp sayfasında yüzlercesi
         // var ve bütçeyi başlığa ulaşmadan bitiriyorlardı.
         var later = new Queue<(AutomationElement Element, int Depth)>();
+        // Kırpılmış (ekran dışı) öğeler en sona: görünür ve boyutsuz düğümlerin bütçesinden yemesin.
+        var clippedQueue = new Queue<(AutomationElement Element, int Depth)>();
         queue.Enqueue((scope, 0));
         var watch = Stopwatch.StartNew();
         var expanded = 0;
         var unsized = 0;
-        while ((queue.Count > 0 || later.Count > 0) && expanded < maxExpand && watch.ElapsedMilliseconds < maxMilliseconds)
+        var clipped = 0;
+        while ((queue.Count > 0 || later.Count > 0 || clippedQueue.Count > 0) && expanded < maxExpand && watch.ElapsedMilliseconds < maxMilliseconds)
         {
-            var (node, depth) = queue.Count > 0 ? queue.Dequeue() : later.Dequeue();
+            var (node, depth) = queue.Count > 0 ? queue.Dequeue() : later.Count > 0 ? later.Dequeue() : clippedQueue.Dequeue();
             AutomationElementCollection children;
             try { using (WalkCache.Activate()) children = node.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition); }
             catch { continue; }
@@ -466,8 +471,15 @@ public static partial class ChatReader
                 }
                 catch { continue; }
                 var sized = !frame.IsEmpty && frame.Width > 0 && frame.Height > 0;
-                if (sized && (offscreen || !areas.Any(a => a.IntersectsWith(frame)))) continue;
+                if (sized && !areas.Any(a => a.IntersectsWith(frame))) continue;
                 if (type == ControlType.Document) continue;
+                if (sized && offscreen)
+                {
+                    found.Add(new Node(child, frame, name, type, id, Clipped: true));
+                    clipped++;
+                    if (depth < 64) clippedQueue.Enqueue((child, depth + 1));
+                    continue;
+                }
                 if (sized) found.Add(new Node(child, frame, name, type, id));
                 else unsized++;
                 if (depth < 64) (sized ? queue : later).Enqueue((child, depth + 1));
@@ -475,7 +487,8 @@ public static partial class ChatReader
         }
         // Tam: alana değen (çerçeveli) her düğüm açıldı. Açılmadan kalan boyutsuz düğümler yalnız izde belirtilir.
         complete = queue.Count == 0;
-        note = $"{expanded} açılım{(unsized > 0 ? $", {unsized} boyutsuz" : "")}{(complete && later.Count > 0 ? $" ({later.Count} boyutsuz açılmadı)" : "")}";
+        note = $"{expanded} açılım{(unsized > 0 ? $", {unsized} boyutsuz" : "")}{(clipped > 0 ? $", {clipped} ekran dışı" : "")}"
+            + $"{(complete && later.Count > 0 ? $" ({later.Count} boyutsuz açılmadı)" : "")}";
         return found;
     }
 
@@ -505,7 +518,7 @@ public static partial class ChatReader
         {
             Rect? composer = null;
             foreach (var n in Walk(page.Doc, [bottom], 400, 250, out _))
-                if (n.Type == ControlType.Edit && n.Frame.Width > 160 * scale && n.Frame.Height is > 20 and < 160
+                if (!n.Clipped && n.Type == ControlType.Edit && n.Frame.Width > 160 * scale && n.Frame.Height is > 20 and < 160
                     && n.Frame.X > f.X + f.Width * 0.2 && n.Frame.Width < f.Width * 0.85 && n.Frame.Y + n.Frame.Height / 2 > f.Y + f.Height * 0.6
                     && (composer is null || n.Frame.Width > composer.Value.Width))
                     composer = n.Frame;
@@ -522,11 +535,14 @@ public static partial class ChatReader
         string? phone = null, commaName = null, firstText = null, wideButton = null;
         Node? phoneNode = null, nameNode = null;
         var wideWidth = 0.0;
+        // Kişi adı olabilecek başlık düğmesi geniştir (adı içeren bilgi düğmesi). Sağdaki eylem düğmeleri ("Görüntülü arama",
+        // "Listeye ekle", 40–74 px) ad değildir: başlık yazısı sıkışınca en geniş düğme onlardan biri kalıyordu (EFE, 3.4.1).
+        var minNameButton = Math.Max(120 * scale, band.Width * 0.3);
         var inBand = 0;
         var skipped = 0;
         foreach (var n in nodes)
         {
-            if (n.Name.Length == 0 || !Inside(band, n.Frame)) continue;
+            if (n.Clipped || n.Name.Length == 0 || !Inside(band, n.Frame)) continue;
             inBand++;
             var subject = ChatHeader.Subject(n.Name);
             var found = PaydaPhone.Detect(subject) ?? (n.Type == ControlType.Text ? null : LeadingPhone(subject));
@@ -542,16 +558,30 @@ public static partial class ChatReader
             if (n.Type == ControlType.Button)
             {
                 if (commaName is null && n.Name.Contains(',') && LooksLikeName(subject)) commaName = subject;
-                if (n.Frame.Width > wideWidth) { wideWidth = n.Frame.Width; wideButton = WithoutStatus(subject); }
+                if (n.Frame.Width >= minNameButton && n.Frame.Width > wideWidth) { wideWidth = n.Frame.Width; wideButton = WithoutStatus(subject); }
             }
             if (firstText is null && n.Type == ControlType.Text && LooksLikeName(subject)) { firstText = subject; nameNode = n; }
         }
+        // Görünür başlık yazısı yoksa kırpılmış (ekran dışı) başlık yazısı: dar sohbet sütununda (Ferdium'da liste + sohbet
+        // 752 px) eylem düğmeleri yeri doldurunca WhatsApp adı/numarayı sıfır genişliğe sıkıştırır; yazı ağaçta durur.
+        string? clippedName = null;
+        Node? clippedNameNode = null;
+        var clippedNote = "";
+        if (phone is null && firstText is null && commaName is null)
+            foreach (var n in nodes)
+            {
+                if (!n.Clipped || n.Type != ControlType.Text || n.Name.Length == 0 || !Inside(band, n.Frame)) continue;
+                var subject = ChatHeader.Subject(n.Name);
+                if (PaydaPhone.Detect(subject) is { } clippedPhone) { phone = clippedPhone; phoneNode = n; clippedNote = " · numara kırpılmış başlık yazısında"; break; }
+                if (clippedName is null && LooksLikeName(subject)) { clippedName = subject; clippedNameNode = n; }
+            }
+        if (phone is null && clippedName is not null) clippedNote = " · ad kırpılmış başlık yazısında";
         var trace = $"kapsamlı okuma · bölme {source} · başlık altı {bottomHow} · {nodes.Count} öğe, {walkNote}{(complete ? "" : " (yarım)")} · " +
-            $"şeritte {inBand}{(skipped > 0 ? $" ({skipped} gün/düğme yazısı atlandı)" : "")} · {watch.ElapsedMilliseconds} ms ";
+            $"şeritte {inBand}{(skipped > 0 ? $" ({skipped} gün/düğme yazısı atlandı)" : "")}{clippedNote} · {watch.ElapsedMilliseconds} ms ";
         if (phone is not null)
             return new Head(phone, null, phoneNode?.Element, phoneNode?.Name, region, complete, trace, f.Y + bandHeight);
-        var name = commaName ?? firstText ?? (wideButton is { Length: > 0 } w && LooksLikeName(w) ? w : null);
-        var probeNode = name is not null && name == firstText ? nameNode : null;
+        var name = commaName ?? firstText ?? clippedName ?? (wideButton is { Length: > 0 } w && LooksLikeName(w) ? w : null);
+        var probeNode = name is null ? null : name == firstText ? nameNode : name == clippedName ? clippedNameNode : null;
         return new Head(null, name, probeNode?.Element, probeNode?.Name, region, complete, trace, f.Y + bandHeight);
     }
 
@@ -564,6 +594,7 @@ public static partial class ChatReader
         double? header = null, conversation = null;
         foreach (var n in nodes)
         {
+            if (n.Clipped) continue;
             var r = n.Frame;
             // Sohbet sütunu: sayfanın sağ kenarına dayanır, sol kenarı listenin sağında.
             // (Sol kenar tahminse — "main" bulunamadı, yazı kutusundan — 120 px pay.)
