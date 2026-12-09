@@ -62,6 +62,9 @@ jobs:
           Push-Location windows/sinama/ferdium
           npm install --no-audit --no-fund --loglevel=error
           if ($LASTEXITCODE -ne 0) { throw "electron kurulamadı" }
+          # Electron 44 paketi ikili dosyayı kurulum betiğiyle indirmiyor: indirme açıkça yapılır.
+          node node_modules/electron/install.js
+          if (-not (Test-Path node_modules/electron/dist/electron.exe)) { throw "electron.exe indirilemedi" }
           Pop-Location
           $hedef = Join-Path $env:RUNNER_TEMP 'ferdium'
           Copy-Item -Recurse windows/sinama/ferdium/node_modules/electron/dist $hedef
