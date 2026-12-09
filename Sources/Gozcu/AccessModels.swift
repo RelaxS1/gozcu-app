@@ -15,6 +15,8 @@ struct AccessStatus: Decodable {
     let migrationPending: Bool?
     let activeVersion: String?
     let pendingUpdateVersion: String?
+    /// Yardımcı 3.1+: Roblox'un kendi güncelleyicisi Türkiye'de bağlanamadığı için güncellemeyi bekçi yapar.
+    let robloxUpdate: String?
     let targets: [AccessTargetStatus]?
 }
 

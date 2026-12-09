@@ -171,6 +171,10 @@ struct AccessView: View {
                 }
                 Text("Motor yalnız korunan bir uygulama açıkken çalışır; hepsi kapanınca kendiliğinden durur.")
                     .font(.caption).foregroundStyle(.secondary)
+                if let update = status.robloxUpdate, !update.isEmpty {
+                    Label(update, systemImage: "arrow.down.circle").font(.caption).foregroundStyle(.secondary)
+                        .help("Roblox güncellemeleri Engelsiz Erişim üzerinden kendiliğinden indirilir ve imzası doğrulanarak kurulur.")
+                }
                 if let error = status.lastError, !error.isEmpty {
                     Label(error, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
                 }

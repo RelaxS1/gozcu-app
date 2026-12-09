@@ -33,7 +33,10 @@ final class AccessController: ObservableObject {
     /// Kurulu bekçi, Gözcü'nün getirdiği yardımcıdan eskiyse çoklu uygulama desteği henüz etkin değildir.
     var helperOutdated: Bool {
         guard let status, status.installed, let bundledVersion else { return false }
-        return installedVersion != bundledVersion || status.activeVersion == "legacy"
+        if status.activeVersion == "legacy" { return true }
+        guard let installedVersion else { return true }
+        // Yalnız daha yeni yardımcı kurulur; eski bir Gözcü yeni bekçiyi geri düşürmez.
+        return installedVersion.compare(bundledVersion, options: .numeric) == .orderedAscending
     }
 
     nonisolated private static var installedHelper: URL {
