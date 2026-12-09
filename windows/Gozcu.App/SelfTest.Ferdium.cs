@@ -200,8 +200,11 @@ public static partial class SelfTest
             await WaitTitle(hwnd, "Ferdium - Satış");
             var (shell, seenShell) = await ReadUntil(hwnd, c => Canon(c?.Phone) == Canon(Header(3)), 30);
             var shellWrong = seenShell.Where(p => p != Canon(Header(3))).Select(p => "…" + p[^2..]).ToList();
-            r.Check(sent && Canon(shell?.Phone) == Canon(Header(3)) && shellWrong.Count == 0,
-                "odak Ferdium kabuğundayken (hafıza yok) açık hesap bulundu, başka hesabın numarası okunmadı",
+            var shellTrace = ChatReader.LastTrace;
+            r.Check(!shellTrace.Contains("sayfa: odak"), "odak gerçekten Ferdium kabuğunda (odaksız yol sınanıyor)", shellTrace);
+            r.Check(sent && Canon(shell?.Phone) == Canon(Header(3)) && shellWrong.Count == 0
+                    && (shellTrace.Contains("görüntü teyidi") || shellTrace.Contains("isabet testi")),
+                "odak Ferdium kabuğundayken (hafıza yok) açık hesap görüntü/isabet testiyle bulundu, başka hesabın numarası okunmadı",
                 $"{Mask(shell?.Phone)} {(shellWrong.Count > 0 ? "YANLIŞ: " + string.Join(",", shellWrong) + " " : "")}· {ChatReader.LastTrace}");
             var shellList = await ListUntil(hwnd, 3);
             r.Check(ListIs(shellList, 3), "odak kabuktayken liste işaretleri de açık hesabın", ListText(shellList));
@@ -218,7 +221,8 @@ public static partial class SelfTest
             sent = await Command("hesap 4 odaksiz");
             await WaitTitle(hwnd, "Ferdium - Yedek");
             var (remembered, seenMemory) = await ReadUntil(hwnd, c => Canon(c?.Phone) == Canon(Rows(4)[3]), 12);
-            r.Check(sent && Canon(remembered?.Phone) == Canon(Rows(4)[3]) && seenMemory.All(p => p == Canon(Rows(4)[3])),
+            r.Check(sent && Canon(remembered?.Phone) == Canon(Rows(4)[3]) && seenMemory.All(p => p == Canon(Rows(4)[3]))
+                    && ChatReader.LastTrace.Contains("hafıza"),
                 "odak kabuktayken daha önce görülen hesap hemen bulundu (gizli hesapta açılan sohbet de doğru)",
                 $"{Mask(remembered?.Phone)} · {ChatReader.LastTrace}");
 

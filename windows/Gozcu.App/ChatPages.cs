@@ -327,7 +327,9 @@ public static partial class ChatReader
         }
         else if (settled && pages.FirstOrDefault(p => p.Id == hitId) is { } hitPage)
             scope = new PageScope(hitPage.Doc, hitPage.Frame, true, pages.Count, "isabet testi (ikinci cevap)");
-        trace?.Append($"{pages.Count} sayfa, {ocrNote} · ");
+        var hitPart = hitId is null ? "isabet yok" : settled ? "isabet ikinci cevapta değişti" : "isabet değişmedi";
+        if (ocr is not null && hitId is not null) hitPart += ocr.Id == hitId ? " (görüntüyle aynı sayfa)" : " (görüntüden FARKLI sayfa)";
+        trace?.Append($"{pages.Count} sayfa, {ocrNote}, {hitPart} · ");
         lock (pageLock) recentGuess = (key, revision, Stopwatch.GetTimestamp(), scope);
         undecided = scope is null;
         return scope;
