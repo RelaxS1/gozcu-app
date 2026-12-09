@@ -289,12 +289,15 @@ public static partial class SelfTest
                 r.Check(real && savedSent && savedChat?.ChatName == "Anna Müller" && savedChat.Phone is null
                         && savedSeen.All(p => p == Canon(before?.Phone)),
                     $"[{mode}] küçültülmüş sayfada (başlık altında \"Bugün\" / \"Engelle\") kayıtlı kişinin ADI okundu",
-                    $"ad {(savedChat?.ChatName is { } sn ? (ChatHeader.NotAName(sn) ? "GÜN/DÜĞME YAZISI" : sn == "Anna Müller" ? "doğru" : "başka") : "yok")} · {savedTrace}");
+                    $"ad {(savedChat?.ChatName is { } sn ? (ChatHeader.NotAName(sn) ? "GÜN/DÜĞME YAZISI" : sn == "Anna Müller" ? "doğru" : "başka") : "yok")}"
+                    + $"{(real && savedSent ? "" : " · KOMUT ONAYI GELMEDİ")}"
+                    + $"{(savedSeen.Any(p => p != Canon(before?.Phone)) ? " · ARADA GÖRÜLEN: " + string.Join(",", savedSeen.Distinct().Select(p => "…" + p[^2..])) : "")} · {savedTrace}");
                 var phoneSent = await Command($"sohbet {n} 1");
                 var (phoneChat, phoneSeen) = await ReadWatching(c => Canon(c?.Phone) == Canon(Rows(n)[1]));
                 r.Check(phoneSent && Canon(phoneChat?.Phone) == Canon(Rows(n)[1]) && phoneSeen.All(p => p == Canon(Rows(n)[1])),
                     $"[{mode}] küçültülmüş sayfada kayıtsız kişinin NUMARASI okundu",
-                    $"{Mask(phoneChat?.Phone)} · {ChatReader.LastTrace}");
+                    $"{Mask(phoneChat?.Phone)}{(phoneSent ? "" : " · KOMUT ONAYI GELMEDİ")}"
+                    + $"{(phoneSeen.Any(p => p != Canon(Rows(n)[1])) ? " · ARADA GÖRÜLEN: " + string.Join(",", phoneSeen.Distinct().Select(p => "…" + p[^2..])) : "")} · {ChatReader.LastTrace}");
             }
             await RealLayout(2, "derin");
             await RealLayout(5, "simge");
