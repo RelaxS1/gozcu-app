@@ -96,6 +96,38 @@ public static partial class ChatReader
         try { return string.Join(".", element.GetRuntimeId()); } catch { return ""; }
     }
 
+    /// <summary>İçerik penceresindeki (WebView2) en büyük sayfa: yalnız ilk birkaç kat gezilir, sayfanın içine inilmez.</summary>
+    static PageScope? ContentPage(AutomationElement root, Rect window)
+    {
+        var queue = new Queue<(AutomationElement Element, int Depth)>();
+        queue.Enqueue((root, 0));
+        PageDoc? best = null;
+        var expanded = 0;
+        while (queue.Count > 0 && expanded < 40)
+        {
+            var (node, depth) = queue.Dequeue();
+            AutomationElementCollection children;
+            try { using (DocumentCache.Activate()) children = node.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition); }
+            catch { continue; }
+            expanded++;
+            foreach (AutomationElement child in children)
+            {
+                ControlType type;
+                Rect frame;
+                try { type = child.Cached.ControlType; frame = child.Cached.BoundingRectangle; }
+                catch { continue; }
+                if (type == ControlType.Document)
+                {
+                    if (Big(frame, window) && (best is null || frame.Width * frame.Height > best.Frame.Width * best.Frame.Height))
+                        best = new PageDoc(child, IdOf(child), frame);
+                    continue;
+                }
+                if (depth < 4) queue.Enqueue((child, depth + 1));
+            }
+        }
+        return best is null ? null : new PageScope(best.Doc, best.Frame, false, 1, "WebView2 penceresi");
+    }
+
     static bool Big(Rect frame, Rect window) => !frame.IsEmpty && frame.Width > window.Width * 0.5 && frame.Height > Math.Min(150, window.Height * 0.3);
 
     static bool Alive(PageDoc page)
@@ -229,6 +261,9 @@ public static partial class ChatReader
     public static PageScope? ResolvePage(IntPtr hwnd, AutomationElement root, Rect window, double scale, StringBuilder? trace, out bool undecided)
     {
         undecided = false;
+        // WhatsApp masaüstü: kök WebView2'nin kendi penceresi. Odak ve isabet testi uygulama penceresinde kalır (o pencere
+        // isabet almaz); tek sayfadır, sayfa doğrudan kökün altında aranır.
+        if (ChatContentWindow.For(hwnd) != hwnd && ContentPage(root, window) is { } direct) return direct;
         var rootId = IdOf(root);
         List<PageDoc>? chain = null;
         var foreground = Native.GetForegroundWindow() == hwnd;
