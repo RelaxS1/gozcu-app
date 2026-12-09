@@ -10,8 +10,10 @@ namespace Gozcu.App;
 /// <summary>Öndeki sohbet: uygulama, pencere başlığı ve (okunabildiyse) karşı tarafın numarası.</summary>
 public sealed record ChatIdentity(string ProcessName, string AppName, string WindowTitle, IntPtr Hwnd, string? Phone, string? ChatName)
 {
-    /// <summary>Kayıtlı kişi için hatırlanan numaranın anahtarı.</summary>
-    public string? NameKey => ChatName is null ? null : $"{ProcessName}|{ChatName}";
+    /// <summary>Kayıtlı kişi için hatırlanan numaranın anahtarı. Ferdium'da hesaba bağlı: iki hesaptaki aynı ad farklı kişidir.</summary>
+    public string? NameKey => ChatName is null ? null : AccountKey.Length > 0 ? $"{ProcessName}|{AccountKey}|{ChatName}" : $"{ProcessName}|{ChatName}";
+    /// <summary>3.4.1 öncesi anahtar (hesapsız): eski kayıtlar bulunabilsin diye yalnız okunur.</summary>
+    public string? LegacyNameKey => ChatName is null ? null : $"{ProcessName}|{ChatName}";
     /// <summary>Sohbet ipuçlarının bağlandığı anahtar: numara, yoksa kişi adı, yoksa pencere.</summary>
     public string ConversationKey => Phone ?? NameKey ?? $"{ProcessName}|{WindowTitle}";
 
@@ -200,9 +202,9 @@ public static partial class ChatReader
         }
         var scale = Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0);
         // Tam tarama da okuduğu öğeyi sondaya bırakır (yoksa izleyici her 90 ms'de yeniden tam okur).
-        (string? Phone, string? Name) Slow(AutomationElement? doc)
+        (string? Phone, string? Name) Slow(AutomationElement? doc, double? bandBottom = null)
         {
-            var result = SlowHeader(root, window, scale, doc, trace);
+            var result = SlowHeader(root, window, scale, doc, trace, bandBottom);
             Volatile.Write(ref probe, lastHit is { } hit ? new HeaderProbe(hwnd, hit.Element, hit.Text) : null);
             lastHit = null;
             return result;
@@ -224,8 +226,10 @@ public static partial class ChatReader
             trace.Append(head.Trace);
             Volatile.Write(ref headerRegion, head.Region is { } hr ? new HeaderRegion(hwnd, revision, Stopwatch.GetTimestamp(), hr) : null);
             Volatile.Write(ref probe, head.Element is { } el ? new HeaderProbe(hwnd, el, head.ElementText ?? "") : null);
-            if (head.Phone is not null || head.Name is not null || head.Complete) return (head.Phone, head.Name);
-            return Slow(scope.Doc);
+            // Yarım kalan gezintide numara yoksa bulunan "ad" başlığın kendisi olmayabilir: tam taramaya geçilir.
+            if (head.Phone is not null || head.Complete) return (head.Phone, head.Name);
+            trace.Append("gezinti yarım, tam tarama · ");
+            return Slow(scope.Doc, head.BandBottom);
         }
         var active = scope?.Doc;
         if (active is not null)
@@ -401,7 +405,8 @@ public static partial class ChatReader
         return (null, name);
     }
 
-    static (string? Phone, string? Name) SlowHeader(AutomationElement root, Rect window, double scale, AutomationElement? active, StringBuilder trace)
+    static (string? Phone, string? Name) SlowHeader(AutomationElement root, Rect window, double scale, AutomationElement? active, StringBuilder trace,
+        double? bandBottom = null)
     {
         Rect band;
         if (active is { } doc)
@@ -411,7 +416,9 @@ public static partial class ChatReader
             var composer = Composer(doc, page);
             if (composer is { } box) left = Math.Max(page.X + page.Width * 0.22, box.X - 140 * scale);
             // WhatsApp başlığı 59–64 px: 72 px şerit başlığı alır, altındaki ilk mesaj balonunu (merkezi daha aşağıda) almaz.
-            band = new Rect(left, page.Y, Math.Max(10, page.Right - left), 72 * scale);
+            // Başlığın gerçek alt kenarı biliniyorsa (kapsamlı okuma) şerit orada biter (küçültülmüş sayfada gün ayırıcısı).
+            var height = bandBottom is { } b ? Math.Clamp(b - page.Y, 20, 100 * scale) : 72 * scale;
+            band = new Rect(left, page.Y, Math.Max(10, page.Right - left), height);
             trace.Append($"açık görünüm var · yazı kutusu {(composer is null ? "yok" : "var")} · ");
         }
         else
@@ -449,9 +456,10 @@ public static partial class ChatReader
                 phoneHit ??= (element, info.Text);
                 continue;
             }
+            if (ChatHeader.NotAName(subject)) continue;
             if (info.Type == ControlType.Button)
             {
-                if (commaName is null && info.Text.Contains(',') && subject.Length is > 0 and <= 60) { commaName = subject; commaHit = (element, info.Text); }
+                if (commaName is null && info.Text.Contains(',') && LooksLikeName(subject)) { commaName = subject; commaHit = (element, info.Text); }
                 if (info.Frame.Width > wideWidth) { wideWidth = info.Frame.Width; wideButton = WithoutStatus(subject); }
             }
             if (firstText is null && info.Type == ControlType.Text && LooksLikeName(subject)) { firstText = subject; textHit = (element, info.Text); }
@@ -478,14 +486,16 @@ public static partial class ChatReader
         return m.Success ? PaydaPhone.Detect(m.Value) : null;
     }
 
-    static readonly Regex Status = new(@"\s+(çevrimiçi|son görülme.*|yazıyor.*|ses kaydediyor.*|online|zuletzt.*|schreibt.*|tippt.*|last seen.*|typing.*|recording.*|kişi bilgisi.*|grup bilgisi.*|click here.*|buraya tıklayın.*)$", RegexOptions.IgnoreCase);
+    static readonly Regex Status = new(@"\s+(çevrimiçi|son görülme.*|yazıyor.*|ses kaydediyor.*|online|zuletzt.*|schreibt.*|tippt.*|last seen.*|typing.*|recording.*|kişi bilgi.*|grup bilgi.*|click here.*|buraya tıkla.*|hier klicken.*|klicke hier.*|cliquez.*)$", RegexOptions.IgnoreCase);
 
     /// <summary>Başlık düğmesinin adından durum yazısını atar ("Anna Müller son görülme bugün 14:02" → "Anna Müller").</summary>
     public static string WithoutStatus(string text) => Status.Replace(text.Trim(), "").Trim();
 
-    static readonly Regex StatusWords = new(@"^(çevrimiçi|online|yazıyor|schreibt|typing|son görülme|zuletzt|last seen|kişi bilgisi|profil)", RegexOptions.IgnoreCase);
+    static readonly Regex StatusWords = new(@"^(çevrimiçi|online|yazıyor|schreibt|typing|son görülme|zuletzt|last seen|kişi bilgi|grup bilgi|profil|buraya tıkla|click here|hier klicken|klicke hier|cliquez)", RegexOptions.IgnoreCase);
 
-    static bool LooksLikeName(string text) => text.Length is > 0 and <= 60 && !StatusWords.IsMatch(text) && !text.All(c => char.IsDigit(c) || char.IsPunctuation(c) || char.IsWhiteSpace(c));
+    /// <summary>Kişi adı gibi mi? Durum yazıları, gün ayırıcıları ("Bugün", "Dün", tarih) ve WhatsApp düğmeleri ("Engelle") değil.</summary>
+    static bool LooksLikeName(string text) => text.Length is > 0 and <= 60 && !StatusWords.IsMatch(text) && !ChatHeader.NotAName(text)
+        && !text.All(c => char.IsDigit(c) || char.IsPunctuation(c) || char.IsWhiteSpace(c));
 
     /// <summary>Açık sohbetin yazı kutusu: sayfanın alt yarısında, sağ tarafta duran düzenleme alanı.</summary>
     static Rect? Composer(AutomationElement doc, Rect page)

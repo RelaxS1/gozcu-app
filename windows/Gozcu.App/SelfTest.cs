@@ -179,6 +179,7 @@ public static partial class SelfTest
         chatWindow.Close();
 
         // 8) Ferdium'da 5 WhatsApp hesabı (sahibin kurulumu): Electron ile birebir yapı kopyası
+        NameMemoryTest(r);
         await FerdiumTest(r, dir);
         await RaporTest(r, dir);
     }

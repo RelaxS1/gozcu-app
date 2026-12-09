@@ -33,7 +33,8 @@ public static partial class ChatReader
     sealed record Memory(PageDoc Page, bool ByFocus);
 
     /// <summary>Sayfa başlığının okunması (kapsamlı yol).</summary>
-    sealed record Head(string? Phone, string? Name, AutomationElement? Element, string? ElementText, Rect? Region, bool Complete, string Trace)
+    sealed record Head(string? Phone, string? Name, AutomationElement? Element, string? ElementText, Rect? Region, bool Complete, string Trace,
+        double? BandBottom = null)
     {
         public string Key => Phone is { } p ? PaydaPhone.Canonical(p) : Name is { } n ? "ad:" + n : "";
     }
@@ -100,9 +101,18 @@ public static partial class ChatReader
         try { return !page.Doc.Current.BoundingRectangle.IsEmpty; } catch { return false; }
     }
 
-    /// <summary>Öğeden pencere köküne yürür; yoldaki büyük belgeler (içten dışa). Öğe bu pencerede değilse null.</summary>
-    static List<PageDoc>? DocsAbove(AutomationElement? start, string rootId, Rect window)
+    /// <summary>
+    /// Öğeden pencere köküne yürür; yoldaki büyük belgeler (içten dışa). Öğe bu pencerede değilse null.
+    /// <paramref name="detachedOk"/>: öğenin bu pencereye ait olduğu başka yoldan kesinse (pencere önde ve odak/nokta onda)
+    /// kök hiç görülmese de belgeler kabul edilir. WhatsApp'ın yeni Windows uygulaması sayfayı (WebView2) pencerenin
+    /// erişilebilirlik ağacına bağlamıyor: sayfadan yukarı yürüyünce pencereye değil masaüstüne varılıyor (EFE, 3.4.0).
+    /// </summary>
+    static List<PageDoc>? DocsAbove(AutomationElement? start, string rootId, Rect window, bool detachedOk = false) =>
+        DocsAbove(start, rootId, window, detachedOk, out _);
+
+    static List<PageDoc>? DocsAbove(AutomationElement? start, string rootId, Rect window, bool detachedOk, out bool detached)
     {
+        detached = false;
         if (start is null || rootId.Length == 0) return null;
         var docs = new List<PageDoc>();
         var walker = TreeWalker.ControlViewWalker;
@@ -122,7 +132,12 @@ public static partial class ChatReader
             if (type == ControlType.Document && Big(frame, window)) docs.Add(new PageDoc(node, id, frame));
             try { node = walker.GetParent(node, DocumentCache); } catch { return null; }
         }
-        return null;
+        // Kök görülmedi. Pencereye ait olduğu kesinse ve belgeler pencerenin içindeyse (kopuk ağaç) kabul.
+        if (!detachedOk || docs.Count == 0) return null;
+        var inside = new Rect(window.X - 8, window.Y - 8, window.Width + 16, window.Height + 16);
+        if (!docs.All(d => inside.Contains(d.Frame))) return null;
+        detached = true;
+        return docs;
     }
 
     /// <summary>Belgenin içindeki büyük belgeler (Ferdium kabuğunda her hesabın sayfası). Tek sayfalık pencerede boştur.</summary>
@@ -214,11 +229,13 @@ public static partial class ChatReader
         undecided = false;
         var rootId = IdOf(root);
         List<PageDoc>? chain = null;
+        var foreground = Native.GetForegroundWindow() == hwnd;
         try
         {
             AutomationElement? focused;
             using (DocumentCache.Activate()) focused = AutomationElement.FocusedElement;
-            chain = DocsAbove(focused, rootId, window);
+            chain = DocsAbove(focused, rootId, window, foreground, out var detached);
+            if (detached) trace?.Append("ağaç kopuk (odak) · ");
         }
         catch { }
 
@@ -263,10 +280,13 @@ public static partial class ChatReader
             List<PageDoc>? docs = null;
             try
             {
+                var point = new Point(window.X + window.Width * fx, window.Y + window.Height * fy);
+                // Nokta gerçekten bu pencerenin üstünde mi (kart ya da başka pencere örtmüyor)? Öyleyse kopuk ağaç da kabul.
+                var ours = foreground && Native.GetAncestor(Native.WindowFromPoint(new Native.POINT((int)point.X, (int)point.Y)), 2) == hwnd;
                 AutomationElement? hit;
-                using (DocumentCache.Activate())
-                    hit = AutomationElement.FromPoint(new Point(window.X + window.Width * fx, window.Y + window.Height * fy));
-                docs = DocsAbove(hit, rootId, window);
+                using (DocumentCache.Activate()) hit = AutomationElement.FromPoint(point);
+                docs = DocsAbove(hit, rootId, window, ours, out var detached);
+                if (detached) trace?.Append("ağaç kopuk (nokta) · ");
             }
             catch { }
             if (docs is not { Count: > 0 }) continue;
@@ -409,16 +429,23 @@ public static partial class ChatReader
     /// Kapsamın (yalnız o sayfanın) içinde, verilen alanlara değen öğeleri genişlik öncelikli gezer: alanın dışında kalan
     /// dallar (sohbet listesi, mesajlar) hiç açılmaz. İç içe başka sayfaya girilmez.
     /// </summary>
-    static List<Node> Walk(AutomationElement scope, Rect[] areas, int maxExpand, int maxMilliseconds, out bool complete)
+    static List<Node> Walk(AutomationElement scope, Rect[] areas, int maxExpand, int maxMilliseconds, out bool complete) =>
+        Walk(scope, areas, maxExpand, maxMilliseconds, out complete, out _);
+
+    static List<Node> Walk(AutomationElement scope, Rect[] areas, int maxExpand, int maxMilliseconds, out bool complete, out string note)
     {
         var found = new List<Node>();
         var queue = new Queue<(AutomationElement Element, int Depth)>();
+        // Boyutsuz düğümler (çerçevesi boş: gizli/kırpılmış öğeler) sona bırakılır: gerçek WhatsApp sayfasında yüzlercesi
+        // var ve bütçeyi başlığa ulaşmadan bitiriyorlardı.
+        var later = new Queue<(AutomationElement Element, int Depth)>();
         queue.Enqueue((scope, 0));
         var watch = Stopwatch.StartNew();
         var expanded = 0;
-        while (queue.Count > 0 && expanded < maxExpand && watch.ElapsedMilliseconds < maxMilliseconds)
+        var unsized = 0;
+        while ((queue.Count > 0 || later.Count > 0) && expanded < maxExpand && watch.ElapsedMilliseconds < maxMilliseconds)
         {
-            var (node, depth) = queue.Dequeue();
+            var (node, depth) = queue.Count > 0 ? queue.Dequeue() : later.Dequeue();
             AutomationElementCollection children;
             try { using (WalkCache.Activate()) children = node.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition); }
             catch { continue; }
@@ -442,16 +469,22 @@ public static partial class ChatReader
                 if (sized && (offscreen || !areas.Any(a => a.IntersectsWith(frame)))) continue;
                 if (type == ControlType.Document) continue;
                 if (sized) found.Add(new Node(child, frame, name, type, id));
-                if (depth < 64) queue.Enqueue((child, depth + 1));
+                else unsized++;
+                if (depth < 64) (sized ? queue : later).Enqueue((child, depth + 1));
             }
         }
+        // Tam: alana değen (çerçeveli) her düğüm açıldı. Açılmadan kalan boyutsuz düğümler yalnız izde belirtilir.
         complete = queue.Count == 0;
+        note = $"{expanded} açılım{(unsized > 0 ? $", {unsized} boyutsuz" : "")}{(complete && later.Count > 0 ? $" ({later.Count} boyutsuz açılmadı)" : "")}";
         return found;
     }
 
     /// <summary>
     /// Başlık, YALNIZ verilen sayfanın içinde: sohbet bölmesinin sol kenarı (WhatsApp'ın "main" bölmesi ya da yazı kutusu)
-    /// bulunur, üstteki 72 px şeritte numara (yoksa kişi adı) aranır. Nokta sorusu kullanılmaz.
+    /// bulunur, başlık şeridinde numara (yoksa kişi adı) aranır. Nokta sorusu kullanılmaz.
+    /// Şerit, başlığın GERÇEK alt kenarında biter (başlık kutusu ya da hemen altından başlayan mesaj alanı): sayfa küçültülmüş
+    /// (yakınlaştırma &lt; %100) olunca sabit 72 px şerit başlığın altındaki "Bugün" gün ayırıcısını ve "Engelle" düğmesini
+    /// de alıyordu; bunlar kişi adı sanılıyordu (EFE, 3.4.0).
     /// </summary>
     static Head ScopedHeader(PageDoc page, double scale)
     {
@@ -459,7 +492,9 @@ public static partial class ChatReader
         var top = new Rect(f.X + f.Width * 0.2, f.Y, f.Width * 0.8, 72 * scale);
         var bottom = new Rect(f.X + f.Width * 0.5, Math.Max(f.Y, f.Bottom - 90 * scale), f.Width * 0.5, Math.Min(f.Height, 90 * scale));
         var watch = Stopwatch.StartNew();
-        var nodes = Walk(page.Doc, [top, bottom], 500, 350, out var complete);
+        // Önce yalnız başlık şeridi gezilir; sohbet bölmesi ("main") orada bulunursa yazı kutusu alanına hiç inilmez —
+        // gezinti bütçesi başlığa kalır (yarım kalan gezinti başlığı kaçırıp altındaki yazıyı ad sanıyordu).
+        var nodes = Walk(page.Doc, [top], 700, 450, out var complete, out var walkNote);
 
         double? paneLeft = null;
         var source = "tahmin";
@@ -469,7 +504,7 @@ public static partial class ChatReader
         if (paneLeft is null)
         {
             Rect? composer = null;
-            foreach (var n in nodes)
+            foreach (var n in Walk(page.Doc, [bottom], 400, 250, out _))
                 if (n.Type == ControlType.Edit && n.Frame.Width > 160 * scale && n.Frame.Height is > 20 and < 160
                     && n.Frame.X > f.X + f.Width * 0.2 && n.Frame.Width < f.Width * 0.85 && n.Frame.Y + n.Frame.Height / 2 > f.Y + f.Height * 0.6
                     && (composer is null || n.Frame.Width > composer.Value.Width))
@@ -477,13 +512,18 @@ public static partial class ChatReader
             if (composer is { } box) { paneLeft = Math.Max(f.X + f.Width * 0.22, box.X - 140 * scale); source = "yazı kutusu"; }
         }
         var left = paneLeft ?? f.X + f.Width * 0.30;
-        var band = new Rect(left, f.Y, Math.Max(10, f.Right - left), 72 * scale);
-        var region = f.Right - left >= 120 * scale ? new Rect(left, f.Y + 4 * scale, Math.Min(f.Right, left + 430 * scale) - left, 56 * scale) : (Rect?)null;
+        var headerBottom = HeaderBottom(nodes, f, left, scale, out var bottomHow);
+        var bandHeight = headerBottom is { } hb ? Math.Clamp(hb - f.Y, 20, 100 * scale) : 72 * scale;
+        var band = new Rect(left, f.Y, Math.Max(10, f.Right - left), bandHeight);
+        var region = f.Right - left >= 120 * scale
+            ? new Rect(left, f.Y + 4 * scale, Math.Min(f.Right, left + 430 * scale) - left, Math.Max(16, Math.Min(56 * scale, bandHeight - 6 * scale)))
+            : (Rect?)null;
 
         string? phone = null, commaName = null, firstText = null, wideButton = null;
         Node? phoneNode = null, nameNode = null;
         var wideWidth = 0.0;
         var inBand = 0;
+        var skipped = 0;
         foreach (var n in nodes)
         {
             if (n.Name.Length == 0 || !Inside(band, n.Frame)) continue;
@@ -498,18 +538,46 @@ public static partial class ChatReader
                 continue;
             }
             if (phone is not null) continue;
+            if (ChatHeader.NotAName(subject)) { skipped++; continue; }
             if (n.Type == ControlType.Button)
             {
-                if (commaName is null && n.Name.Contains(',') && subject.Length is > 0 and <= 60) commaName = subject;
+                if (commaName is null && n.Name.Contains(',') && LooksLikeName(subject)) commaName = subject;
                 if (n.Frame.Width > wideWidth) { wideWidth = n.Frame.Width; wideButton = WithoutStatus(subject); }
             }
             if (firstText is null && n.Type == ControlType.Text && LooksLikeName(subject)) { firstText = subject; nameNode = n; }
         }
-        var trace = $"kapsamlı okuma · bölme {source} · {nodes.Count} öğe{(complete ? "" : " (yarım)")} · şeritte {inBand} · {watch.ElapsedMilliseconds} ms ";
+        var trace = $"kapsamlı okuma · bölme {source} · başlık altı {bottomHow} · {nodes.Count} öğe, {walkNote}{(complete ? "" : " (yarım)")} · " +
+            $"şeritte {inBand}{(skipped > 0 ? $" ({skipped} gün/düğme yazısı atlandı)" : "")} · {watch.ElapsedMilliseconds} ms ";
         if (phone is not null)
-            return new Head(phone, null, phoneNode?.Element, phoneNode?.Name, region, complete, trace);
+            return new Head(phone, null, phoneNode?.Element, phoneNode?.Name, region, complete, trace, f.Y + bandHeight);
         var name = commaName ?? firstText ?? (wideButton is { Length: > 0 } w && LooksLikeName(w) ? w : null);
         var probeNode = name is not null && name == firstText ? nameNode : null;
-        return new Head(null, name, probeNode?.Element, probeNode?.Name, region, complete, trace);
+        return new Head(null, name, probeNode?.Element, probeNode?.Name, region, complete, trace, f.Y + bandHeight);
+    }
+
+    /// <summary>
+    /// Başlığın alt kenarı (ekran pikseli): sohbet sütununun en üstündeki, sütun genişliğinde ve başlık yüksekliğindeki kutu
+    /// (WhatsApp'ın &lt;header&gt;'ı) ya da başlığın hemen altından başlayan uzun mesaj alanı. Bulunamazsa null.
+    /// </summary>
+    static double? HeaderBottom(List<Node> nodes, Rect page, double left, double scale, out string how)
+    {
+        double? header = null, conversation = null;
+        foreach (var n in nodes)
+        {
+            var r = n.Frame;
+            // Sohbet sütunu: sayfanın sağ kenarına dayanır, sol kenarı listenin sağında.
+            // (Sol kenar tahminse — "main" bulunamadı — 60 px pay.)
+            if (r.Right < page.Right - 10 * scale || r.Left < page.X + page.Width * 0.15 || r.Left > left + 60 * scale
+                || r.Width < Math.Max(page.Width * 0.3, (page.Right - Math.Max(left, r.Left)) * 0.85)) continue;
+            if (Math.Abs(r.Top - page.Top) <= 6 * scale && r.Height >= 24 && r.Height <= 100 * scale)
+                header = Math.Max(header ?? 0, r.Bottom);
+            else if (r.Top > page.Top + 24 && r.Top < page.Top + 110 * scale && r.Height >= 120 * scale)
+                conversation = Math.Min(conversation ?? double.MaxValue, r.Top);
+        }
+        if (header is { } h && conversation is { } c) { how = "kutu+mesaj alanı"; return Math.Min(h, c); }
+        if (header is { } onlyHeader) { how = "başlık kutusu"; return onlyHeader; }
+        if (conversation is { } onlyConversation) { how = "mesaj alanı"; return onlyConversation; }
+        how = "bulunamadı (72 px)";
+        return null;
     }
 }

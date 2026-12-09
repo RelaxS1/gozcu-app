@@ -255,6 +255,44 @@ public static partial class SelfTest
             try { File.WriteAllText(Path.Combine(dir, "tani-paketi-ferdium.txt"), dump); } catch { }
             r.Check(dump.Contains("üst üste sayfalar") && !dump.Contains("79 84") && !dump.Contains("Anna"),
                 "tanı paketi Ferdium'daki üst üste hesapları gösteriyor (numara yok)", dump.Split('\n').FirstOrDefault(x => x.StartsWith("açık sayfa")) ?? "");
+
+            // 8) EFE videosu (9 Ara 2026): sayfa küçültülmüş, başlığın hemen altında "Bugün" ayırıcısı ve "Engelle" düğmesi,
+            //    başlık derin ve önünde boyutsuz yüzlerce düğüm. 3.4.0 "Bugün"ü kişi adı sandı (kayıtlı numara yapıştı).
+            //    Beklenen: kayıtlı kişide ADI, kayıtsızda NUMARASI; gün/düğme yazısı bir an bile ad olarak okunmaz.
+            await Click(hwnd, "sekme 2");
+            await WaitTitle(hwnd, "Ferdium - Destek");
+            var real = await Command("gercekci 2");
+            await Task.Delay(300);
+            var badNames = new List<string>();
+            async Task<(ChatIdentity? Chat, List<string> Seen)> ReadWatching(Func<ChatIdentity?, bool> done)
+            {
+                var seen = new List<string>();
+                ChatIdentity? chat = null;
+                for (var i = 0; i < 25; i++)
+                {
+                    try { chat = await Task.Run(() => ChatReader.Read(hwnd, refreshHeader: true)); } catch { chat = null; }
+                    if (chat?.Phone is { } p) seen.Add(Canon(p));
+                    if (chat?.ChatName is { } name && (ChatHeader.NotAName(name) || name.Contains("Kişilere", StringComparison.Ordinal)))
+                        badNames.Add(name);
+                    if (done(chat)) break;
+                    await Task.Delay(120);
+                }
+                return (chat, seen);
+            }
+            var savedSent = await Command("sohbet 2 3");
+            var (savedChat, savedSeen) = await ReadWatching(c => c?.ChatName == "Anna Müller");
+            var savedTrace = ChatReader.LastTrace;
+            r.Check(real && savedSent && savedChat?.ChatName == "Anna Müller" && savedChat.Phone is null
+                    && savedSeen.All(p => p == Canon(Rows(2)[1])),
+                "küçültülmüş sayfada (başlık altında \"Bugün\" / \"Engelle\") kayıtlı kişinin ADI okundu",
+                $"ad {(savedChat?.ChatName is { } sn ? (ChatHeader.NotAName(sn) ? "GÜN/DÜĞME YAZISI" : sn == "Anna Müller" ? "doğru" : "başka") : "yok")} · {savedTrace}");
+            var phoneSent = await Command("sohbet 2 1");
+            var (phoneChat, phoneSeen) = await ReadWatching(c => Canon(c?.Phone) == Canon(Rows(2)[1]));
+            r.Check(phoneSent && Canon(phoneChat?.Phone) == Canon(Rows(2)[1]) && phoneSeen.All(p => p == Canon(Rows(2)[1])),
+                "küçültülmüş sayfada kayıtsız kişinin NUMARASI okundu (derin başlık, önünde boyutsuz düğümler)",
+                $"{Mask(phoneChat?.Phone)} · {ChatReader.LastTrace}");
+            r.Check(badNames.Count == 0, "\"Bugün\" / \"Engelle\" hiçbir okumada kişi adı sayılmadı",
+                badNames.Count == 0 ? "" : string.Join(", ", badNames.Distinct()));
         }
         catch (Exception e) { r.Check(false, "Ferdium 5 hesap sınaması durdu", e.GetType().Name + ": " + e.Message); }
         finally

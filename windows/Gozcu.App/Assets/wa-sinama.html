@@ -39,6 +39,11 @@
   footer { height: 62px; display: flex; align-items: center; padding: 0 16px; background: #202c33; flex: none; }
   footer .tool { width: 40px; height: 40px; }
   footer [role=textbox] { flex: 1; height: 42px; background: #2a3942; border-radius: 8px; padding: 10px; }
+  .gun { text-align: center; margin: 4px 0 6px; }
+  .gun span { background: #182229; color: #8696a0; border-radius: 8px; padding: 5px 12px; font-size: 12.5px; }
+  .yeni { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 4px 0 8px; }
+  .hap { width: 320px; text-align: center; border: 1px solid #2a3942; border-radius: 18px; padding: 7px; color: #00a884; }
+  .agir { width: 0; height: 0; overflow: hidden; }
 </style>
 </head>
 <body>
@@ -114,6 +119,26 @@
     document.getElementById('title').textContent = name;
     document.getElementById('status').textContent = isPhone ? 'çevrimiçi' : 'son görülme bugün 14:02';
     if (odak !== false) document.getElementById('composer').focus();
+  };
+  // EFE (9 Ara 2026) videosundaki gerçek düzen: Ferdium'da sayfa küçültülmüş (%75), başlığın hemen altında "Bugün" gün
+  // ayırıcısı ve kayıtsız kişi için "Kişilere ekle / Engelle" düğmeleri; gerçek WhatsApp başlığı derin iç içe ve önünde
+  // boyutsuz çok sayıda düğüm var (gezinti bütçesi başlığa yetmiyordu → altındaki "Bugün" ad sanıldı).
+  window.sinamaGercekci = () => {
+    if (document.body.dataset.gercekci) return;
+    document.body.dataset.gercekci = '1';
+    document.body.style.zoom = '0.75';
+    document.querySelector('.conv').insertAdjacentHTML('afterbegin',
+      '<div class="gun"><span dir="auto">Bugün</span></div>' +
+      '<div class="yeni"><div role="button" tabindex="0" class="hap">Kişilere ekle</div><div role="button" tabindex="0" class="hap">Engelle</div></div>');
+    const info = document.querySelector('header .info');
+    const title = document.getElementById('title');
+    const status = document.getElementById('status');
+    let heavy = '';
+    for (let k = 0; k < 900; k++) heavy += '<div role="group" class="agir"><span>·</span></div>';
+    info.innerHTML = '<div role="group">' + heavy + '</div><div role="group"><div role="group"><div role="group" id="derin"></div></div></div>' +
+      '<div role="group" id="durum"></div>';
+    document.getElementById('derin').appendChild(title);
+    document.getElementById('durum').appendChild(status);
   };
   const saved = location.hash === '#kayitli';
   document.getElementById('title').textContent = saved ? 'Anna Müller' : hesap ? '‪+41 79 84' + n + ' 79 5' + n + '‬' : '‪+41 79 841 79 53‬';

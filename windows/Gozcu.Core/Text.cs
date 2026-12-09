@@ -51,6 +51,64 @@ public static class ChatHeader
         var comma = cleaned.IndexOf(',');
         return (comma >= 0 ? cleaned[..comma] : cleaned).Trim();
     }
+
+    // Katlanmış biçim (küçük harf, aksansız): "Bugün" → "bugun", "Çarşamba" → "carsamba".
+    static readonly HashSet<string> Days = new(StringComparer.Ordinal)
+    {
+        "bugun", "dun", "today", "yesterday", "heute", "gestern", "vorgestern", "aujourd'hui", "aujourdhui", "hier",
+        "oggi", "ieri", "hoy", "ayer",
+        "pazartesi", "sali", "carsamba", "persembe", "cuma", "cumartesi", "pazar",
+        "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag",
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche",
+        "lunedi", "martedi", "mercoledi", "giovedi", "venerdi", "sabato", "domenica",
+    };
+
+    static readonly string[] Months =
+    [
+        "ocak", "subat", "mart", "nisan", "mayis", "haziran", "temmuz", "agustos", "eylul", "ekim", "kasim", "aralik",
+        "januar", "jänner", "janner", "februar", "marz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember",
+        "january", "february", "march", "may", "june", "july", "october", "december",
+        "janvier", "fevrier", "mars", "avril", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre",
+        "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "dicembre",
+    ];
+
+    // WhatsApp'ın sohbet bölmesindeki düğme ve bilgi yazıları (başlığın hemen altında durabilir).
+    static readonly HashSet<string> Controls = new(StringComparer.Ordinal)
+    {
+        "engelle", "engeli kaldir", "kisilere ekle", "kisi ekle", "sikayet et", "rapor et", "bildir", "tamam", "devam",
+        "block", "unblock", "add", "add to contacts", "report", "ok", "continue",
+        "blockieren", "blockierung aufheben", "hinzufugen", "zu kontakten hinzufugen", "melden",
+        "bloquer", "debloquer", "ajouter", "ajouter aux contacts", "signaler",
+        "blocca", "sblocca", "aggiungi", "aggiungi ai contatti", "segnala",
+        "siz", "sen", "biz", "you", "du", "sie", "vous", "tu", "mesaj", "message", "nachricht", "menu", "menü", "ara", "search", "suchen",
+        "yeni mesajlar", "new messages", "neue nachrichten", "nouveaux messages",
+    };
+
+    static readonly System.Text.RegularExpressions.Regex DateLike = new(
+        @"^(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2}\.?\s+\p{L}+\.?(\s+\d{4})?|\p{L}+\.?\s+\d{1,2}(,\s*\d{4})?|\d+\s+(okunmamis mesaj|unread messages?|ungelesene nachrichten?|messages? non lus?|messaggi non letti|messaggio non letto))$");
+
+    /// <summary>
+    /// Kişi adı OLAMAYACAK ekran yazısı: gün ayırıcıları ("Bugün", "Dün", gün adları, tarihler), okunmamış ayırıcısı ve
+    /// WhatsApp düğmeleri ("Engelle", "Kişilere ekle"). Başlık şeridi okunurken başlığın altındaki bu yazılar ad sanılırsa
+    /// kart yanlış "kişi" gösterir; o ada kaydedilen numara da her sohbete yapışır (Windows, 3.4.1 öncesi).
+    /// </summary>
+    public static bool NotAName(string text)
+    {
+        var folded = TextFolding.Fold(Subject(text)).Trim().TrimEnd('.', ':');
+        if (folded.Length == 0) return true;
+        if (Days.Contains(folded) || Controls.Contains(folded)) return true;
+        if (Months.Contains(folded)) return true;
+        if (DateLike.IsMatch(folded))
+        {
+            // "5 aralik", "aralik 5", "5. dezember 2026": sayının yanındaki kelime ay adıysa tarih.
+            var words = System.Text.RegularExpressions.Regex.Matches(folded, @"\p{L}+").Select(m => m.Value).ToList();
+            if (words.Count == 0 || words.All(w => Months.Contains(w) || w is "okunmamis" or "mesaj" or "unread" or "message" or "messages"
+                    or "ungelesene" or "ungelesen" or "nachricht" or "nachrichten" or "non" or "lu" or "lus" or "messaggi" or "messaggio" or "letti" or "letto"))
+                return true;
+        }
+        return false;
+    }
 }
 
 /// <summary>

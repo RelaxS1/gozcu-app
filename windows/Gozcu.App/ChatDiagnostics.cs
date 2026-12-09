@@ -21,6 +21,29 @@ public static class ChatDiagnostics
         return s.ToString();
     }
 
+    /// <summary>Öğeden yukarı: türler (D = belge), pencere köküne mi masaüstüne mi varıldığı (kopuk ağaç teşhisi).</summary>
+    static string Ancestry(AutomationElement? start, AutomationElement root)
+    {
+        if (start is null) return "odak yok";
+        var parts = new List<string>();
+        var node = start;
+        var walker = TreeWalker.ControlViewWalker;
+        for (var i = 0; i < 60 && node is not null; i++)
+        {
+            if (Automation.Compare(node, root)) { parts.Add("KÖK"); return string.Join("<", parts); }
+            try
+            {
+                var c = node.Current;
+                parts.Add(c.ControlType == ControlType.Document ? $"D{(int)c.BoundingRectangle.Width}x{(int)c.BoundingRectangle.Height}"
+                    : c.ControlType.ProgrammaticName.Replace("ControlType.", "")[..Math.Min(4, c.ControlType.ProgrammaticName.Length - 12)]);
+                node = walker.GetParent(node);
+            }
+            catch (Exception e) { parts.Add("hata " + e.GetType().Name); break; }
+        }
+        parts.Add(node is null ? "masaüstü (KÖKE VARILMADI)" : "…");
+        return string.Join("<", parts);
+    }
+
     static string Rel(Rect r, Rect page) => $"[{(int)(r.X - page.X)},{(int)(r.Y - page.Y)} {(int)r.Width}x{(int)r.Height}]";
 
     public static string Dump(IntPtr hwnd)
@@ -46,6 +69,8 @@ public static class ChatDiagnostics
             // Sonuç da maskeli: numaranın yalnız son 2 rakamı, ad yalnız "var/yok".
             sb.AppendLine($"başlık okuma: {Run(() => { var h = ChatReader.ReadHeader(hwnd, refresh: true); return $"numara {(h.Phone is { Length: > 2 } p ? "…" + p[^2..] : "yok")}, ad {(h.Name is null ? "yok" : "var")}"; })} · {ChatReader.LastTrace}");
             sb.AppendLine($"liste okuma: {Run(() => ChatReader.ListRows(hwnd)?.Rows.Count ?? -1)} satır · {ChatReader.LastListTrace}");
+            sb.AppendLine($"önde: {(Native.GetForegroundWindow() == hwnd ? "evet" : "hayır")} · odak zinciri: {Run(() => Ancestry(AutomationElement.FocusedElement, root))}");
+            sb.AppendLine($"pencere ağacındaki belgeler: {Run(() => root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document)).Count)}");
 
             // Başlık şeridi ve yazı kutusu noktalarında ne var (zincir: en içten dışa)
             sb.AppendLine("--- noktalar (en içten dışa: tür, konum, metin biçimi)");

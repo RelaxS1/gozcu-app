@@ -178,10 +178,14 @@ public static class Raporlayici
     static readonly Regex SayfaDeseni = new(@"sayfa: ([^·]+)", RegexOptions.Compiled);
 
     /// <summary>İzleyicinin her ham okuması. Durum değişince kara kutuya yazar; uzun süren aksaklık "eksik" raporu olur.</summary>
+    /// <summary>En son okunan sohbet penceresi: tanı isteği geldiğinde sohbet önde olmasa da onun dökümü alınır.</summary>
+    static IntPtr sonSohbet;
+
     public static void PaydaOkuma(ChatIdentity? chat, IntPtr hwnd)
     {
         if (!Etkin) return;
         if (chat is null) { okuma.BelirsizBas = okuma.BaslikYokBas = null; okuma.Son = null; return; }
+        sonSohbet = hwnd;
         var hesap = chat.AccountKey.Length > 0 ? $"{chat.AppName} · {chat.AccountKey}" : chat.AppName;
         OkumaIsle(hesap, chat.Phone, chat.ChatName, ChatReader.LastTrace, DateTime.Now, hwnd);
     }
@@ -202,7 +206,9 @@ public static class Raporlayici
             if (anahtar != okuma.Son)
             {
                 okuma.Son = anahtar;
-                Ekle(okumaOlaylari, $"{simdi:HH:mm:ss} {hesap}: {durumAdi}{(nasil.Length > 0 ? " · " + nasil : "")}{(sure >= 0 ? $" · {sure} ms" : "")}", OkumaOlaySiniri);
+                // Numarasız okumada (ad / okunamadı) okumanın izi de yazılır: "sorun var" denince nedeni görülsün.
+                var ayrinti = numara is null && !belirsiz ? " ‖ " + RaporMetni.Bas(RaporMetni.Maskele(iz), 400) : "";
+                Ekle(okumaOlaylari, $"{simdi:HH:mm:ss} {hesap}: {durumAdi}{(nasil.Length > 0 ? " · " + nasil : "")}{(sure >= 0 ? $" · {sure} ms" : "")}{ayrinti}", OkumaOlaySiniri);
             }
         }
         okuma.BelirsizBas = belirsiz ? okuma.BelirsizBas ?? simdi : null;
@@ -441,11 +447,37 @@ public static class Raporlayici
             };
             if (AyarOzeti() is { } a) ek["ayarlar"] = a;
             try { if (KabukBilgisi?.Invoke() is { } k) ek["kabuk"] = k; } catch (Exception e) { ek["kabuk"] = e.GetType().Name; }
+            if (AdHafizasi() is { } ah) ek["adHafizasi"] = ah;
             var on = Native.GetForegroundWindow();
-            if (on != IntPtr.Zero && ChatReader.ChatApp(on) is not null)
-                ek["taniDokumu"] = RaporMetni.Bas(RaporMetni.Maskele(MtaIcinde(() => ChatDiagnostics.Dump(on), TimeSpan.FromSeconds(8))), 15_000);
+            var onde = on != IntPtr.Zero && ChatReader.ChatApp(on) is not null;
+            // Sohbet önde değilse en son okunan sohbet penceresi (kullanıcı o an başka penceredeyken de neden görülsün).
+            var hedef = onde ? on : sonSohbet != IntPtr.Zero && Native.IsWindow(sonSohbet) ? sonSohbet : IntPtr.Zero;
+            if (hedef != IntPtr.Zero)
+                ek["taniDokumu"] = (onde ? "" : "(sohbet penceresi önde değildi; noktalar başka pencereye değebilir)\n")
+                    + RaporMetni.Bas(RaporMetni.Maskele(MtaIcinde(() => ChatDiagnostics.Dump(hedef), TimeSpan.FromSeconds(8))), 15_000);
             return ek;
         });
+    }
+
+    /// <summary>
+    /// Ada kaydedilmiş numaralar, kişisel veri olmadan: adın biçimi (harf → x), numaranın son 2 rakamı, gün/düğme yazısı mı.
+    /// Bir "ada" bağlı numara her sohbete yapışıyorsa buradan görülür.
+    /// </summary>
+    static JsonArray? AdHafizasi()
+    {
+        if (Ayar is not { } a || a.NameToPhone.Count == 0) return null;
+        var liste = new JsonArray();
+        foreach (var (anahtar, numara) in a.NameToPhone.Take(60))
+        {
+            var bol = anahtar.Split('|');
+            var ad = bol[^1];
+            var bicim = new string(ad.Take(40).Select(c => char.IsLetter(c) ? 'x' : char.IsDigit(c) ? '9' : c).ToArray());
+            var hesap = bol.Length >= 3 ? bol[1] : "(hesapsız)";
+            var ayni = a.NameToPhone.Values.Count(v => v == numara);
+            liste.Add($"{bol[0]} · {hesap} · {bicim} → …{new string(numara.Where(char.IsDigit).TakeLast(2).ToArray())}"
+                + $"{(ayni > 1 ? $" ({ayni} ada bağlı)" : "")}{(Gozcu.Core.ChatHeader.NotAName(ad) ? " · GÜN/DÜĞME YAZISI" : "")}");
+        }
+        return liste;
     }
 
     static JsonObject? AyarOzeti()

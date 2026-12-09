@@ -90,10 +90,33 @@ public sealed class AppSettings
         try
         {
             if (File.Exists(AppPaths.Settings))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(AppPaths.Settings), Json) ?? new AppSettings();
+            {
+                var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(AppPaths.Settings), Json) ?? new AppSettings();
+                settings.DropBadNames();
+                return settings;
+            }
         }
         catch (Exception e) { Log.Write("ayarlar okunamadı: " + e.GetType().Name); }
         return new AppSettings();
+    }
+
+    /// <summary>
+    /// 3.4.1 öncesi okuyucu başlığın altındaki gün ayırıcısını ("Bugün", "Pazar") ya da "Engelle" düğmesini kişi adı sanıyordu;
+    /// kullanıcı o "ada" numara kaydedince numara her sohbete yapışıyordu. Böyle kayıtlar silinir (kişi adları kalır).
+    /// </summary>
+    internal static List<string> BadNameKeys(IReadOnlyDictionary<string, string> map) =>
+        map.Keys.Where(k => ChatHeader.NotAName(k[(k.LastIndexOf('|') + 1)..])).ToList();
+
+    internal int DropBadNames()
+    {
+        var bad = BadNameKeys(NameToPhone);
+        foreach (var key in bad) NameToPhone.Remove(key);
+        if (bad.Count > 0)
+        {
+            Log.Write($"ad hafızası: {bad.Count} hatalı kayıt silindi (gün/düğme yazısı)");
+            Save();
+        }
+        return bad.Count;
     }
 
     public void Save()

@@ -304,7 +304,7 @@ public sealed class PaydaService
 
     public void OnChat(ChatIdentity? chat)
     {
-        if (chat is not null && chat.Phone is null && chat.NameKey is { } nameKey && Settings.NameToPhone.TryGetValue(nameKey, out var remembered))
+        if (chat is not null && chat.Phone is null && RememberedPhone(Settings.NameToPhone, chat) is { } remembered)
             chat = chat with { Phone = remembered };
         if (chat?.SameChat(CurrentChat) == true || (chat is null && CurrentChat is null)) return;
         var phoneChanged = chat?.Phone != CurrentChat?.Phone;
@@ -634,9 +634,20 @@ public sealed class PaydaService
 
     // ---------- Kayıt (Payda callable) ----------
 
+    /// <summary>
+    /// Ada kaydedilmiş numara. Önce hesaba bağlı anahtar, sonra 3.4.1 öncesi hesapsız anahtar. Gün/düğme yazısı ("Bugün",
+    /// "Engelle") hiçbir zaman ad sayılmaz: eskiden bunlara kaydedilen numara her sohbete yapışıyordu.
+    /// </summary>
+    internal static string? RememberedPhone(IReadOnlyDictionary<string, string> map, ChatIdentity chat)
+    {
+        if (chat.ChatName is not { } name || ChatHeader.NotAName(name)) return null;
+        if (chat.NameKey is { } key && map.TryGetValue(key, out var phone)) return phone;
+        return chat.LegacyNameKey is { } legacy && map.TryGetValue(legacy, out var old) ? old : null;
+    }
+
     void Remember(string phone)
     {
-        if (CurrentChat?.NameKey is { } nameKey && CurrentChat.Phone is null)
+        if (CurrentChat?.NameKey is { } nameKey && CurrentChat.Phone is null && CurrentChat.ChatName is { } chatName && !ChatHeader.NotAName(chatName))
         {
             Settings.NameToPhone[nameKey] = phone;
             Save();
