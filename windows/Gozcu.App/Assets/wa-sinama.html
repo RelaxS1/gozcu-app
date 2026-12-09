@@ -73,7 +73,17 @@
   </div>
 </div>
 <script>
-  const rows = [
+  // Çok hesaplı sınama (Ferdium kopyası): ?hesap=N → her hesabın kişileri ve açık sohbeti farklı numaralar.
+  const hesap = Number(new URLSearchParams(location.search).get('hesap') || 0);
+  const n = String(hesap);
+  const rows = hesap ? [
+    ['‪+41 78 90' + n + ' 03 8' + n + '‬', 'Cuma', 'Oke alles klar'],
+    ['‪+41 79 66' + n + ' 40 13‬', '14:02', 'oke'],
+    ['‪+90 505 99' + n + ' 58 41‬', 'dün', 'Fotoğraf'],
+    ['Anna Müller', 'Perşembe', '+41 77 123 45 67'],
+    ['‪+41 79 25' + n + ' 53 46‬', '12.11.2026', 'Bu mesaj silindi'],
+    ['‪+41 78 67' + n + ' 98 01‬', '09:15', 'Wie gehts babe'],
+  ] : [
     ['‪+41 78 907 03 82‬', 'Cuma', 'Oke alles klar'],
     ['‪+41 79 666 40 13‬', '14:02', 'oke'],
     ['‪+90 505 995 58 41‬', 'dün', 'Fotoğraf'],
@@ -93,12 +103,23 @@
       '<div class="top"><span dir="auto" title="' + name + '">' + name + '</span><div class="time">' + time + '</div></div>' +
       '<div class="prev"><span title="' + preview + '">' + preview + '</span></div></div></div></div>';
     if (i === 2) row.className = 'compact';
+    // WhatsApp gibi: satıra tıklayınca sohbet açılır, başlık o kişi olur, yazı kutusu odak alır.
+    row.addEventListener('click', () => window.sinamaAc(i, true));
     group.appendChild(row);
   });
+  // Sohbeti aç (sınama komutu da kullanır). odak=false: gizli hesapta açılır, odak alınmaz.
+  window.sinamaAc = (i, odak) => {
+    const name = rows[i][0];
+    const isPhone = name.includes('+');
+    document.getElementById('title').textContent = name;
+    document.getElementById('status').textContent = isPhone ? 'çevrimiçi' : 'son görülme bugün 14:02';
+    if (odak !== false) document.getElementById('composer').focus();
+  };
   const saved = location.hash === '#kayitli';
-  document.getElementById('title').textContent = saved ? 'Anna Müller' : '‪+41 79 841 79 53‬';
+  document.getElementById('title').textContent = saved ? 'Anna Müller' : hesap ? '‪+41 79 84' + n + ' 79 5' + n + '‬' : '‪+41 79 841 79 53‬';
   document.getElementById('status').textContent = saved ? 'son görülme bugün 14:02' : 'çevrimiçi';
-  document.title = 'WhatsApp';
+  // Okunmamış sayısı sayfa başlığında (Ferdium pencere başlığına geçer): "(2) WhatsApp".
+  document.title = hesap > 1 ? '(' + hesap + ') WhatsApp' : 'WhatsApp';
   document.getElementById('composer').focus();
 </script>
 </body>

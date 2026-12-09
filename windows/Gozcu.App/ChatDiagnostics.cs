@@ -36,9 +36,13 @@ public static class ChatDiagnostics
             sb.AppendLine($"Gözcü {Updater.CurrentVersion} · Windows {Environment.OSVersion.Version} · ölçek {scale:0.##}");
             sb.AppendLine($"uygulama: {app?.Process ?? "?"} ({app?.App ?? "sohbet uygulaması değil"}) · başlık: {Shape(Native.WindowTitle(hwnd))}");
             sb.AppendLine($"pencere: {(int)window.Width}x{(int)window.Height}");
-            var doc = ChatReader.ActiveDocument(root, window);
-            var page = doc?.Current.BoundingRectangle ?? window;
-            sb.AppendLine(doc is null ? "açık sayfa (Document): YOK" : $"açık sayfa: {Rel(page, window)}");
+            var resolution = new StringBuilder();
+            var scope = ChatReader.ResolvePage(hwnd, root, window, scale, resolution, out var undecided);
+            var doc = scope?.Doc;
+            var page = scope?.Page ?? window;
+            sb.AppendLine(doc is null
+                ? $"açık sayfa (Document): {(undecided ? "üst üste sayfalar, açık olan KESİN DEĞİL" : "YOK")} · {resolution}"
+                : $"açık sayfa: {Rel(page, window)} · {scope!.How}{(scope.Shared ? $" · üst üste sayfalar ({(scope.Pages > 0 ? scope.Pages.ToString() : "?")})" : "")} · {resolution}");
             // Sonuç da maskeli: numaranın yalnız son 2 rakamı, ad yalnız "var/yok".
             sb.AppendLine($"başlık okuma: {Run(() => { var h = ChatReader.ReadHeader(hwnd, refresh: true); return $"numara {(h.Phone is { Length: > 2 } p ? "…" + p[^2..] : "yok")}, ad {(h.Name is null ? "yok" : "var")}"; })} · {ChatReader.LastTrace}");
             sb.AppendLine($"liste okuma: {Run(() => ChatReader.ListRows(hwnd)?.Rows.Count ?? -1)} satır · {ChatReader.LastListTrace}");

@@ -1,0 +1,513 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Automation;
+using Gozcu.Core;
+
+namespace Gozcu.App;
+
+/// <summary>Okumanın yapıldığı açık sayfa (web belgesi) ve nasıl bulunduğu.</summary>
+/// <param name="Shared">Pencerede üst üste duran başka sayfalar da var (Ferdium'un gizli hesapları): noktaya sorulan
+/// "burada ne var" sorusunun cevabına güvenilmez, okuma yalnız bu sayfanın içinde yapılır.</param>
+public sealed record PageScope(AutomationElement Doc, Rect Page, bool Shared, int Pages, string How);
+
+/// <summary>
+/// ÇOK HESAPLI PENCERELER (Ferdium). Ferdium her WhatsApp hesabını ayrı bir web görünümünde tutar; gizli hesaplar
+/// silinmez, AYNI konumda z-index ile altta durur (ölçüldü: ferdium-app services.scss). Windows'ta bunun iki sonucu var:
+///  1) Erişilebilirlik ağacında beş hesabın başlığı, listesi, yazı kutusu üst üste ve hepsi "ekranda" görünür.
+///  2) Chromium "bu noktada ne var" sorusuna (UI Automation FromPoint) ilk seferde YAKLAŞIK cevap verir: z-index'i bilmez,
+///     ağaçta SONRA gelen görünümü — çoğu kez gizli bir hesabı — döndürür; gerçek cevap arka planda hesaplanır.
+/// Önceki okuyucu başlığı ve listeyi nokta sorularıyla okuduğu için bazı hesaplarda gizli hesabın kişisini okuyordu
+/// (numara yok / yanlış numara / kart değişmiyor). Burada üç yol birlikte kullanılır:
+///  A) Açık hesabın sayfası: klavye odağı (Ferdium hesap değişince odağı yeni hesaba taşır) + hesap başına hafıza
+///     (başlıktaki servis adı → sayfa) + iki kez sorulan isabet testi.
+///  B) Okuma yalnız o sayfanın İÇİNDE, konuma göre budanmış gezintiyle yapılır (Mac'teki AXWebArea araması gibi);
+///     değişiklik sondası da noktaya değil, okunan öğenin kendisine sorar.
+///  C) Görüntü teyidi: odak kabuktaysa ve hafıza yoksa ekranda GÖRÜNEN başlık OCR ile okunur ve hangi sayfanınkiyle
+///     eşleştiğine bakılır. Emin olunamazsa yanlış numara yerine okuma yapılmaz.
+/// </summary>
+public static partial class ChatReader
+{
+    sealed record PageDoc(AutomationElement Doc, string Id, Rect Frame);
+    sealed record Memory(PageDoc Page, bool ByFocus);
+
+    /// <summary>Sayfa başlığının okunması (kapsamlı yol).</summary>
+    sealed record Head(string? Phone, string? Name, AutomationElement? Element, string? ElementText, Rect? Region, bool Complete, string Trace)
+    {
+        public string Key => Phone is { } p ? PaydaPhone.Canonical(p) : Name is { } n ? "ad:" + n : "";
+    }
+
+    readonly record struct Node(AutomationElement Element, Rect Frame, string Name, ControlType Type, string AutomationId);
+
+    static readonly System.Windows.Automation.Condition DocumentCondition =
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document);
+    static readonly CacheRequest DocumentCache = MakeDocumentCache();
+    static readonly CacheRequest WalkCache = MakeWalkCache();
+
+    static readonly object pageLock = new();
+    static readonly Dictionary<string, (List<PageDoc> Pages, long At)> nestedPages = new();
+    static readonly Dictionary<string, Memory> pageForKey = new();
+    static readonly Dictionary<string, string> keyForPage = new();
+    static readonly HashSet<string> sharedKeys = new();
+    static readonly Dictionary<IntPtr, (string Key, long At)> keySeen = new();
+    static (string Key, string Id, long At)? pending;
+    static (string Key, int Revision, long At, PageScope? Scope)? recentGuess;
+
+    static CacheRequest MakeDocumentCache()
+    {
+        var cache = new CacheRequest { TreeScope = TreeScope.Element };
+        cache.Add(AutomationElement.ControlTypeProperty);
+        cache.Add(AutomationElement.BoundingRectangleProperty);
+        cache.Add(AutomationElement.RuntimeIdProperty);
+        return cache;
+    }
+
+    static CacheRequest MakeWalkCache()
+    {
+        var cache = new CacheRequest { TreeScope = TreeScope.Element };
+        cache.Add(AutomationElement.NameProperty);
+        cache.Add(AutomationElement.BoundingRectangleProperty);
+        cache.Add(AutomationElement.ControlTypeProperty);
+        cache.Add(AutomationElement.IsOffscreenProperty);
+        cache.Add(AutomationElement.AutomationIdProperty);
+        return cache;
+    }
+
+    /// <summary>Sınama: sayfa hafızasını ve önbellekleri unutur (hiç görülmemiş hesaplar gibi).</summary>
+    public static void ForgetPages()
+    {
+        lock (pageLock)
+        {
+            nestedPages.Clear(); pageForKey.Clear(); keyForPage.Clear(); sharedKeys.Clear(); keySeen.Clear(); focusSeen.Clear();
+            pending = null; recentGuess = null;
+        }
+        Volatile.Write(ref probe, null);
+        paneCache = null;
+    }
+
+    static string IdOf(AutomationElement element)
+    {
+        try { if (element.GetCachedPropertyValue(AutomationElement.RuntimeIdProperty) is int[] cached) return string.Join(".", cached); }
+        catch { }
+        try { return string.Join(".", element.GetRuntimeId()); } catch { return ""; }
+    }
+
+    static bool Big(Rect frame, Rect window) => !frame.IsEmpty && frame.Width > window.Width * 0.5 && frame.Height > Math.Min(150, window.Height * 0.3);
+
+    static bool Alive(PageDoc page)
+    {
+        try { return !page.Doc.Current.BoundingRectangle.IsEmpty; } catch { return false; }
+    }
+
+    /// <summary>Öğeden pencere köküne yürür; yoldaki büyük belgeler (içten dışa). Öğe bu pencerede değilse null.</summary>
+    static List<PageDoc>? DocsAbove(AutomationElement? start, string rootId, Rect window)
+    {
+        if (start is null || rootId.Length == 0) return null;
+        var docs = new List<PageDoc>();
+        var walker = TreeWalker.ControlViewWalker;
+        var node = start;
+        for (var i = 0; i < 160 && node is not null; i++)
+        {
+            var id = IdOf(node);
+            if (id == rootId) return docs;
+            ControlType type;
+            Rect frame;
+            try { type = node.Cached.ControlType; frame = node.Cached.BoundingRectangle; }
+            catch
+            {
+                try { type = node.Current.ControlType; frame = node.Current.BoundingRectangle; }
+                catch { return null; }
+            }
+            if (type == ControlType.Document && Big(frame, window)) docs.Add(new PageDoc(node, id, frame));
+            try { node = walker.GetParent(node, DocumentCache); } catch { return null; }
+        }
+        return null;
+    }
+
+    /// <summary>Belgenin içindeki büyük belgeler (Ferdium kabuğunda her hesabın sayfası). Tek sayfalık pencerede boştur.</summary>
+    static List<PageDoc> NestedPages(PageDoc doc, Rect window)
+    {
+        lock (pageLock)
+            if (nestedPages.TryGetValue(doc.Id, out var hit)
+                && Stopwatch.GetElapsedTime(hit.At) < (hit.Pages.Count > 0 ? TimeSpan.FromSeconds(15) : TimeSpan.FromMinutes(5)))
+                return hit.Pages;
+        var pages = new List<PageDoc>();
+        try
+        {
+            AutomationElementCollection found;
+            using (DocumentCache.Activate()) found = doc.Doc.FindAll(TreeScope.Descendants, DocumentCondition);
+            foreach (AutomationElement element in found)
+            {
+                Rect frame;
+                try { frame = element.Cached.BoundingRectangle; } catch { continue; }
+                if (Big(frame, window)) pages.Add(new PageDoc(element, IdOf(element), frame));
+            }
+        }
+        catch { }
+        lock (pageLock)
+        {
+            if (nestedPages.Count > 64) nestedPages.Clear();
+            nestedPages[doc.Id] = (pages, Stopwatch.GetTimestamp());
+        }
+        return pages;
+    }
+
+    /// <summary>Hesap anahtarı: Ferdium'da başlıktaki servis adı; başka uygulamada okunmamış sayısı atılmış başlık.</summary>
+    static string PageKey(IntPtr hwnd, out TimeSpan age)
+    {
+        var title = Native.WindowTitle(hwnd);
+        var account = ChatIdentity.AccountOf(ProcessName(Native.ProcessId(hwnd)) ?? "", title);
+        var key = $"{hwnd}|{(account.Length > 0 ? account : Regex.Replace(title, @"^\(\d+\)\s*", ""))}";
+        lock (pageLock)
+        {
+            if (!keySeen.TryGetValue(hwnd, out var seen)) keySeen[hwnd] = seen = (key, 0);
+            else if (seen.Key != key) keySeen[hwnd] = seen = (key, Stopwatch.GetTimestamp());
+            age = seen.At == 0 ? TimeSpan.MaxValue : Stopwatch.GetElapsedTime(seen.At);
+        }
+        return key;
+    }
+
+    static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(250);
+    static readonly Dictionary<IntPtr, (string Id, long At)> focusSeen = new();
+
+    /// <summary>Odaktaki sayfa en son ne zaman değişti; <paramref name="afterKey"/>: hesap (başlık) değişiminden sonra mı.</summary>
+    static TimeSpan FocusAge(IntPtr hwnd, string pageId, out bool afterKey)
+    {
+        lock (pageLock)
+        {
+            if (!focusSeen.TryGetValue(hwnd, out var seen)) focusSeen[hwnd] = seen = (pageId, 0);
+            else if (seen.Id != pageId) focusSeen[hwnd] = seen = (pageId, Stopwatch.GetTimestamp());
+            afterKey = !keySeen.TryGetValue(hwnd, out var key) || seen.At >= key.At;
+            return seen.At == 0 ? TimeSpan.MaxValue : Stopwatch.GetElapsedTime(seen.At);
+        }
+    }
+
+    /// <summary>Odakla görülen (anahtar → sayfa) eşlemesi, 150 ms arayla iki kez görülünce kalıcılaşır; görüntüyle bulunan hemen.</summary>
+    static void Remember(string key, PageDoc page, bool byFocus)
+    {
+        lock (pageLock)
+        {
+            if (byFocus)
+            {
+                if (pending is not { } p || p.Key != key || p.Id != page.Id) { pending = (key, page.Id, Stopwatch.GetTimestamp()); return; }
+                if (Stopwatch.GetElapsedTime(p.At) < TimeSpan.FromMilliseconds(150)) return;
+                if (pageForKey.TryGetValue(key, out var old) && old.Page.Id == page.Id && old.ByFocus) return;
+                // Aynı adlı iki hesap (ör. ikisi de "WhatsApp"): ad hesabı ayırmaz, hafıza bu ad için kullanılmaz.
+                if (old is { ByFocus: true } && old.Page.Id != page.Id && Alive(old.Page)) sharedKeys.Add(key);
+            }
+            if (!sharedKeys.Contains(key))
+                foreach (var other in keyForPage.Where(kv => kv.Value == key && kv.Key != page.Id).Select(kv => kv.Key).ToList())
+                    keyForPage.Remove(other);
+            pageForKey[key] = new Memory(page, byFocus);
+            keyForPage[page.Id] = key;
+        }
+    }
+
+    /// <summary>
+    /// Açık sayfa. Önce klavye odağı; odak Ferdium'un kendi kabuğundaysa (kenar çubuğu) ya da başka hesaba ait bilinen
+    /// sayfadaysa (hesap geçişi anı) hafıza, isabet testi ve görüntü teyidi. <paramref name="undecided"/>: üst üste sayfalar
+    /// var ama hangisinin açık olduğu kesin değil — bu durumda okuma yapılmamalı (gizli hesabın kişisi okunmasın).
+    /// </summary>
+    public static PageScope? ResolvePage(IntPtr hwnd, AutomationElement root, Rect window, double scale, StringBuilder? trace, out bool undecided)
+    {
+        undecided = false;
+        var rootId = IdOf(root);
+        List<PageDoc>? chain = null;
+        try
+        {
+            AutomationElement? focused;
+            using (DocumentCache.Activate()) focused = AutomationElement.FocusedElement;
+            chain = DocsAbove(focused, rootId, window);
+        }
+        catch { }
+
+        if (chain is { Count: >= 2 })
+        {
+            var key = PageKey(hwnd, out var age);
+            var inner = chain[0];
+            var focusAge = FocusAge(hwnd, inner.Id, out var focusAfterKey);
+            string? known;
+            lock (pageLock) keyForPage.TryGetValue(inner.Id, out known);
+            // Hesap geçişinde pencere başlığı (servis adı) ve odak birkaç ms arayla, hangisi önce belli olmadan değişir.
+            // Odak, bu hesabın bilinen sayfasındaysa hemen; değilse ikisi de oturunca ve odak hesap değişiminden SONRA
+            // taşındıysa güvenilir. Odak hesap değişiminden önceki sayfada takılı kaldıysa (yeni hesabın görünümü odak
+            // almadı) odağa güvenilmez.
+            var settling = age < Settle || focusAge < Settle;
+            if (known == key || !settling && focusAfterKey)
+            {
+                Remember(key, inner, byFocus: true);
+                return new PageScope(inner.Doc, inner.Frame, true, 0, "odak");
+            }
+            if (settling)
+            {
+                undecided = true;
+                trace?.Append("hesap geçişi bekleniyor · ");
+                return null;
+            }
+            trace?.Append("odak eski hesabın sayfasında · ");
+            return Decide(hwnd, key, age, NestedPages(chain[1], window), window, scale, rootId, trace, out undecided);
+        }
+        if (chain is { Count: 1 })
+        {
+            var nested = NestedPages(chain[0], window);
+            if (nested.Count == 0) return new PageScope(chain[0].Doc, chain[0].Frame, false, 1, "odak");
+            trace?.Append("odak kabukta · ");
+            var key = PageKey(hwnd, out var age);
+            return Decide(hwnd, key, age, nested, window, scale, rootId, trace, out undecided);
+        }
+
+        // Odak bir sayfada değil (tarayıcının adres çubuğu, sınama penceresi…): sohbet bölmesinde ekranda görünen nokta.
+        foreach (var (fx, fy) in new[] { (0.66, 0.5), (0.66, 0.3), (0.5, 0.75) })
+        {
+            List<PageDoc>? docs = null;
+            try
+            {
+                AutomationElement? hit;
+                using (DocumentCache.Activate())
+                    hit = AutomationElement.FromPoint(new Point(window.X + window.Width * fx, window.Y + window.Height * fy));
+                docs = DocsAbove(hit, rootId, window);
+            }
+            catch { }
+            if (docs is not { Count: > 0 }) continue;
+            var nested = NestedPages(docs[^1], window);
+            if (docs.Count == 1 && nested.Count == 0) return new PageScope(docs[0].Doc, docs[0].Frame, false, 1, "isabet testi");
+            var key = PageKey(hwnd, out var age);
+            return Decide(hwnd, key, age, nested, window, scale, rootId, trace, out undecided);
+        }
+        return null;
+    }
+
+    /// <summary>Üst üste sayfalardan açık olanı odak olmadan seçer: hafıza → (isabet testi + görüntü teyidi).</summary>
+    static PageScope? Decide(IntPtr hwnd, string key, TimeSpan keyAge, List<PageDoc> pages, Rect window, double scale, string rootId,
+        StringBuilder? trace, out bool undecided)
+    {
+        undecided = false;
+        if (pages.Count == 0) return null;
+        if (pages.Count == 1) return new PageScope(pages[0].Doc, pages[0].Frame, false, 1, "tek sayfa");
+        lock (pageLock)
+            if (!sharedKeys.Contains(key) && pageForKey.TryGetValue(key, out var memory) && pages.Any(p => p.Id == memory.Page.Id))
+                return new PageScope(memory.Page.Doc, memory.Page.Frame, true, pages.Count, "hafıza");
+
+        // Hesap az önce değiştiyse ekran henüz yeni hesabı çizmemiş olabilir; odak birkaç ms içinde yeni sayfaya geçer.
+        if (keyAge < Settle)
+        {
+            undecided = true;
+            trace?.Append("hesap geçişi bekleniyor · ");
+            return null;
+        }
+        // Başlık ve liste okuyucuları aynı anda gelirse pahalı karar (isabet testi + OCR) bir kez yapılır.
+        lock (decideLock)
+        {
+            var revision = ChatSignals.Revision;
+            lock (pageLock)
+                if (recentGuess is { } g && g.Key == key && g.Revision == revision && Stopwatch.GetElapsedTime(g.At) < TimeSpan.FromSeconds(1.5))
+                {
+                    undecided = g.Scope is null;
+                    trace?.Append("son karar · ");
+                    return g.Scope;
+                }
+            return DecideSlow(hwnd, key, revision, pages, window, scale, rootId, trace, out undecided);
+        }
+    }
+
+    static readonly object decideLock = new();
+
+    static PageScope? DecideSlow(IntPtr hwnd, string key, int revision, List<PageDoc> pages, Rect window, double scale, string rootId,
+        StringBuilder? trace, out bool undecided)
+    {
+        var (hitId, settled) = WarmHit(pages, window, rootId);
+        var heads = pages.Select(p => (Page: p, Head: ScopedHeader(p, scale))).ToList();
+        PageScope? scope = null;
+        var ocr = OcrMatch(hwnd, heads, out var ocrNote);
+        if (ocr is not null)
+        {
+            Remember(key, ocr, byFocus: false);
+            scope = new PageScope(ocr.Doc, ocr.Frame, true, pages.Count, "görüntü teyidi");
+        }
+        else if (settled && pages.FirstOrDefault(p => p.Id == hitId) is { } hitPage)
+            scope = new PageScope(hitPage.Doc, hitPage.Frame, true, pages.Count, "isabet testi (ikinci cevap)");
+        trace?.Append($"{pages.Count} sayfa, {ocrNote} · ");
+        lock (pageLock) recentGuess = (key, revision, Stopwatch.GetTimestamp(), scope);
+        undecided = scope is null;
+        return scope;
+    }
+
+    /// <summary>
+    /// Chromium'un isabet testi ilk soruda yaklaşıktır (z-index'i bilmez); gerçek cevap arka planda hesaplanıp bir sonraki
+    /// soruya saklanır. Aynı nokta birkaç kez sorulur; cevap değiştiyse son cevap gerçek (üstteki) sayfadır.
+    /// </summary>
+    static (string? Id, bool Settled) WarmHit(List<PageDoc> pages, Rect window, string rootId)
+    {
+        var f = pages[0].Frame;
+        var point = new Point(f.X + f.Width * 0.66, f.Y + f.Height * 0.5);
+        string? first = null, last = null;
+        for (var i = 0; i < 4; i++)
+        {
+            if (i > 0) Thread.Sleep(30);
+            try
+            {
+                AutomationElement? hit;
+                using (DocumentCache.Activate()) hit = AutomationElement.FromPoint(point);
+                var docs = DocsAbove(hit, rootId, window);
+                var id = docs is { Count: > 0 } ? docs[0].Id : null;
+                if (i == 0) first = id;
+                last = id;
+            }
+            catch { }
+        }
+        return (last, first is not null && last is not null && first != last);
+    }
+
+    /// <summary>Ekranda görünen başlık (OCR) hangi sayfanın başlığıyla eşleşiyor? Yalnız TEK eşleşme kabul edilir.</summary>
+    static PageDoc? OcrMatch(IntPtr hwnd, List<(PageDoc Page, Head Head)> heads, out string note)
+    {
+        if (heads.Select(h => h.Head.Key).Distinct().Count() < 2) { note = "başlıklar aynı"; return null; }
+        if (heads.Select(h => h.Head.Region).FirstOrDefault(r => r is not null) is not { } region) { note = "başlık yeri yok"; return null; }
+        var lines = HeaderOcr.VisibleLines(hwnd, region);
+        if (lines is not { Count: > 0 }) { note = "görüntü okunamadı"; return null; }
+        var matches = heads.Where(h => HeadMatches(h.Head, lines)).Select(h => h.Page).ToList();
+        note = $"görüntüde {matches.Count} eşleşme";
+        return matches.Count == 1 ? matches[0] : null;
+    }
+
+    static string Digits(string text) => new(text.Where(char.IsDigit).ToArray());
+    static string Letters(string text) => new(text.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+
+    static int Distance(string a, string b)
+    {
+        var row = Enumerable.Range(0, b.Length + 1).ToArray();
+        for (var i = 1; i <= a.Length; i++)
+        {
+            var previous = row[0];
+            row[0] = i;
+            for (var j = 1; j <= b.Length; j++)
+            {
+                var current = row[j];
+                row[j] = Math.Min(Math.Min(row[j] + 1, row[j - 1] + 1), previous + (a[i - 1] == b[j - 1] ? 0 : 1));
+                previous = current;
+            }
+        }
+        return row[b.Length];
+    }
+
+    static bool HeadMatches(Head head, IReadOnlyList<string> lines)
+    {
+        if (head.Phone is { } phone)
+        {
+            var digits = Digits(phone);
+            return lines.Any(line => Digits(line) is { Length: >= 7 } d && (d.Contains(digits) || Distance(d, digits) <= 1));
+        }
+        if (head.Name is { } name && Letters(name) is { Length: >= 3 } wanted)
+            return lines.Any(line => Letters(line) is var seen && (seen.Contains(wanted) || wanted.Length >= 6 && Distance(seen, wanted) <= 2));
+        return false;
+    }
+
+    /// <summary>
+    /// Kapsamın (yalnız o sayfanın) içinde, verilen alanlara değen öğeleri genişlik öncelikli gezer: alanın dışında kalan
+    /// dallar (sohbet listesi, mesajlar) hiç açılmaz. İç içe başka sayfaya girilmez.
+    /// </summary>
+    static List<Node> Walk(AutomationElement scope, Rect[] areas, int maxExpand, int maxMilliseconds, out bool complete)
+    {
+        var found = new List<Node>();
+        var queue = new Queue<(AutomationElement Element, int Depth)>();
+        queue.Enqueue((scope, 0));
+        var watch = Stopwatch.StartNew();
+        var expanded = 0;
+        while (queue.Count > 0 && expanded < maxExpand && watch.ElapsedMilliseconds < maxMilliseconds)
+        {
+            var (node, depth) = queue.Dequeue();
+            AutomationElementCollection children;
+            try { using (WalkCache.Activate()) children = node.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition); }
+            catch { continue; }
+            expanded++;
+            foreach (AutomationElement child in children)
+            {
+                Rect frame;
+                string name, id;
+                ControlType type;
+                bool offscreen;
+                try
+                {
+                    frame = (Rect)child.GetCachedPropertyValue(AutomationElement.BoundingRectangleProperty);
+                    name = child.Cached.Name ?? "";
+                    type = child.Cached.ControlType;
+                    id = child.Cached.AutomationId ?? "";
+                    offscreen = child.GetCachedPropertyValue(AutomationElement.IsOffscreenProperty) is true;
+                }
+                catch { continue; }
+                var sized = !frame.IsEmpty && frame.Width > 0 && frame.Height > 0;
+                if (sized && (offscreen || !areas.Any(a => a.IntersectsWith(frame)))) continue;
+                if (type == ControlType.Document) continue;
+                if (sized) found.Add(new Node(child, frame, name, type, id));
+                if (depth < 64) queue.Enqueue((child, depth + 1));
+            }
+        }
+        complete = queue.Count == 0;
+        return found;
+    }
+
+    /// <summary>
+    /// Başlık, YALNIZ verilen sayfanın içinde: sohbet bölmesinin sol kenarı (WhatsApp'ın "main" bölmesi ya da yazı kutusu)
+    /// bulunur, üstteki 72 px şeritte numara (yoksa kişi adı) aranır. Nokta sorusu kullanılmaz.
+    /// </summary>
+    static Head ScopedHeader(PageDoc page, double scale)
+    {
+        var f = page.Frame;
+        var top = new Rect(f.X + f.Width * 0.2, f.Y, f.Width * 0.8, 72 * scale);
+        var bottom = new Rect(f.X + f.Width * 0.5, Math.Max(f.Y, f.Bottom - 90 * scale), f.Width * 0.5, Math.Min(f.Height, 90 * scale));
+        var watch = Stopwatch.StartNew();
+        var nodes = Walk(page.Doc, [top, bottom], 500, 350, out var complete);
+
+        double? paneLeft = null;
+        var source = "tahmin";
+        foreach (var n in nodes)
+            if (n.AutomationId == "main" && n.Frame.Width > f.Width * 0.3 && n.Frame.X > f.X + f.Width * 0.15)
+            { paneLeft = n.Frame.X; source = "sohbet bölmesi"; break; }
+        if (paneLeft is null)
+        {
+            Rect? composer = null;
+            foreach (var n in nodes)
+                if (n.Type == ControlType.Edit && n.Frame.Width > 160 * scale && n.Frame.Height is > 20 and < 160
+                    && n.Frame.X > f.X + f.Width * 0.2 && n.Frame.Width < f.Width * 0.85 && n.Frame.Y + n.Frame.Height / 2 > f.Y + f.Height * 0.6
+                    && (composer is null || n.Frame.Width > composer.Value.Width))
+                    composer = n.Frame;
+            if (composer is { } box) { paneLeft = Math.Max(f.X + f.Width * 0.22, box.X - 140 * scale); source = "yazı kutusu"; }
+        }
+        var left = paneLeft ?? f.X + f.Width * 0.30;
+        var band = new Rect(left, f.Y, Math.Max(10, f.Right - left), 72 * scale);
+        var region = f.Right - left >= 120 * scale ? new Rect(left, f.Y + 4 * scale, Math.Min(f.Right, left + 430 * scale) - left, 56 * scale) : (Rect?)null;
+
+        string? phone = null, commaName = null, firstText = null, wideButton = null;
+        Node? phoneNode = null, nameNode = null;
+        var wideWidth = 0.0;
+        var inBand = 0;
+        foreach (var n in nodes)
+        {
+            if (n.Name.Length == 0 || !Inside(band, n.Frame)) continue;
+            inBand++;
+            var subject = ChatHeader.Subject(n.Name);
+            var found = PaydaPhone.Detect(subject) ?? (n.Type == ControlType.Text ? null : LeadingPhone(subject));
+            if (found is not null)
+            {
+                if (phone is null) { phone = found; phoneNode = n; }
+                // Değişiklik sondası için düz metin öğesi yeğlenir (düğmenin adı "yazıyor…" ile değişir).
+                if (n.Type == ControlType.Text && PaydaPhone.Canonical(found) == PaydaPhone.Canonical(phone)) { phoneNode = n; break; }
+                continue;
+            }
+            if (phone is not null) continue;
+            if (n.Type == ControlType.Button)
+            {
+                if (commaName is null && n.Name.Contains(',') && subject.Length is > 0 and <= 60) commaName = subject;
+                if (n.Frame.Width > wideWidth) { wideWidth = n.Frame.Width; wideButton = WithoutStatus(subject); }
+            }
+            if (firstText is null && n.Type == ControlType.Text && LooksLikeName(subject)) { firstText = subject; nameNode = n; }
+        }
+        var trace = $"kapsamlı okuma · bölme {source} · {nodes.Count} öğe{(complete ? "" : " (yarım)")} · şeritte {inBand} · {watch.ElapsedMilliseconds} ms ";
+        if (phone is not null)
+            return new Head(phone, null, phoneNode?.Element, phoneNode?.Name, region, complete, trace);
+        var name = commaName ?? firstText ?? (wideButton is { Length: > 0 } w && LooksLikeName(w) ? w : null);
+        var probeNode = name is not null && name == firstText ? nameNode : null;
+        return new Head(null, name, probeNode?.Element, probeNode?.Name, region, complete, trace);
+    }
+}

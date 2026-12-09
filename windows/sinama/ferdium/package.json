@@ -1,0 +1,9 @@
+{
+  "name": "ferdium-sinama",
+  "private": true,
+  "description": "YALNIZ SINAMA: Ferdium'un çok hesaplı yapısının kopyası (Gözcü Windows okuyucusu için).",
+  "main": "main.js",
+  "devDependencies": {
+    "electron": "44.3.0"
+  }
+}

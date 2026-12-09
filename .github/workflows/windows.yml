@@ -57,10 +57,26 @@ jobs:
           $exe = Get-Item out\Gozcu.exe
           Write-Host ("Gozcu.exe: {0:N0} bayt ({1:N1} MB)" -f $exe.Length, ($exe.Length / 1MB))
 
+      - name: Ferdium kopyası (5 WhatsApp hesabı, yalnız sınama)
+        run: |
+          Push-Location windows/sinama/ferdium
+          npm install --no-audit --no-fund --loglevel=error
+          if ($LASTEXITCODE -ne 0) { throw "electron kurulamadı" }
+          Pop-Location
+          $hedef = Join-Path $env:RUNNER_TEMP 'ferdium'
+          Copy-Item -Recurse windows/sinama/ferdium/node_modules/electron/dist $hedef
+          Rename-Item (Join-Path $hedef 'electron.exe') 'Ferdium.exe'
+          $app = Join-Path $hedef 'resources\app'
+          New-Item -ItemType Directory -Force $app | Out-Null
+          Copy-Item windows/sinama/ferdium/main.js, windows/sinama/ferdium/index.html, windows/sinama/ferdium/package.json $app
+          Get-Item (Join-Path $hedef 'Ferdium.exe') | Select-Object Name, Length
+
       - name: Uygulama içi sınama
         env:
           # Doğrulanmış zapret motorunun kopyası buraya bırakılır; kaldırıcı sınaması Aç'ı kurulu Gözcü ile bununla çalıştırır.
           GOZCU_SINAMA_MOTOR: ${{ runner.temp }}\erisim-motor
+          # Ferdium'un çok hesaplı yapısının kopyası (Electron): Payda okuyucusu 5 hesapla sınanır.
+          GOZCU_SINAMA_FERDIUM: ${{ runner.temp }}\ferdium
         run: |
           $kanit = Join-Path $PWD 'kanit'
           $p = Start-Process -FilePath out\Gozcu.exe -ArgumentList '--self-test', "`"$kanit`"" -Wait -PassThru

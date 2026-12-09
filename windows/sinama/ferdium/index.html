@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Ferdium</title>
+<!-- YALNIZ SINAMA: Ferdium kabuğu (kenar çubuğu + üst üste servis görünümleri). Yerleşim ve gizleme ferdium-app'ten:
+     ServiceView.tsx (services__webview, is-active), services.scss (position:absolute, z-index 0 / etkin 100). -->
+<style>
+  body { margin: 0; display: flex; height: 100vh; overflow: hidden; font: 13px "Segoe UI", sans-serif; background: #1e1e1e; color: #ddd; }
+  .sidebar { width: 68px; background: #2d2f31; flex: none; display: flex; flex-direction: column; }
+  .sidebar ul { list-style: none; margin: 0; padding: 0; }
+  .tab-item { height: 60px; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 18px; }
+  .tab-item.is-active { background: #45494d; border-left: 4px solid #8bc34a; }
+  #ayar { margin-top: auto; height: 48px; background: none; border: 0; color: #ddd; }
+  .app__service { flex: 1; position: relative; display: flex; min-width: 0; }
+  .services { flex: 1; overflow: hidden; position: relative; }
+  .services__webview { left: 0; position: absolute; top: 0; width: 100%; height: 100%; z-index: 0; }
+  .services__webview webview { background: #f4f4f4; display: inline-flex; height: 100%; width: 100%; }
+  .services__webview.is-active { z-index: 100; }
+</style>
+</head>
+<body>
+<div class="sidebar"><ul id="tabs"></ul><button id="ayar" aria-label="Ayarlar">⚙</button></div>
+<div class="app__service"><div class="services" id="services"></div></div>
+<script>
+  const fs = require('fs');
+  const params = new URLSearchParams(location.search);
+  const page = params.get('sayfa') || '';
+  const control = params.get('komut') || '';
+  const names = ['Mia', 'Destek', 'Satış', 'Yedek', 'Hesap 5'];
+  const services = [];
+  let active = 0;
+
+  const updateTitle = () => {
+    const s = services[active];
+    document.title = `Ferdium - ${s.name}${s.title ? ' - ' + s.title : ''}`;   // ServicesStore._updateWindowTitleReaction
+  };
+  const refocus = i => { const wv = services[i].wv; wv.blur(); wv.focus(); };   // ServicesStore._focusService
+  const activate = (i, focus) => {
+    services.forEach((s, k) => { s.wrap.classList.toggle('is-active', k === i); s.tab.classList.toggle('is-active', k === i); });
+    active = i;
+    updateTitle();
+    if (focus) setTimeout(() => refocus(i), 0);   // ServicesStore._focusServiceReaction
+  };
+
+  names.forEach((name, i) => {
+    const tab = document.createElement('li');
+    tab.className = 'tab-item';
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-label', 'sekme ' + (i + 1));
+    tab.textContent = String(i + 1);
+    tab.addEventListener('click', () => activate(i, true));
+    document.getElementById('tabs').appendChild(tab);
+
+    const wrap = document.createElement('div');
+    wrap.className = 'services__webview services__webview-wrapper';
+    wrap.dataset.name = name;
+    wrap.style.order = String(i);
+    const wv = document.createElement('webview');
+    wv.setAttribute('partition', 'persist:hesap-' + (i + 1));
+    wv.setAttribute('src', 'file:///' + page.replace(/\\/g, '/') + '?hesap=' + (i + 1) + '#kayitsiz');
+    wv.addEventListener('page-title-updated', e => { services[i].title = e.title; if (i === active) updateTitle(); });
+    wv.addEventListener('did-stop-loading', () => { if (i === active) refocus(i); });   // ServiceWebview.refocusWebview
+    wrap.appendChild(wv);
+    document.getElementById('services').appendChild(wrap);
+    services.push({ name, wrap, wv, tab, title: '' });
+  });
+  window.addEventListener('focus', () => refocus(active));   // AppStore: pencere odak alınca açık servis
+  activate(0, true);
+
+  // Sınama komutları (dosya): "<sıra> hesap N [odaksiz]" | "<sıra> sohbet N K". Bitince "<dosya>.ok" içine sıra yazılır.
+  let last = '';
+  setInterval(async () => {
+    if (!control) return;
+    let text = '';
+    try { text = fs.readFileSync(control, 'utf8').trim(); } catch { return; }
+    const [seq, verb, a, b] = text.split(/\s+/);
+    if (!seq || seq === last) return;
+    last = seq;
+    let note = '';
+    try {
+      const i = Number(a) - 1;
+      if (verb === 'hesap') {
+        activate(i, b !== 'odaksiz');
+        if (b === 'odaksiz') document.getElementById('ayar').focus();   // odak Ferdium'un kendi kabuğunda kalır
+      } else if (verb === 'sohbet') {
+        await services[i].wv.executeJavaScript(`window.sinamaAc(${Number(b)}, ${i === active})`);
+      }
+    } catch (e) { note = ' hata ' + e; }
+    fs.writeFileSync(control + '.ok', seq + note);
+  }, 50);
+</script>
+</body>
+</html>
