@@ -122,6 +122,28 @@ jobs:
         timeout-minutes: 12
         run: |
           $setup = (Get-ChildItem dist\Gozcu-Kurulum-*.exe).FullName
+          # Makine bu adımda ara sıra tamamen susuyor (adım sınırı da işlemiyor, günlük kayboluyor): 20 sn'de bir rapor
+          # sunucusuna CI nabzı (süreçler, işlemci, bellek, DNS). Susma anı ve son durum raporlar.py liste --ci ile görülür.
+          $nabiz = Start-Job -ArgumentList "ci$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)", '${{ steps.surum.outputs.version }}' -ScriptBlock {
+            param($kim, $surum)
+            $adres = 'https://gozcu-raporlar-default-rtdb.europe-west1.firebasedatabase.app'
+            for ($n = 1; $n -le 100; $n++) {
+              try {
+                $sur = Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'Gozcu|unins|_iu|Kurulum|\.tmp|taskkill|winws|WhatsApp|Ferdium' } |
+                  ForEach-Object { "$($_.ProcessId)<$($_.ParentProcessId) $($_.Name) $($_.CommandLine)" }
+                $cpu = (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
+                $os = Get-CimInstance Win32_OperatingSystem
+                $bos = [int](100 * $os.FreePhysicalMemory / $os.TotalVisibleMemorySize)
+                $dns = (Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object ServerAddresses | ForEach-Object { "$($_.InterfaceAlias)=$($_.ServerAddresses -join ',')" }) -join ' '
+                $top = Get-Process | Sort-Object CPU -Descending | Select-Object -First 10 | ForEach-Object { "$($_.Name)#$($_.Id) cpu=$([int]$_.CPU)s ws=$([int]($_.WS / 1MB))MB yanıt=$($_.Responding)" }
+                $iz = "işlemci %$cpu · boş bellek %$bos · dns $dns`n--- süreçler`n$($sur -join "`n")`n--- en çok işlemci (toplam)`n$($top -join "`n")"
+                $govde = @{ tur = 'tani'; platform = 'windows'; surum = "$surum-sinama"; kurulum = $kim; cihaz = "runnervm-$env:COMPUTERNAME"
+                  zaman = @{ '.sv' = 'timestamp' }; ozet = "CI kurulum sınaması nabız $n"; iz = $iz } | ConvertTo-Json -Compress
+                Invoke-RestMethod -Method Put -Uri "$adres/raporlar/$kim-$n.json" -Body $govde -ContentType 'application/json; charset=utf-8' -TimeoutSec 10 | Out-Null
+              } catch { }
+              Start-Sleep -Seconds 20
+            }
+          }
           $kanit = Join-Path $PWD 'kanit'
           New-Item -ItemType Directory -Force $kanit | Out-Null
           # Takılırsa nerede takıldığı görülsün (iptal edilen işin günlüğü saklanmıyor): süreçler, Gözcü günlüğü, iş parçacığı yığınları.
@@ -185,6 +207,7 @@ jobs:
           $atlandi = Get-Content $bos -ErrorAction SilentlyContinue | Select-String 'Engelsiz Eri.*iz yok'
           Write-Host "Engelsiz Erişim izi yokken kaldırma: $($atlandi.Line)"
           if (-not $atlandi) { throw 'iz yokken kaldırıcı Engelsiz Erişim adımını atlamadı' }
+          Stop-Job $nabiz; Remove-Job $nabiz -Force
           Write-Host 'KURULUM SINAMASI GEÇTİ'
 
       - name: Kaldırıcı sınaması (Engelsiz Erişim açıkken kaldır → hizmet, sürücü, Program Files, DNS, Defender istisnasında iz yok)
