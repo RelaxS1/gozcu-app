@@ -335,6 +335,36 @@ public class ChatReadCadenceTests
     {
         Assert.Equal(expected, ChatReadCadence.NextDelay(active, unchanged, elapsed, 350, 850));
     }
+
+    [Theory]
+    // Olay, ön pencere değişimi, değişen başlık ya da önceki turda sohbet yoksa: hemen.
+    [InlineData(true, false, true, true, 60000, 0, true)]
+    [InlineData(false, true, true, true, 60000, 0, true)]
+    [InlineData(false, false, false, true, 60000, 0, true)]
+    // Başlık biliniyor, kullanıcı dokunuyor: 2 sn'de bir güvenlik okuması (arada tek noktaya sorulur).
+    [InlineData(false, false, true, true, 500, 1500, false)]
+    [InlineData(false, false, true, true, 500, 2000, true)]
+    // Başlık biliniyor, 3 sn'dir girdi yok: 30 sn'de bir.
+    [InlineData(false, false, true, true, 3500, 20000, false)]
+    [InlineData(false, false, true, true, 3500, 30000, true)]
+    // Başlık yok (sohbet açık değil): girdi varken her turda, yokken 15 sn'de bir.
+    [InlineData(false, false, true, false, 1000, 0, true)]
+    [InlineData(false, false, true, false, 5000, 9000, false)]
+    [InlineData(false, false, true, false, 5000, 15000, true)]
+    public void NoInputNoReads(bool changed, bool probe, bool wasActive, bool headerKnown, long idle, long since, bool expected)
+    {
+        Assert.Equal(expected, ChatReadCadence.NeedsFullRead(changed, probe, wasActive, headerKnown, idle, since));
+    }
+
+    [Theory]
+    [InlineData(true, 60000, 0, true)]
+    [InlineData(false, 200, 0, true)]
+    [InlineData(false, 4000, 9000, false)]
+    [InlineData(false, 4000, 10000, true)]
+    public void ListWaitsWithoutInput(bool changed, long idle, long since, bool expected)
+    {
+        Assert.Equal(expected, ChatReadCadence.ListNeedsRead(changed, idle, since));
+    }
 }
 
 public class HeaderOcrTests

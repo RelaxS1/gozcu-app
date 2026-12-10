@@ -165,10 +165,12 @@ public static partial class SelfTest
             var tani = await RaporBekle(sunucu, j => Alan(j, "tur") == "tani" && Alan(j, "istek") == "c1sinama");
             var komutSoruldu = sunucu.Istekler.Any(i => i.Yontem == "GET" && i.Yol == $"/komutlar/{Raporlayici.Kurulum}.json")
                 && sunucu.Istekler.Any(i => i.Yontem == "GET" && i.Yol == "/komutlar/hepsi.json");
-            r.Check(nabiz is not null && Alan(nabiz, "ek").Contains("bekleyenTekrarlar"), "rapor: nabız gitti (sürüm, çalışma süresi, sayaçlar)",
+            r.Check(nabiz is not null && Alan(nabiz, "ek").Contains("bekleyenTekrarlar") && Alan(nabiz, "ek").Contains("kaynak"),
+                "rapor: nabız gitti (sürüm, çalışma süresi, sayaçlar, kaynak)",
                 nabiz is null ? "gelmedi" : Alan(nabiz, "ozet"));
-            r.Check(komutSoruldu && tani is not null && Alan(tani, "iz").Contains("gozcu.log") && Alan(tani, "ek").Contains("sonOkuma"),
-                "rapor: geliştiricinin tanı isteği (komut) okundu ve tam tanı (günlük + okuma izi) gönderildi", tani is null ? "gelmedi" : Alan(tani, "ozet"));
+            r.Check(komutSoruldu && tani is not null && Alan(tani, "iz").Contains("gozcu.log") && Alan(tani, "ek").Contains("sonOkuma")
+                && Alan(tani, "ek").Contains("simdi") && Alan(tani, "ek").Contains("enCok"),
+                "rapor: geliştiricinin tanı isteği (komut) okundu ve tam tanı (günlük + okuma izi + şu anki kaynak durumu) gönderildi", tani is null ? "gelmedi" : Alan(tani, "ozet"));
             await Raporlayici.IsleAsync();
             await Task.Delay(800);
             r.Check(sunucu.Raporlar(j => Alan(j, "istek") == "c1sinama").Count == 1 && sunucu.Raporlar(j => Alan(j, "tur") == "nabiz").Count == 1,

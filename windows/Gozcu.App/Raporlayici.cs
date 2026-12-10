@@ -83,11 +83,16 @@ public static class Raporlayici
             http ??= new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
             adres = secilen.TrimEnd('/');
         }
-        if (zamanla) zamanlayici = new Timer(_ => _ = IsleAsync(), null, TimeSpan.FromSeconds(20), Aralik);
+        if (zamanla)
+        {
+            zamanlayici = new Timer(_ => _ = IsleAsync(), null, TimeSpan.FromSeconds(20), Aralik);
+            Kaynak.Baslat();
+        }
     }
 
     public static void Durdur()
     {
+        Kaynak.Durdur();
         zamanlayici?.Dispose();
         zamanlayici = null;
         lock (kilit)
@@ -392,6 +397,7 @@ public static class Raporlayici
                 ["kuyruk"] = KuyrukSayisi,
             };
             if (AyarOzeti() is { } a) ek["ayarlar"] = a;
+            try { ek["kaynak"] = Kaynak.Ozet(); } catch (Exception e) { ek["kaynak"] = e.GetType().Name; }
             return ek;
         });
     }
@@ -454,6 +460,9 @@ public static class Raporlayici
             if (AyarOzeti() is { } a) ek["ayarlar"] = a;
             try { if (KabukBilgisi?.Invoke() is { } k) ek["kabuk"] = k; } catch (Exception e) { ek["kabuk"] = e.GetType().Name; }
             if (AdHafizasi() is { } ah) ek["adHafizasi"] = ah;
+            // "Fan çok çalışıyor": şu anki 1,5 sn + son 10 dk; en çok işlemci/bellek kullanan uygulamalar ve Gözcü'nün payı.
+            try { ek["kaynak"] = Kaynak.Ozet(anlik: Kaynak.AnlikOlc(TimeSpan.FromSeconds(1.5))); }
+            catch (Exception e) { ek["kaynak"] = e.GetType().Name; }
             var on = Native.GetForegroundWindow();
             var onde = on != IntPtr.Zero && ChatReader.ChatApp(on) is not null;
             // Sohbet önde değilse en son okunan sohbet penceresi (kullanıcı o an başka penceredeyken de neden görülsün).

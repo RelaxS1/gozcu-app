@@ -287,69 +287,34 @@ public sealed class Shell : IDisposable, IShellHost
 
     void StartWatcher()
     {
-        var own = (uint)Environment.ProcessId;
-        watcher = new Thread(() =>
+        ChatIdentity? lastRead = null, delivered = null;
+        var emptyReads = 0;
+        var loop = new ChatWatchLoop((foreground, refresh) =>
         {
-            var observedRevision = -1;
-            var observedWindow = IntPtr.Zero;
-            ChatIdentity? lastRead = null, delivered = null;
-            var emptyReads = 0;
-            var headerKnown = false;
-            while (!stopping)
-            {
-                var watch = System.Diagnostics.Stopwatch.StartNew();
-                var active = false;
-                var unchanged = false;
-                try
+            var revision = ChatSignals.Revision;
+            var chat = ChatReader.Read(foreground, refreshHeader: refresh);
+            var unchanged = !refresh && chat?.SameChat(lastRead) == true;
+            lastRead = chat;
+            Raporlayici.PaydaOkuma(chat, foreground);
+            // Titremesizlik: aynı pencerede numara okunmuşken TEK okumalık boşluk (WhatsApp'ın anlık yeniden çizimi)
+            // kartı "numara okunamadı"ya düşürmez; boşluk art arda 3 okuma (~0,5 sn) sürerse kabul edilir.
+            var known = Volatile.Read(ref delivered);
+            if (chat is { Phone: null, ChatName: null } && known is { Phone: not null } && known.Hwnd == chat.Hwnd && ++emptyReads < 3)
+                chat = null;
+            else if (chat is not null && (chat.Phone is not null || chat.ChatName is not null)) emptyReads = 0;
+            var headerKnown = chat is not null && (chat.Phone is not null || chat.ChatName is not null);
+            // Sohbetten çıkınca son kart görünmeye devam eder.
+            if (chat is not null && !chat.SameChat(Volatile.Read(ref delivered)))
+                ui.BeginInvoke(() =>
                 {
-                    var foreground = Native.GetForegroundWindow();
-                    if (foreground != IntPtr.Zero && Native.ProcessId(foreground) != own)
-                    {
-                        var revision = ChatSignals.Revision;
-                        var refresh = revision != observedRevision || foreground != observedWindow;
-                        active = true;
-                        var chat = ChatReader.Read(foreground, refreshHeader: refresh);
-                        active = chat is not null;
-                        observedRevision = revision;
-                        observedWindow = foreground;
-                        unchanged = !refresh && chat?.SameChat(lastRead) == true;
-                        lastRead = chat;
-                        Raporlayici.PaydaOkuma(chat, foreground);
-                        // Titremesizlik: aynı pencerede numara okunmuşken TEK okumalık boşluk (WhatsApp'ın anlık yeniden çizimi)
-                        // kartı "numara okunamadı"ya düşürmez; boşluk art arda 3 okuma (~0,5 sn) sürerse kabul edilir.
-                        var known = Volatile.Read(ref delivered);
-                        if (chat is { Phone: null, ChatName: null } && known is { Phone: not null } && known.Hwnd == chat.Hwnd && ++emptyReads < 3)
-                            chat = null;
-                        else if (chat is not null && (chat.Phone is not null || chat.ChatName is not null)) emptyReads = 0;
-                        headerKnown = chat is not null && (chat.Phone is not null || chat.ChatName is not null);
-                        // Sohbetten çıkınca son kart görünmeye devam eder.
-                        if (chat is not null && !chat.SameChat(Volatile.Read(ref delivered)))
-                            ui.BeginInvoke(() =>
-                            {
-                                if (stopping || ChatSignals.Revision != revision || Native.GetForegroundWindow() != foreground) return;
-                                Volatile.Write(ref delivered, chat);
-                                SeenWindows[chat.MapKey] = chat.AccountKey.Length > 0 ? $"{chat.AppName} · {chat.AccountKey}" : chat.AppName;
-                                Service.OnChat(chat);
-                            });
-                    }
-                }
-                catch (Exception e) { Log.Write("izleyici: " + e.GetType().Name); }
-                var delay = ChatReadCadence.NextDelay(active, unchanged, watch.ElapsedMilliseconds, 250, 650);
-                if (active && headerKnown && observedWindow != IntPtr.Zero)
-                {
-                    // HIZ (Mac'teki anlık güncelleme): beklerken ~90 ms'de bir numaranın durduğu TEK noktaya sorulur (2–5 ms);
-                    // kişi değiştiyse beklemeden tam okunur. Olay (odak/ön pencere) gelirse de hemen.
-                    var until = Environment.TickCount64 + delay;
-                    while (!stopping && Environment.TickCount64 < until)
-                    {
-                        if (ChatSignals.Header.WaitOne(90)) break;
-                        if (Native.GetForegroundWindow() != observedWindow) break;
-                        try { if (ChatReader.HeaderLikelyChanged(observedWindow)) break; } catch { break; }
-                    }
-                }
-                else ChatSignals.Header.WaitOne(delay);
-            }
-        }) { IsBackground = true, Name = "Gözcü sohbet izleyici" };
+                    if (stopping || ChatSignals.Revision != revision || Native.GetForegroundWindow() != foreground) return;
+                    Volatile.Write(ref delivered, chat);
+                    SeenWindows[chat.MapKey] = chat.AccountKey.Length > 0 ? $"{chat.AppName} · {chat.AccountKey}" : chat.AppName;
+                    Service.OnChat(chat);
+                });
+            return (lastRead is not null, headerKnown, unchanged);
+        }, () => stopping);
+        watcher = new Thread(loop.Run) { IsBackground = true, Name = "Gözcü sohbet izleyici" };
         watcher.SetApartmentState(ApartmentState.MTA);
         watcher.Start();
     }

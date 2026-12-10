@@ -305,6 +305,9 @@ public static partial class SelfTest
             await RealLayout(3, "dar");
             r.Check(badNames.Count == 0, "\"Bugün\" / \"Engelle\" / başlık düğmesi yazısı hiçbir okumada kişi adı sayılmadı",
                 badNames.Count == 0 ? "" : string.Join(", ", badNames.Distinct()));
+
+            // 9) Kaynak (Alpin'in makinesi, 10 Ara 2026: fan): kullanıcı dokunmazken sayfaya sorulmuyor; dokununca hemen okunuyor.
+            await IdleCostTest(r, hwnd, Command);
         }
         catch (Exception e) { r.Check(false, "Ferdium 5 hesap sınaması durdu", e.GetType().Name + ": " + e.Message); }
         finally

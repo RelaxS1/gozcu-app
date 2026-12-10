@@ -97,6 +97,7 @@ public sealed class ListOverlay : Window
             (Rect Window, List<ChatListRow> Rows)? prior = null;
             var priorWindow = IntPtr.Zero;
             var priorRevision = -1;
+            long lastRead = 0;
             while (!stopping)
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -105,8 +106,17 @@ public sealed class ListOverlay : Window
                 var hwnd = Native.GetForegroundWindow();
                 var revision = ChatSignals.ListRevision;
                 var isOwnWindow = hwnd != IntPtr.Zero && Native.ProcessId(hwnd) == own;
-                if (canRead && hwnd != IntPtr.Zero && !isOwnWindow)
+                // 3.4.4: kullanıcı dokunmuyorsa ve olay yoksa liste en çok 10 sn'de bir okunur (bkz. ChatReadCadence).
+                var quiet = canRead && hwnd != IntPtr.Zero && priorWindow == hwnd && priorRevision == revision
+                    && !ChatReadCadence.ListNeedsRead(false, (long)Native.IdleTime().TotalMilliseconds, Environment.TickCount64 - lastRead);
+                if (quiet)
                 {
+                    active = true;
+                    unchanged = true;
+                }
+                else if (canRead && hwnd != IntPtr.Zero && !isOwnWindow)
+                {
+                    lastRead = Environment.TickCount64;
                     try
                     {
                         active = ChatReader.ChatApp(hwnd) is not null;
