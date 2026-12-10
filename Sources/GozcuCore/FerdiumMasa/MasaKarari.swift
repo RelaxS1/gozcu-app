@@ -7,6 +7,8 @@
 ///   kalmadıysa) başka herhangi bir uygulamaya geçmek de yeter; bildirimle açılıp hiç bakılmadıysa masa hatırlatıcı
 ///   olarak açık kalır. Sabitlenmişse yalnız "Küçült" kapatır.
 /// Sayılar "seviye"dir (bkz. `FerdiumHesap.seviye`): nokta rozeti de yeni ileti sayılır.
+/// Ölçüldü: Ferdium GİZLİYKEN kenar çubuğu erişilebilirlikte güncellenmez (eski rozetler kalır), Dock rozeti güncellenir.
+/// Bu yüzden Dock rozetinin artması da (kenar okunsa bile) yeni ileti sayılır; hesap o zaman masa açılınca bulunur.
 public struct MasaKarari: Sendable {
     public enum Olay: Equatable, Sendable {
         /// Kenar çubuğundan hesap → seviye (okunamadıysa nil) ve Dock rozetinin seviyesi (okunamadıysa nil).
@@ -20,7 +22,8 @@ public struct MasaKarari: Sendable {
 
     public enum Eylem: Equatable, Sendable {
         /// `hesap`: Ferdium'un geçmesi gereken hesap (yalnız sakin haldeyken gelen yeni iletide).
-        case calismaAc(neden: String, etkinlestir: Bool, hesap: String? = nil)
+        /// `bildirim`: yeni iletiyle açıldı (hesap bilinmiyorsa masa açılınca kenar çubuğundan bulunur).
+        case calismaAc(neden: String, etkinlestir: Bool, hesap: String? = nil, bildirim: Bool = false)
         case sakineDon(neden: String)
     }
 
@@ -56,14 +59,15 @@ public struct MasaKarari: Sendable {
                 artan = yeni.map { (ad: $0.key, fark: $0.value - (onceki[$0.key] ?? 0)) }.filter { $0.fark > 0 }
                     .sorted { $0.fark != $1.fark ? $0.fark > $1.fark : $0.ad < $1.ad }.map(\.ad)
             }
-            // Kenar okunamazsa Dock toplamı yedek sinyaldir.
-            let toplamArtti = yeni == nil && oncekiToplam != nil && (yeniToplam ?? 0) > (oncekiToplam ?? 0)
+            // Dock rozeti de sinyaldir: Ferdium gizliyken kenar çubuğu bayat kalır.
+            let toplamArtti = oncekiToplam != nil && yeniToplam != nil && (yeniToplam ?? 0) > (oncekiToplam ?? 0)
             guard !artan.isEmpty || toplamArtti else { return nil }
             sonBildirim = artan.first ?? sonBildirim
             guard bildirimdeAc, hal == .sakin else { return nil }
             hal = .calisma
             goruldu = false
-            return .calismaAc(neden: artan.first.map { "yeni ileti: \($0)" } ?? "yeni ileti", etkinlestir: false, hesap: artan.first)
+            return .calismaAc(neden: artan.first.map { "yeni ileti: \($0)" } ?? "yeni ileti", etkinlestir: false, hesap: artan.first,
+                              bildirim: true)
         case .ferdiumOnde:
             goruldu = true
             guard hal == .sakin else { return nil }
@@ -92,6 +96,13 @@ public struct MasaKarari: Sendable {
             return acikti ? .sakineDon(neden: "Ferdium kapandı") : nil
         }
     }
+
+    /// Rozetleri tetiklemeden temel al: Ferdium görünürken okunan taze kenar (gizlenince yine bayatlayacak) yeni ileti
+    /// sanılmasın diye masa kapanırken ve hesap bulunurken çağrılır.
+    public mutating func tabanGuncelle(_ yeni: [String: Int]) { sayilar = yeni }
+
+    /// Hesabı masa açılınca bulunan yeni ileti (Ferdium gizliyken kenar bayattı).
+    public mutating func bildirimHesabi(_ ad: String) { sonBildirim = ad }
 
     /// Masa elle (ayar sayfası "Şimdi göster") açıldı.
     public mutating func elleAc() -> Eylem? {

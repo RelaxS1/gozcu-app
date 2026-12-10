@@ -31,6 +31,7 @@ final class MasaSeridi {
     func goster() {
         let panel = hazirla()
         panel.alphaValue = masa?.gorunmez == true ? 0.02 : 1
+        panel.ignoresMouseEvents = masa?.gorunmez == true
         yerlestir()
         if !panel.isVisible { panel.orderFrontRegardless() }
     }

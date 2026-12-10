@@ -42,6 +42,8 @@ final class FerdiumMasasi: ObservableObject {
     var ceviriAcici: @Sendable ([String]) -> String = { SafariCeviri.ac($0) }
     var safariPid: () -> pid_t? = { SafariCeviri.safari?.processIdentifier }
     var dockAdi: String? = "Ferdium"
+    /// Yalnız sınama: Dock rozetini bundan oku.
+    var dockOkuyucu: (@Sendable () -> String?)?
     /// Payda müşteri kartı (görünürse hesap pencereciği ona bağlanır).
     var kartPenceresi: (() -> NSWindow?)? = { PaydaPanels.etkinKart }
     var etkinlestirmeKapali = false
@@ -60,6 +62,8 @@ final class FerdiumMasasi: ObservableObject {
     private var sonRozet: String?
     private var sonOn: String?
     private var acilis = Date.distantPast
+    /// Masa açıldıktan sonra yuvalardan hangileri en az bir kez bizdeydi (Ferdium, çeviri, klasör).
+    private var ustteTaban: [Bool]?
     /// Sakin halde hesap pencereciği görünmeli mi (masa çalışırken ve kapalıyken değil).
     private var seritIstenir = false
     private var sonDuzen: MasaDuzeni?
@@ -312,16 +316,17 @@ final class FerdiumMasasi: ObservableObject {
         let durum = self.durum
         let bul = ceviriBulucu
         let oncekiRozet = sonRozet
+        let dockOku = dockOkuyucu
         let safariOnde = onPid != nil && onPid == safariPid
         let klasorCercevesi = klasorPaneli.gorunur ? klasorPaneli.axCerceve : nil
         okumaSuruyor = true
         kuyruk.async { [weak self] in
             let hesap = okuyucu.hesapAdi()
-            let rozet = okuyucu.dockRozeti()
+            let rozet = dockOku?() ?? okuyucu.dockRozeti()
             let kenarOku = kenarZamani || (rozet != nil && rozet != oncekiRozet)
             let kenar = kenarOku ? okuyucu.kenar() : nil
             var ceviriOnde = false
-            var ustteYabanci = false
+            var ustte: [Bool]?
             if calismada || safariOnde {
                 if !MasaAX.gecerli(durum.ceviri) { durum.ceviri = bul() }
             }
@@ -332,14 +337,14 @@ final class FerdiumMasasi: ObservableObject {
             if calismada {
                 let ceviriCercevesi = durum.ceviri.flatMap { MasaAX.kucukMu($0) ? nil : MasaAX.cerceve($0) }
                 let ferdiumCercevesi = okuyucu.anaPencere().flatMap(MasaAX.cerceve)
-                let yuvalar = [ferdiumCercevesi, ceviriCercevesi, klasorCercevesi].compactMap { $0 }.filter { $0.intersects(alan) }
-                ustteYabanci = Self.ustteYabanciVar(yuvalar: yuvalar, ferdiumPid: okuyucu.pid, kendiPid: kendiPid,
-                                                   safariPid: safariPid, ceviriCercevesi: ceviriCercevesi)
+                let yuvalar = [ferdiumCercevesi, ceviriCercevesi, klasorCercevesi].map { $0.flatMap { $0.intersects(alan) ? $0 : nil } ?? .zero }
+                ustte = Self.ustteki(yuvalar: yuvalar, ferdiumPid: okuyucu.pid, kendiPid: kendiPid,
+                                     safariPid: safariPid, ceviriCercevesi: ceviriCercevesi)
             }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self?.okumaGeldi(hesap: hesap, rozet: rozet, kenar: kenar, kenarOkundu: kenarOku, onPid: onPid,
-                                     ceviriOnde: ceviriOnde, ustteYabanci: ustteYabanci, ferdiumPid: okuyucu.pid,
+                                     ceviriOnde: ceviriOnde, ustte: ustte, ferdiumPid: okuyucu.pid,
                                      safariPid: safariPid)
                 }
             }
@@ -347,7 +352,7 @@ final class FerdiumMasasi: ObservableObject {
     }
 
     private func okumaGeldi(hesap: String?, rozet: String?, kenar: [FerdiumHesap]?, kenarOkundu: Bool, onPid: pid_t?,
-                            ceviriOnde: Bool, ustteYabanci: Bool, ferdiumPid: pid_t, safariPid: pid_t?) {
+                            ceviriOnde: Bool, ustte: [Bool]?, ferdiumPid: pid_t, safariPid: pid_t?) {
         okumaSuruyor = false
         guard okuyucu?.pid == ferdiumPid else { return }
         // Yapışkan klasör: Ferdium'da hesap değişince klasör de değişir (okunamayan anlarda eski hesap kalır).
@@ -364,12 +369,21 @@ final class FerdiumMasasi: ObservableObject {
             uygula(karar.isle(.okunmamis(seviyeler, toplam: rozet.map(FerdiumHesap.seviye(dockRozeti:)))))
         }
         if sonBildirim != karar.sonBildirim { sonBildirim = karar.sonBildirim }
-        let toplam = hesaplar.isEmpty ? (sonRozet.flatMap(FerdiumKenarOkuma.rozetSayisi) ?? 0) : hesaplar.reduce(0) { $0 + $1.okunmamis }
+        // Ferdium gizliyken kenar çubuğu bayat kalır; Dock rozeti tazedir: özet ikisinin büyüğü.
+        let toplam = max(sonRozet.flatMap(FerdiumKenarOkuma.rozetSayisi) ?? 0, hesaplar.reduce(0) { $0 + $1.okunmamis })
         if toplamOkunmamis != toplam { toplamOkunmamis = toplam }
-        let nokta = hesaplar.isEmpty ? sonRozet.map(FerdiumKenarOkuma.noktaMi) ?? false : hesaplar.contains { $0.nokta }
+        let nokta = hesaplar.contains { $0.nokta } || (sonRozet.map(FerdiumKenarOkuma.noktaMi) ?? false)
         if yeniNokta != nokta { yeniNokta = nokta }
         // Yan ekranda masanın üstüne başka bir pencere geldi.
-        if ustteYabanci { uygula(karar.isle(.baskaPencereOnde(yanEkranda: true))) }
+        // Masanın bir yuvası bizdeyken (Ferdium, çeviri, klasör en üstteyken) başka pencere üstüne geldiyse kullanıcı başka
+        // işe geçmiştir. Açılıştan beri örtülü kalan yuva (yan ekranda çalışılan pencere) masayı kapatmaz.
+        if let ustte, hal == .calisma {
+            if let taban = ustteTaban, zip(taban, ustte).contains(where: { $0 && !$1 }) {
+                uygula(karar.isle(.baskaPencereOnde(yanEkranda: true)))
+            } else {
+                ustteTaban = zip(ustteTaban ?? ustte, ustte).map { $0 || $1 }
+            }
+        }
         // Öndeki uygulama değişti.
         let onKimlik: String? = onPid.map { pid in
             if pid == ferdiumPid { return "ferdium" }
@@ -389,19 +403,25 @@ final class FerdiumMasasi: ObservableObject {
 
     /// Masanın yuvalarından (Ferdium, çeviri, klasör pencerelerinin şu anki yerleri) birinde en üstteki pencere
     /// masaya ait değil mi? Yuvanın en az %30'unu kaplayan ilk normal pencereye bakılır.
-    nonisolated static func ustteYabanciVar(yuvalar: [CGRect], ferdiumPid: pid_t, kendiPid: pid_t, safariPid: pid_t?,
-                                            ceviriCercevesi: CGRect?) -> Bool {
-        ustteki(yuvalar: yuvalar, ferdiumPid: ferdiumPid, kendiPid: kendiPid, safariPid: safariPid,
-                ceviriCercevesi: ceviriCercevesi).contains(false)
-    }
-
     /// Her yuva için en üstteki pencerenin masaya ait olup olmadığı (yuvada pencere yoksa true).
     nonisolated static func ustteki(yuvalar: [CGRect], ferdiumPid: pid_t, kendiPid: pid_t, safariPid: pid_t?,
                                     ceviriCercevesi: CGRect?) -> [Bool] {
+        ustSahipleri(yuvalar).map { sahip in
+            guard let sahip else { return true }
+            if sahip.pid == ferdiumPid || sahip.pid == kendiPid { return true }
+            if sahip.pid == safariPid, let c = ceviriCercevesi, abs(c.minX - sahip.cerceve.minX) < 4, abs(c.minY - sahip.cerceve.minY) < 4 {
+                return true
+            }
+            return false
+        }
+    }
+
+    /// Her yuvada en üstteki (yuvanın %30'undan fazlasını örten, görünür, normal katman) pencerenin sahibi ve çerçevesi.
+    nonisolated static func ustSahipleri(_ yuvalar: [CGRect]) -> [(pid: pid_t, cerceve: CGRect)?] {
         guard let liste = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-            as? [[String: Any]] else { return yuvalar.map { _ in true } }
+            as? [[String: Any]] else { return yuvalar.map { _ in nil } }
         return yuvalar.map { yuva in
-            guard yuva.width > 0, yuva.height > 0 else { return true }
+            guard yuva.width > 0, yuva.height > 0 else { return nil }
             for bilgi in liste {
                 guard (bilgi[kCGWindowLayer as String] as? Int) == 0,
                       let sozluk = bilgi[kCGWindowBounds as String] as? NSDictionary,
@@ -411,13 +431,9 @@ final class FerdiumMasasi: ObservableObject {
                 if (bilgi[kCGWindowAlpha as String] as? Double).map({ $0 < 0.01 }) == true { continue }
                 let kesisim = cerceve.intersection(yuva)
                 guard !kesisim.isNull, kesisim.width * kesisim.height > 0.3 * yuva.width * yuva.height else { continue }
-                if pid == ferdiumPid || pid == kendiPid { return true }
-                if pid == safariPid, let c = ceviriCercevesi, abs(c.minX - cerceve.minX) < 4, abs(c.minY - cerceve.minY) < 4 {
-                    return true
-                }
-                return false
+                return (pid, cerceve)
             }
-            return true
+            return nil
         }
     }
 
@@ -428,21 +444,30 @@ final class FerdiumMasasi: ObservableObject {
         hal = karar.hal
         sabit = karar.sabit
         switch eylem {
-        case let .calismaAc(neden, etkinlestir, hesap):
+        case let .calismaAc(neden, etkinlestir, hesap, bildirim):
             olay("masa açıldı · \(neden)")
-            masayiAc(etkinlestir: etkinlestir && !etkinlestirmeKapali, hesap: secilen ?? hesap)
+            let gidilecek = secilen ?? hesap
+            masayiAc(etkinlestir: etkinlestir && !etkinlestirmeKapali, hesap: gidilecek, hesabiBul: bildirim && gidilecek == nil)
         case let .sakineDon(neden):
             olay("şeride indi · \(neden)")
             seritteTopla()
         }
     }
 
-    private func masayiAc(etkinlestir: Bool, hesap gidilecek: String? = nil) {
+    /// `hesabiBul`: yeni iletiyle açıldı ama hangi hesaba geldiği bilinmiyor (Ferdium gizliyken kenar bayattı): Ferdium
+    /// görünür olunca kenar çubuğu tazelenir; seviyesi artan hesap bulunur ve ona geçilir.
+    private func masayiAc(etkinlestir: Bool, hesap: String? = nil, hesabiBul: Bool = false) {
         guard let hedef, let okuyucu else { return }
         let hesapAdlari = Set(hesaplar.map(\.ad))
+        let taban = Dictionary(hesaplar.map { ($0.ad, $0.seviye) }, uniquingKeysWith: max)
         let ondeki = NSWorkspace.shared.frontmostApplication
         acilis = Date()
+        ustteTaban = nil
         let alan = yanEkranAlani()
+        let kendiPid = getpid()
+        let ondekiPid = ondeki?.processIdentifier
+        let safariUygulamasi = safariPid().flatMap { NSRunningApplication(processIdentifier: $0) }
+        let oneAlmaSerbest = !etkinlestir && !etkinlestirmeKapali
         let duzen = ayarlar.duzen.flatMap { $0.sigar(alan) ? $0 : nil }
             ?? MasaDuzeni.varsayilan(alan: alan, ferdiumSagda: ferdiumSagda)
         sonDuzen = duzen
@@ -460,20 +485,21 @@ final class FerdiumMasasi: ObservableObject {
                 usleep(60_000)
                 pencere = okuyucu.anaPencere()
             }
-            // Bildirim gelen (ya da şeritte tıklanan) hesaba geç: Ferdium'un Servisler menüsündeki öğesine basılır.
-            var gecis: String?
-            if let gidilecek, pencere != nil, okuyucu.hesapAdi() != gidilecek {
-                if okuyucu.hesabaGec(gidilecek, hesaplar: hesapAdlari) {
-                    var tamam = false
-                    for _ in 0..<20 where !tamam {
-                        usleep(50_000)
-                        tamam = okuyucu.hesapAdi() == gidilecek
-                    }
-                    gecis = tamam ? "\(gidilecek) hesabına geçildi" : "\(gidilecek) hesabına geçiş doğrulanamadı"
-                } else {
-                    gecis = "\(gidilecek) hesabı Ferdium menüsünde bulunamadı"
+            // Hesaba geçiş: Ferdium'un Servisler menüsündeki öğesine basılır (⌘1… ile aynı; pencereye tıklanmaz).
+            var notlar: [String] = []
+            func gec(_ ad: String) {
+                guard okuyucu.hesapAdi() != ad else { return }
+                guard okuyucu.hesabaGec(ad, hesaplar: hesapAdlari.union([ad])) else {
+                    notlar.append("\(ad) hesabı Ferdium menüsünde bulunamadı"); return
                 }
+                var tamam = false
+                for _ in 0..<20 where !tamam {
+                    usleep(50_000)
+                    tamam = okuyucu.hesapAdi() == ad
+                }
+                notlar.append(tamam ? "\(ad) hesabına geçildi" : "\(ad) hesabına geçiş doğrulanamadı")
             }
+            if let hesap, pencere != nil { gec(hesap) }
             if let pencere {
                 MasaAX.kucult(pencere, false)
                 MasaAX.yerlestir(pencere, duzen.ferdium)
@@ -485,14 +511,78 @@ final class FerdiumMasasi: ObservableObject {
                 MasaAX.yerlestir(ceviri, duzen.ceviri)
                 MasaAX.onegetir(ceviri)
             }
+            // Önde olan uygulamanın bir penceresi masanın yuvasını örtüyorsa AXRaise yetmez (etkin uygulamanın üstüne
+            // çıkmaz). O uygulamanın klavye penceresi BAŞKA ekrandaysa masa uygulamaları bir an öne alınıp klavye geri
+            // verilir; klavye penceresi yan ekrandaysa (kullanıcı orada çalışıyor) dokunulmaz.
+            var oneAl: (ferdium: Bool, ceviri: Bool) = (false, false)
+            var ortuNotu: String?
+            if oneAlmaSerbest, let ondekiPid, ondekiPid != okuyucu.pid, ondekiPid != kendiPid {
+                let ferdiumYuvasi = pencere.flatMap(MasaAX.cerceve) ?? .zero
+                let ceviriYuvasi = durum.ceviri.flatMap(MasaAX.cerceve) ?? .zero
+                let sahipler = Self.ustSahipleri([ferdiumYuvasi, ceviriYuvasi])
+                let ferdiumOrtulu = sahipler[0]?.pid == ondekiPid
+                let ceviriOrtulu = sahipler[1]?.pid == ondekiPid && ondekiPid != safariUygulamasi?.processIdentifier
+                if ferdiumOrtulu || ceviriOrtulu {
+                    let odak = MasaAX.odakPencere(MasaAX.uygulama(ondekiPid, zamanAsimi: 0.25)).flatMap(MasaAX.cerceve)
+                    if let odak, !odak.intersects(alan) {
+                        oneAl = (ferdiumOrtulu, ceviriOrtulu)
+                    } else {
+                        ortuNotu = "yan ekranda çalıştığın pencere önde kaldı; masa arkasında açıldı"
+                    }
+                }
+            }
+            var taze: [FerdiumHesap]?
+            var bulunanHesap: String?
+            if hesabiBul, pencere != nil {
+                // Görünür olan Ferdium'un kenar çubuğu tazelenir: seviyesi artan hesap iletinin geldiği hesaptır.
+                var bulunan: String?
+                let son = Date().addingTimeInterval(3)
+                while bulunan == nil, Date() < son {
+                    usleep(150_000)
+                    guard let kenar = okuyucu.kenar() else { continue }
+                    taze = kenar
+                    bulunan = kenar.map { (ad: $0.ad, fark: $0.seviye - (taban[$0.ad] ?? 0)) }.filter { $0.fark > 0 }
+                        .sorted { $0.fark != $1.fark ? $0.fark > $1.fark : $0.ad < $1.ad }.first?.ad
+                }
+                if bulunan == nil, let kenar = taze {
+                    // Artış görünmedi (hesapta zaten okunmamış vardı): okunmamışı olan tek hesap varsa odur.
+                    let bekleyen = kenar.filter { $0.seviye > 0 }.map(\.ad)
+                    if bekleyen.count == 1 { bulunan = bekleyen[0] }
+                }
+                if let bulunan {
+                    bulunanHesap = bulunan
+                    notlar.append("yeni ileti \(bulunan) hesabında")
+                    gec(bulunan)
+                } else {
+                    notlar.append("yeni iletinin hesabı belirlenemedi, açık hesapta kalındı")
+                }
+            }
+            if let ortuNotu { notlar.append(ortuNotu) }
+            let gecis = notlar.isEmpty ? nil : notlar.joined(separator: " · ")
+            let gecildi = notlar.contains { $0.hasSuffix("geçildi") }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     if let gecis { self.olay(gecis) }
+                    if let taze, taze != self.hesaplar { self.hesaplar = taze }
+                    if let taze { self.karar.tabanGuncelle(Dictionary(taze.map { ($0.ad, $0.seviye) }, uniquingKeysWith: +)) }
+                    if let bulunanHesap {
+                        self.karar.bildirimHesabi(bulunanHesap)
+                        self.sonBildirim = bulunanHesap
+                    }
                     guard self.hal == .calisma else { return }
+                    if oneAl.ferdium || oneAl.ceviri, let ondeki, !ondeki.isTerminated {
+                        if oneAl.ferdium { hedef.activate() }
+                        if oneAl.ceviri { safariUygulamasi?.activate() }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                            ondeki.activate()
+                            MainActor.assumeIsolated { self.klasorPaneli.onegetir() }
+                        }
+                        self.olay("masa \(ondeki.localizedName ?? "önde olan uygulama") penceresinin önüne alındı, klavye geri verildi")
+                    }
                     if etkinlestir {
                         hedef.activate()
-                    } else if gecis != nil, hedef.isActive, let ondeki, ondeki != hedef, !ondeki.isTerminated {
+                    } else if gecildi, hedef.isActive, let ondeki, ondeki != hedef, !ondeki.isTerminated {
                         // Menüden geçiş Ferdium'u öne aldıysa klavye önceki uygulamaya geri verilir.
                         ondeki.activate()
                         self.olay("klavye \(ondeki.localizedName ?? "önceki uygulama")'a geri verildi")
@@ -511,6 +601,8 @@ final class FerdiumMasasi: ObservableObject {
         let durum = self.durum
         let bul = ceviriBulucu
         kuyruk.async { [weak self] in
+            // Gizlemeden önce son taze kenar: gizliyken bayat kalacak, temel alınır.
+            let sonKenar = okuyucu.kenar()
             let ferdium = okuyucu.anaPencere().flatMap(MasaAX.cerceve)
             if !MasaAX.gecerli(durum.ceviri) { durum.ceviri = bul() }
             let ceviri = durum.ceviri.flatMap { MasaAX.kucukMu($0) ? nil : MasaAX.cerceve($0) }
@@ -518,6 +610,10 @@ final class FerdiumMasasi: ObservableObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.hal == .sakin else { return }
+                    if let sonKenar {
+                        self.karar.tabanGuncelle(Dictionary(sonKenar.map { ($0.ad, $0.seviye) }, uniquingKeysWith: +))
+                        if sonKenar != self.hesaplar { self.hesaplar = sonKenar }
+                    }
                     // Kullanıcı pencereleri yan ekranda elle ayarladıysa bu düzen hatırlanır.
                     if let ferdium, let ceviri, let panelCercevesi, oncekiDuzen != nil {
                         let yeni = MasaDuzeni(ferdium: ferdium, ceviri: ceviri, klasor: panelCercevesi)
