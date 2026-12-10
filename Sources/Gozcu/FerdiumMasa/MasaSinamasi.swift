@@ -66,7 +66,29 @@ enum MasaSinamasi {
 
         let ekran = NSScreen.screens.count > 1 ? NSScreen.screens[1] : NSScreen.screens[0]
         print("ekran: \(ekran.localizedName) \(Int(ekran.frame.width))×\(Int(ekran.frame.height)) · sahte Ferdium pid \(pid)")
-        let onceOnde = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        var bizOneGectik: [String] = []
+        let oneGecis = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                                         object: nil, queue: .main) { bildirim in
+            let gecen = bildirim.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            if let gecen, gecen.processIdentifier == surec.processIdentifier || gecen.processIdentifier == getpid() {
+                bizOneGectik.append(gecen.processIdentifier == getpid() ? "Gözcü" : "sahte Ferdium")
+            }
+        }
+        defer { NSWorkspace.shared.notificationCenter.removeObserver(oneGecis) }
+        func usttekiler(_ yuvalar: [CGRect]) -> String {
+            let liste = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+            return yuvalar.map { yuva in
+                for bilgi in liste where (bilgi[kCGWindowLayer as String] as? Int) == 0 && ((bilgi[kCGWindowAlpha as String] as? Double) ?? 1) >= 0.01 {
+                    let b = (bilgi[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .zero
+                    guard b.width > 80, b.height > 80 else { continue }
+                    let kesisim = b.intersection(yuva)
+                    if !kesisim.isNull, kesisim.width * kesisim.height > yuva.width * yuva.height * 0.3 {
+                        return "\(bilgi[kCGWindowOwnerName as String] ?? "?")"
+                    }
+                }
+                return "-"
+            }.joined(separator: ", ")
+        }
 
         let masa = FerdiumMasasi(kalici: false)
         masa.hedefBul = { app }
@@ -93,6 +115,24 @@ enum MasaSinamasi {
         kontrol(bekle(enCok: 3) { masa.aktifHesap == "Elena" }, "gizliyken açık hesap okunur (Elena)", "\(masa.aktifHesap ?? "-")")
         kontrol(bekle(enCok: 4) { masa.hesaplar.map(\.ad) == ["Elena", "Sarah", "Sena"] }, "gizliyken kenar çubuğu okunur",
                 "\(masa.hesaplar.map(\.ad))")
+        // Hesap pencereciği Payda kartına bağlanır, kart gizlenince tek başına köşede kalır.
+        let kartPaneli = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 140), styleMask: [.nonactivatingPanel, .borderless],
+                                 backing: .buffered, defer: false)
+        kartPaneli.alphaValue = 0.02
+        kartPaneli.level = .floating
+        kartPaneli.setFrameOrigin(NSPoint(x: ekran.visibleFrame.maxX - 312, y: ekran.visibleFrame.maxY - 148))
+        kartPaneli.orderFrontRegardless()
+        masa.kartPenceresi = { kartPaneli }
+        kontrol(bekle(enCok: 3) {
+            guard let p = masa.serit.pencere else { return false }
+            return masa.serit.kartaBagli && abs(p.frame.width - 300) < 1 && abs(p.frame.maxY - (kartPaneli.frame.minY - 6)) < 1
+                && abs(p.frame.minX - kartPaneli.frame.minX) < 1
+        }, "hesap pencereciği Payda kartına bağlandı (altında, aynı genişlikte)", "\(masa.serit.pencere.map { "\($0.frame)" } ?? "-") kart=\(kartPaneli.frame)")
+        kartPaneli.setFrameOrigin(NSPoint(x: kartPaneli.frame.minX - 200, y: kartPaneli.frame.minY))
+        kontrol(bekle(enCok: 2) { abs((masa.serit.pencere?.frame.minX ?? 0) - kartPaneli.frame.minX) < 1 }, "kart taşınınca pencerecik de taşındı")
+        kartPaneli.orderOut(nil)
+        kontrol(bekle(enCok: 3) { masa.serit.gorunur && !masa.serit.kartaBagli }, "kart gizlenince pencerecik tek başına görünür kaldı")
+        masa.kartPenceresi = nil
         let yeniUygulamaOgesi = MasaAX.uygulama(pid)
         print("  bilgi: gizli uygulamada yeni sorguyla pencere sayısı = \(MasaAX.pencereler(yeniUygulamaOgesi).count)")
 
@@ -111,6 +151,10 @@ enum MasaSinamasi {
         gonder("rozet Sena •")
         kontrol(bekle(enCok: 5) { masa.hal == .calisma }, "Sena'ya yeni ileti → masa açıldı", "hal=\(masa.hal) \(masa.hesaplar)")
         kontrol(masa.sonBildirim == "Sena", "son bildirim Sena")
+        kontrol(bekle(enCok: 3) { (MasaAX.metin(anaPencere, kAXTitleAttribute) ?? "").contains("Sena") && masa.aktifHesap == "Sena" },
+                "Ferdium bildirim gelen hesaba (Sena) kendiliğinden geçti", "başlık=\(MasaAX.metin(anaPencere, kAXTitleAttribute) ?? "-")")
+        kontrol(bekle(enCok: 2) { masa.gezgin.konum?.standardizedFileURL == sena.standardizedFileURL }, "klasör de Sena'nınki",
+                "\(masa.gezgin.konum?.lastPathComponent ?? "-")")
         let alan = masa.yanEkranAlani()
         let duzen = MasaDuzeni.varsayilan(alan: alan, ferdiumSagda: ekran.frame.midX < (NSScreen.screens.first?.frame.midX ?? 0) || ekran == NSScreen.screens.first)
         kontrol(bekle(enCok: 3) { !app.isHidden && yakin(MasaAX.cerceve(anaPencere), duzen.ferdium) },
@@ -119,7 +163,7 @@ enum MasaSinamasi {
                 "çeviri penceresi Dock'tan döndü, yerinde", "\(MasaAX.cerceve(ceviriPencere).map { "\($0)" } ?? "-") ≠ \(duzen.ceviri)")
         kontrol(masa.klasorPaneli.gorunur && yakin(masa.klasorPaneli.axCerceve, duzen.klasor) && !masa.serit.gorunur,
                 "klasör paneli yerinde, şerit gizli", "\(masa.klasorPaneli.axCerceve.map { "\($0)" } ?? "-")")
-        kontrol(NSWorkspace.shared.frontmostApplication?.processIdentifier == onceOnde, "klavye odağı yerinde kaldı (etkinleştirme yok)")
+        kontrol(bizOneGectik.isEmpty, "klavye odağı yerinde kaldı (etkinleştirme yok)", bizOneGectik.joined(separator: ", "))
         if ProcessInfo.processInfo.environment["MASA_IZ"] != nil {
             print("  iz: ferdium=\(MasaAX.cerceve(anaPencere).map { "\($0)" } ?? "-") çeviri=\(MasaAX.cerceve(ceviriPencere).map { "\($0)" } ?? "-") panel=\(masa.klasorPaneli.axCerceve.map { "\($0)" } ?? "-") hal=\(masa.hal)")
             let liste = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
@@ -128,13 +172,15 @@ enum MasaSinamasi {
                 print("  iz pencere: \(bilgi[kCGWindowOwnerName as String] ?? "?") pid=\(bilgi[kCGWindowOwnerPID as String] ?? "?") katman=\(bilgi[kCGWindowLayer as String] ?? "?") alfa=\(bilgi[kCGWindowAlpha as String] ?? "?") \(b)")
             }
         }
+        let acilisYuvalari = [MasaAX.cerceve(anaPencere) ?? .zero, MasaAX.cerceve(ceviriPencere) ?? .zero, masa.klasorPaneli.axCerceve ?? .zero]
+        let acilistaUstte = usttekiler(acilisYuvalari)
         bekle(2.2)
         let yuvalar = [MasaAX.cerceve(anaPencere) ?? .zero, MasaAX.cerceve(ceviriPencere) ?? .zero, masa.klasorPaneli.axCerceve ?? .zero]
         let ustte = FerdiumMasasi.ustteki(yuvalar: yuvalar, ferdiumPid: pid, kendiPid: getpid(), safariPid: pid,
                                           ceviriCercevesi: MasaAX.cerceve(ceviriPencere))
         kontrol(ustte == [true, true, true] && masa.hal == .calisma,
                 "Ferdium, çeviri ve klasör kendi yerlerinde en üstte; masa kendiliğinden kapanmadı",
-                "en üstte bizim mi=\(ustte) hal=\(masa.hal) · \(masa.sonOlay)")
+                "en üstte bizim mi=\(ustte) hal=\(masa.hal) · \(masa.sonOlay) · açılışta üstteki: \(acilistaUstte) · şimdi: \(usttekiler(acilisYuvalari)) · öndeki: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "-")")
 
         // 4) Kullanıcı Ferdium'u daralttı → şeride inince düzen hatırlanır
         var daralmis = duzen.ferdium
@@ -158,8 +204,19 @@ enum MasaSinamasi {
         gonder("rozet Elena 3")
         kontrol(bekle(enCok: 5) { masa.hal == .calisma && masa.sonBildirim == "Elena" }, "sayılı rozet (Elena 3) de masayı açar",
                 "hal=\(masa.hal) \(masa.hesaplar)")
+        kontrol(bekle(enCok: 3) { masa.aktifHesap == "Elena" }, "ve Elena hesabına geçti", "\(masa.aktifHesap ?? "-")")
+        gonder("rozet Sarah 1")
+        // Kenar çubuğu en geç 3 sn'de bir okunur: ileti masa açıkken görülmüş olsun.
+        bekle(4)
+        kontrol(masa.aktifHesap == "Elena", "masa açıkken başka hesaba gelen ileti hesabı değiştirmez", "\(masa.aktifHesap ?? "-")")
         masa.kucult()
         kontrol(bekle(enCok: 3) { masa.hal == .sakin && app.isHidden }, "yeniden şeride indi")
+        // Pencerecikte hesaba tıklama → masa o hesapla açılır
+        masa.seritTiklandi(hesap: "Sena")
+        kontrol(bekle(enCok: 3) { masa.hal == .calisma && masa.aktifHesap == "Sena" }, "pencerecikte Sena'ya tıklayınca masa Sena ile açıldı",
+                "hal=\(masa.hal) hesap=\(masa.aktifHesap ?? "-")")
+        masa.kucult()
+        _ = bekle(enCok: 3) { masa.hal == .sakin && app.isHidden }
 
         // 6) Kapatınca her şey geri gelir
         masa.ayarlar.acik = false
@@ -168,7 +225,7 @@ enum MasaSinamasi {
         masa.durdur()
         gonder("cik")
         surec.waitUntilExit()
-        kontrol(NSWorkspace.shared.frontmostApplication?.processIdentifier == onceOnde, "sınama boyunca öndeki uygulama değişmedi")
+        kontrol(bizOneGectik.isEmpty, "sınama boyunca Gözcü ve Ferdium hiç öne geçmedi (klavye kullanıcıda)", bizOneGectik.joined(separator: ", "))
         print(basarisiz == 0 ? "MASA SINAMASI GEÇTİ" : "MASA SINAMASI KALDI: \(basarisiz)")
         return basarisiz == 0 ? 0 : 1
     }

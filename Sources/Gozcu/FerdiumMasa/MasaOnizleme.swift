@@ -27,10 +27,15 @@ enum MasaOnizleme {
         ayar.klasorler = ["Sena": sena.path, "Elena": "/Users/ornek/Ferdium/Elena", "Hevin": "/Users/ornek/Ferdium/Hevin"]
         masa.ayarlar = ayar
         masa.onizlemeKur(hesap: "Sena", hesaplar: [FerdiumHesap(ad: "Elena", okunmamis: 2), FerdiumHesap(ad: "Sarah"),
-                                                  FerdiumHesap(ad: "Zara"), FerdiumHesap(ad: "Sena", nokta: true),
+                                                  FerdiumHesap(ad: "Zara", okunmamis: 1), FerdiumHesap(ad: "Sena", nokta: true),
                                                   FerdiumHesap(ad: "Hevin"), FerdiumHesap(ad: "Telegram")],
                          sonBildirim: "Elena")
         masa.gezgin.hesabaGec("Sena", kok: sena)
+        masa.gezgin.ac(sena.appendingPathComponent("Set 1 · plaj"))
+        for (sira, renk) in renkler.prefix(3).enumerated() {
+            resim(renk.1, renk.0, metin: "P\(sira + 1)").write(to: sena.appendingPathComponent("Set 1 · plaj/plaj-\(sira + 1).png"))
+        }
+        masa.gezgin.yenile()
 
         var basarili = true
         // 1) Klasör paneli
@@ -38,6 +43,7 @@ enum MasaOnizleme {
         bekle(2.5)
         basarili = yakala(panel, cikti.appendingPathComponent("1-klasor-paneli.png")) && basarili
         panel.orderOut(nil)
+        masa.gezgin.geri()
         // 2) Önizleme açıkken
         masa.gezgin.onizleme = masa.gezgin.ogeler.first { !$0.klasorMu }?.url
         let panel2 = pencere(KlasorPaneliView(masa: masa, gezgin: masa.gezgin), boyut: NSSize(width: 957, height: 400))
@@ -46,7 +52,9 @@ enum MasaOnizleme {
         panel2.orderOut(nil)
         masa.gezgin.onizleme = nil
         // 3) Şerit
-        let serit = pencere(MasaSeridiView(masa: masa, surukle: { _ in }).padding(8), boyut: nil)
+        let bicim = SeritBicimi()
+        bicim.bagli = false
+        let serit = pencere(MasaSeridiView(masa: masa, bicim: bicim, surukle: { _ in }).padding(8), boyut: nil)
         bekle(0.6)
         basarili = yakala(serit, cikti.appendingPathComponent("3-serit.png")) && basarili
         serit.orderOut(nil)

@@ -45,12 +45,23 @@ struct KlasorPaneliView: View {
 
     private var ustCubuk: some View {
         HStack(spacing: 10) {
+            // Windows Gezgini'ndeki gibi: Geri ve Üst klasör en solda.
+            HStack(spacing: 2) {
+                Button { gezgin.geri() } label: {
+                    Image(systemName: "arrow.left").font(.system(size: 14, weight: .semibold)).frame(width: 30, height: 24)
+                }
+                .buttonStyle(.borderless)
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(!gezgin.klasor.geriVar)
+                .help("Geri (farenin geri tuşu da çalışır)")
+                .accessibilityLabel("Geri")
+                simgeDugme("arrow.up", "Üst klasör") { gezgin.yukari() }
+                    .disabled(gezgin.klasor.yol.count < 2)
+            }
             hesapEtiketi
             kirinti
             Spacer(minLength: 6)
             HStack(spacing: 2) {
-                simgeDugme("chevron.up", "Üst klasör") { gezgin.yukari() }
-                    .disabled(gezgin.klasor.yol.count < 2)
                 simgeDugme("house", "Hesabın ana klasörü") { gezgin.kokeDon() }
                     .disabled(gezgin.konum == nil)
                 simgeDugme("folder", "Finder'da aç") { if let konum = gezgin.konum { NSWorkspace.shared.open(konum) } }
@@ -64,11 +75,12 @@ struct KlasorPaneliView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help("Masayı küçült: Ferdium, çeviri ve klasör çekilir, yalnız şerit kalır")
+                .help("Masayı küçült: Ferdium, çeviri ve klasör çekilir, yalnız hesap pencereciği kalır")
                 .padding(.leading, 6)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 8)
+        .padding(.trailing, 12)
         .padding(.top, 10)
         .padding(.bottom, 8)
     }

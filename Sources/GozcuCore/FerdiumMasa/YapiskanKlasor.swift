@@ -7,11 +7,14 @@ public struct YapiskanKlasor: Sendable {
     public private(set) var kok: URL?
     public private(set) var konum: URL?
     private var sonKonum: [String: URL] = [:]
+    /// Bu hesapta gezilen önceki klasörler (Windows Gezgini'ndeki "Geri" gibi); hesap değişince sıfırlanır.
+    private var gecmis: [URL] = []
 
     public init() {}
 
     public mutating func hesabaGec(_ yeniHesap: String?, kok yeniKok: URL?) {
         if let hesap, let konum { sonKonum[hesap] = konum }
+        gecmis = []
         hesap = yeniHesap
         kok = yeniKok?.standardizedFileURL
         guard let yeniHesap, let kok else { konum = nil; return }
@@ -28,7 +31,7 @@ public struct YapiskanKlasor: Sendable {
         guard let kok, Self.icinde(klasor, kok: kok) else { return false }
         var dizin: ObjCBool = false
         guard FileManager.default.fileExists(atPath: klasor.path, isDirectory: &dizin), dizin.boolValue else { return false }
-        konum = klasor.standardizedFileURL
+        git(klasor.standardizedFileURL)
         return true
     }
 
@@ -38,7 +41,34 @@ public struct YapiskanKlasor: Sendable {
         return ac(konum.deletingLastPathComponent())
     }
 
-    public mutating func kokeDon() { konum = kok }
+    public mutating func kokeDon() {
+        guard let kok else { return }
+        git(kok)
+    }
+
+    /// Geri gidilebilir mi: geçmişte klasör var ya da kökün altındayız.
+    public var geriVar: Bool { !gecmis.isEmpty || (konum != nil && konum != kok) }
+
+    /// Bir önceki klasöre döner (silinmiş ya da kök dışı kalmışları atlar); geçmiş yoksa üst klasöre çıkar.
+    @discardableResult
+    public mutating func geri() -> Bool {
+        guard let kok else { return false }
+        while let onceki = gecmis.popLast() {
+            var dizin: ObjCBool = false
+            if Self.icinde(onceki, kok: kok), FileManager.default.fileExists(atPath: onceki.path, isDirectory: &dizin), dizin.boolValue {
+                konum = onceki
+                return true
+            }
+        }
+        guard let konum, konum != kok else { return false }
+        self.konum = konum.deletingLastPathComponent().standardizedFileURL
+        return true
+    }
+
+    private mutating func git(_ yeni: URL) {
+        if let konum, konum != yeni { gecmis.append(konum) }
+        konum = yeni
+    }
 
     /// Kökten bulunulan yere kadar klasörler (kırıntı yolu).
     public var yol: [URL] {

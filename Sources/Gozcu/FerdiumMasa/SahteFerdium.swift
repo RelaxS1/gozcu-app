@@ -11,6 +11,7 @@ enum SahteFerdium {
     private static var liste: SahteListe?
     private static var pencere: NSWindow?
     private static let adlar = ["Elena", "Sarah", "Sena"]
+    private static var servisler: SahteServisler?
 
     static func calistir() -> Never {
         let uygulama = NSApplication.shared
@@ -42,6 +43,11 @@ enum SahteFerdium {
             etiketler[ad] = etiket
         }
         ana.contentView = icerik
+        servisler = SahteServisler(adlar: adlar) { ad in
+            pencere?.title = "Ferdium - \(ad) - WhatsApp"
+            print("gecis \(ad) etkin=\(NSApplication.shared.isActive)")
+            fflush(stdout)
+        }
         ana.setFrameOrigin(NSPoint(x: o.x + 60, y: o.y + 60))
         ana.orderFrontRegardless()
         pencere = ana

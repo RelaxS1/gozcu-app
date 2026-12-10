@@ -26,7 +26,7 @@ struct FerdiumMasasiPage: View {
     @ViewBuilder private var durumHapi: some View {
         if !masa.ayarlar.acik { StatusPill(text: "Kapalı", kind: .off) }
         else if !masa.ferdiumCalisiyor { StatusPill(text: "Ferdium kapalı", kind: .warning) }
-        else { StatusPill(text: masa.hal == .calisma ? "Masa açık" : "Şeritte bekliyor", kind: .ok) }
+        else { StatusPill(text: masa.hal == .calisma ? "Masa açık" : "Pencerecikte bekliyor", kind: .ok) }
     }
 
     private var anaKart: some View {
@@ -143,10 +143,10 @@ struct FerdiumMasasiPage: View {
     private var nasilKarti: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Nasıl çalışır").font(.headline)
-            Text("• Sakin: yan ekranda yalnız küçük şerit durur (hangi hesapta kaç yeni ileti). Ferdium gizli ama çalışıyor; bildirimler gelir.")
-            Text("• Yeni ileti gelince, Ferdium'a ya da şeride tıklayınca: Ferdium, Safari çevirileri ve açık hesabın klasörü yan ekranda öne gelir. Klavye olduğu yerde kalır.")
-            Text("• Yan ekranda başka bir pencereyi öne alınca ya da okunmamış kalmadan başka işe geçince masa şeride iner. Sabitle (raptiye) ile yalnız Küçült kapatır.")
-            Text("• Klasördeki dosyayı sohbete sürükle ya da sağ tık › Kopyala, sohbette ⌘V. Çift tık büyük önizleme.")
+            Text("• Sakin: Payda kartının altında (kart yoksa yan ekranın sağ üstünde) hesap pencereciği durur: her hesap ve yanında yeni ileti sayısı. Ferdium gizli ama çalışıyor; bildirimler gelir.")
+            Text("• Yeni ileti gelince masa açılır ve Ferdium iletinin geldiği hesaba kendiliğinden geçer (Ferdium'un Servisler menüsüyle; pencereye tıklanmaz). Pencerecikte bir hesaba tıklarsan masa o hesapla açılır. Klavye olduğu yerde kalır.")
+            Text("• Masa açıkken başka hesaplara gelen iletiler hesabı değiştirmez. Yan ekranda başka bir pencereyi öne alınca ya da Ferdium'a bakıp başka işe geçince masa pencereciğe iner. Sabitle (raptiye) ile yalnız Küçült kapatır.")
+            Text("• Klasörde gezerken sol üstteki ← ya da farenin geri tuşu bir önceki klasöre döner. Dosyayı sohbete sürükle ya da sağ tık › Kopyala, sohbette ⌘V. Çift tık büyük önizleme.")
         }
         .font(.callout).foregroundStyle(.secondary)
     }

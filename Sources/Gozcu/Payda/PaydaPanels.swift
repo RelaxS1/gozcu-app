@@ -20,6 +20,8 @@ final class PaydaPanels {
     private var screenObserver: NSObjectProtocol?
     private var settingsWatch: AnyCancellable?
     private var placementWatch: AnyCancellable?
+    /// Görünen müşteri kartı: Ferdium Masası'nın hesap pencereciği sakin halde buna bağlanır.
+    private(set) static weak var etkinKart: NSPanel?
 
     init(bridge: PaydaBridge, replies: ReadyReplies) {
         self.bridge = bridge
@@ -69,6 +71,7 @@ final class PaydaPanels {
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.12))))
             panel.contentView = host
             card = panel
+            Self.etkinKart = panel
             // Kart zemininden sürüklenince de yeri kaydedilir (bırakınca).
             moveObserver = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: panel, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.cardMoved() }

@@ -39,6 +39,18 @@ public struct MasaDuzeni: Codable, Equatable, Sendable {
     }
 
     /// Cocoa (sol alt kökenli) çerçeve ↔ erişilebilirlik düzlemi; dönüşüm kendi tersidir.
+    /// Hesap pencereciği Payda kartına bağlıyken (Cocoa düzlemi): kartın hemen altı; altta yer yoksa hemen üstü.
+    public static func kartaBagliKoken(kart: CGRect, alan: CGRect, boyut: CGSize, bosluk: CGFloat = 6) -> CGPoint {
+        let alt = kart.minY - bosluk - boyut.height
+        if alt >= alan.minY { return CGPoint(x: kart.minX, y: alt) }
+        return CGPoint(x: kart.minX, y: min(kart.maxY + bosluk, alan.maxY - boyut.height))
+    }
+
+    /// Kart yokken pencereciğin yeri (Cocoa düzlemi): kullanılabilir alanın sağ üst köşesi.
+    public static func koseKokeni(alan: CGRect, boyut: CGSize) -> CGPoint {
+        CGPoint(x: alan.maxX - boyut.width - 12, y: alan.maxY - boyut.height - 8)
+    }
+
     public static func cevir(_ r: CGRect, birincilYukseklik: CGFloat) -> CGRect {
         CGRect(x: r.minX, y: birincilYukseklik - r.maxY, width: r.width, height: r.height)
     }
