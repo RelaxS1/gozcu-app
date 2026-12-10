@@ -963,6 +963,46 @@ do {
     check(awake.set(false) && !awake.isOn, "kapanır")
     check(!KeepAwake.systemSeesAssertion(), "kapatınca sistemdeki engel kalkar")
     check(!KeepAwake(defaults: defaults).savedChoice, "kapalı seçimi de hatırlanır")
+
+    // Uygulama listesi: listedeki uygulama açıkken anahtar kapalı olsa da Mac uyumaz.
+    let bot = WatchedApp(bundleID: "com.sami.samibot", name: "SamiBot", path: "/Applications/SamiBot.app")
+    awake.addApp(bot)
+    awake.addApp(bot)
+    check(awake.apps == [bot], "uygulama eklenir, aynısı iki kez eklenmez")
+    check(KeepAwake(defaults: defaults).apps == [bot], "uygulama listesi hatırlanır")
+    awake.updateRunning(["com.apple.finder"])
+    check(!awake.isActive && !KeepAwake.systemSeesAssertion(), "listedeki uygulama kapalıyken engel yok")
+    awake.updateRunning(["com.apple.finder", "com.sami.samibot"])
+    check(awake.isActive && !awake.isOn && KeepAwake.systemSeesAssertion(), "listedeki uygulama açılınca engel kurulur (anahtar kapalı)")
+    check(awake.reason == "SamiBot çalışıyor", "sebep yazılır: \(awake.reason)")
+    awake.set(true)
+    awake.updateRunning([])
+    check(awake.isActive && KeepAwake.systemSeesAssertion(), "uygulama kapansa da anahtar açıksa engel sürer")
+    awake.set(false)
+    check(!awake.isActive && !KeepAwake.systemSeesAssertion(), "ikisi de kapalıysa engel kalkar")
+    awake.updateRunning(["com.sami.samibot"])
+    awake.removeApp(bundleID: "com.sami.samibot")
+    check(awake.apps.isEmpty && !awake.isActive && !KeepAwake.systemSeesAssertion(), "listeden çıkarınca engel kalkar")
+
+    // Fare: yalnız engel açık + seçenek açık + Mac 10 dk boşta iken (gerçek imleç oynatılmaz).
+    check(!KeepAwake.shouldJiggle(active: true, enabled: true, idle: 599), "10 dk dolmadan kıpırdatmaz")
+    check(KeepAwake.shouldJiggle(active: true, enabled: true, idle: 600), "10 dk boşta kalınca kıpırdatır")
+    check(!KeepAwake.shouldJiggle(active: false, enabled: true, idle: 9999), "Mac uyumaya serbestken kıpırdatmaz")
+    check(!KeepAwake.shouldJiggle(active: true, enabled: false, idle: 9999), "seçenek kapalıyken kıpırdatmaz")
+    var moves = 0
+    var idle: TimeInterval = 700
+    awake.moveMouse = { moves += 1 }
+    awake.idleSeconds = { idle }
+    awake.setJiggle(true)
+    check(KeepAwake(defaults: defaults).jiggle, "fare seçimi hatırlanır")
+    check(!awake.jiggleIfIdle() && moves == 0, "engel kapalıyken fareye dokunmaz")
+    awake.set(true)
+    check(awake.jiggleIfIdle() && moves == 1 && awake.lastJiggle != nil, "Mac boştayken fare kıpırdatılır")
+    idle = 30
+    check(!awake.jiggleIfIdle() && moves == 1, "kullanıcı başındayken fareye dokunmaz")
+    awake.set(false)
+    awake.setJiggle(false)
+    check(!KeepAwake.systemSeesAssertion(), "test sonunda engel kalmaz")
     defaults.removePersistentDomain(forName: suite)
 }
 
