@@ -50,6 +50,15 @@ enum MasaSinamasi {
         do { try surec.run() } catch { print("✗ sahte Ferdium başlamadı: \(error)"); return 1 }
         defer { if surec.isRunning { surec.terminate() } }
         func gonder(_ komut: String) { girdi.fileHandleForWriting.write(Data((komut + "\n").utf8)) }
+        // Dock rozeti gerçek Ferdium gibi: sayılı rozet varsa toplam, yalnız nokta varsa "•", yoksa boş.
+        let dock = SahteDock()
+        var rozetDurumu: [String: String] = [:]
+        func rozet(_ ad: String, _ deger: String) {
+            rozetDurumu[ad] = deger == "-" ? nil : deger
+            let toplam = rozetDurumu.values.compactMap { Int($0) }.reduce(0, +)
+            dock.yaz(toplam > 0 ? "\(toplam)" : rozetDurumu.isEmpty ? "" : "•")
+            gonder("rozet \(ad) \(deger)")
+        }
         let ilkSatir = String(data: cikti.fileHandleForReading.availableData, encoding: .utf8) ?? ""
         guard ilkSatir.hasPrefix("hazir"), let app = NSRunningApplication(processIdentifier: surec.processIdentifier) else {
             print("✗ sahte Ferdium hazır değil: \(ilkSatir)"); return 1
@@ -93,6 +102,7 @@ enum MasaSinamasi {
         let masa = FerdiumMasasi(kalici: false)
         masa.hedefBul = { app }
         masa.dockAdi = nil
+        masa.dockOkuyucu = { dock.oku() }
         masa.gorunmez = true
         masa.etkinlestirmeKapali = true
         masa.ekranZorla = ekran
@@ -119,6 +129,7 @@ enum MasaSinamasi {
         let kartPaneli = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 140), styleMask: [.nonactivatingPanel, .borderless],
                                  backing: .buffered, defer: false)
         kartPaneli.alphaValue = 0.02
+        kartPaneli.ignoresMouseEvents = true
         kartPaneli.level = .floating
         kartPaneli.setFrameOrigin(NSPoint(x: ekran.visibleFrame.maxX - 312, y: ekran.visibleFrame.maxY - 148))
         kartPaneli.orderFrontRegardless()
@@ -147,10 +158,12 @@ enum MasaSinamasi {
         gonder("baslik Ferdium - Elena - WhatsApp")
         kontrol(bekle(enCok: 3) { masa.gezgin.konum?.lastPathComponent == "Fotolar" }, "Elena'ya dönünce kalınan alt klasör (Fotolar)")
 
-        // 3) Yeni ileti (nokta rozeti, sahibin Ferdium'undaki gibi) → masa öne (etkinleştirmeden)
-        gonder("rozet Sena •")
+        // 3) Yeni ileti (nokta rozeti, sahibin Ferdium'undaki gibi). Ferdium gizli: kenar çubuğu bayat kalır, yalnız Dock
+        //    rozeti değişir → masa öne gelir (etkinleştirmeden), Ferdium görünür olunca hesap kenardan bulunur.
+        rozet("Sena", "•")
         kontrol(bekle(enCok: 5) { masa.hal == .calisma }, "Sena'ya yeni ileti → masa açıldı", "hal=\(masa.hal) \(masa.hesaplar)")
-        kontrol(masa.sonBildirim == "Sena", "son bildirim Sena")
+        kontrol(bekle(enCok: 4) { masa.sonBildirim == "Sena" }, "Ferdium görünür olunca yeni iletinin hesabı bulundu (Sena; gizliyken kenar bayattı)",
+                "\(masa.sonBildirim ?? "-")")
         kontrol(bekle(enCok: 3) { (MasaAX.metin(anaPencere, kAXTitleAttribute) ?? "").contains("Sena") && masa.aktifHesap == "Sena" },
                 "Ferdium bildirim gelen hesaba (Sena) kendiliğinden geçti", "başlık=\(MasaAX.metin(anaPencere, kAXTitleAttribute) ?? "-")")
         kontrol(bekle(enCok: 2) { masa.gezgin.konum?.standardizedFileURL == sena.standardizedFileURL }, "klasör de Sena'nınki",
@@ -178,7 +191,12 @@ enum MasaSinamasi {
         let yuvalar = [MasaAX.cerceve(anaPencere) ?? .zero, MasaAX.cerceve(ceviriPencere) ?? .zero, masa.klasorPaneli.axCerceve ?? .zero]
         let ustte = FerdiumMasasi.ustteki(yuvalar: yuvalar, ferdiumPid: pid, kendiPid: getpid(), safariPid: pid,
                                           ceviriCercevesi: MasaAX.cerceve(ceviriPencere))
-        kontrol(ustte == [true, true, true] && masa.hal == .calisma,
+        // Kullanıcının o an yan ekranda çalıştığı (öndeki uygulamanın) penceresi masanın önünde kalabilir; bu hata değildir.
+        let sahipler = FerdiumMasasi.ustSahipleri(yuvalar)
+        let ondekiPid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let uygun = ustte.enumerated().allSatisfy { sira, bizde in bizde || (sahipler[sira]?.pid == ondekiPid && ondekiPid != pid) }
+        if uygun, ustte.contains(false) { print("  bilgi: öndeki uygulamanın yan ekrandaki penceresi bir yuvanın önünde kaldı: \(ustte)") }
+        kontrol(uygun && masa.hal == .calisma,
                 "Ferdium, çeviri ve klasör kendi yerlerinde en üstte; masa kendiliğinden kapanmadı",
                 "en üstte bizim mi=\(ustte) hal=\(masa.hal) · \(masa.sonOlay) · açılışta üstteki: \(acilistaUstte) · şimdi: \(usttekiler(acilisYuvalari)) · öndeki: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "-")")
 
@@ -201,11 +219,11 @@ enum MasaSinamasi {
         kontrol(masa.hal == .calisma, "sabitken başka pencere masayı kapatmaz")
         masa.kucult()
         kontrol(bekle(enCok: 3) { masa.hal == .sakin && app.isHidden && !masa.sabit }, "Küçült → şerit, sabitleme kalktı")
-        gonder("rozet Elena 3")
+        rozet("Elena", "3")
         kontrol(bekle(enCok: 5) { masa.hal == .calisma && masa.sonBildirim == "Elena" }, "sayılı rozet (Elena 3) de masayı açar",
                 "hal=\(masa.hal) \(masa.hesaplar)")
         kontrol(bekle(enCok: 3) { masa.aktifHesap == "Elena" }, "ve Elena hesabına geçti", "\(masa.aktifHesap ?? "-")")
-        gonder("rozet Sarah 1")
+        rozet("Sarah", "1")
         // Kenar çubuğu en geç 3 sn'de bir okunur: ileti masa açıkken görülmüş olsun.
         bekle(4)
         kontrol(masa.aktifHesap == "Elena", "masa açıkken başka hesaba gelen ileti hesabı değiştirmez", "\(masa.aktifHesap ?? "-")")

@@ -1148,7 +1148,7 @@ do {
           "Dock rozeti seviyesi")
     var noktali = MasaKarari()
     _ = noktali.isle(.okunmamis(["Sena": 0, "Elena": 0], toplam: 0))
-    check(noktali.isle(.okunmamis(["Sena": 1, "Elena": 0], toplam: 1)) == .calismaAc(neden: "yeni ileti: Sena", etkinlestir: false, hesap: "Sena"),
+    check(noktali.isle(.okunmamis(["Sena": 1, "Elena": 0], toplam: 1)) == .calismaAc(neden: "yeni ileti: Sena", etkinlestir: false, hesap: "Sena", bildirim: true),
           "nokta rozetinin belirmesi yeni ileti sayılır (sahibin Ferdium'u sayı değil nokta gösteriyor)")
     check(FerdiumKenarOkuma.hesapAdi(baslik: "Ferdium") == nil && FerdiumKenarOkuma.hesapAdi(baslik: "Safari - Sena") == nil,
           "servis açık değilse hesap yok")
@@ -1177,7 +1177,7 @@ do {
     check(k.isle(.okunmamis(["Elena": 1, "Sena": 0], toplam: 1)) == nil, "ilk okuma (açılıştaki eski rozetler) masayı açmaz")
     check(k.isle(.okunmamis(nil, toplam: nil)) == nil && k.isle(.okunmamis(["Elena": 1, "Sena": 0], toplam: 1)) == nil,
           "okuma kesintisi sonrası aynı sayılar yeni ileti sayılmaz")
-    check(k.isle(.okunmamis(["Elena": 1, "Sena": 2], toplam: 3)) == .calismaAc(neden: "yeni ileti: Sena", etkinlestir: false, hesap: "Sena"),
+    check(k.isle(.okunmamis(["Elena": 1, "Sena": 2], toplam: 3)) == .calismaAc(neden: "yeni ileti: Sena", etkinlestir: false, hesap: "Sena", bildirim: true),
           "Sena'ya yeni ileti → masa öne, klavye yerinde")
     check(k.hal == .calisma && k.sonBildirim == "Sena", "hal çalışma, son bildirim Sena")
     check(k.isle(.okunmamis(["Elena": 2, "Sena": 2], toplam: 4)) == nil, "masa açıkken yeni ileti yeniden açmaz")
@@ -1198,7 +1198,19 @@ do {
     check(k.isle(.okunmamis(["Elena": 0, "Sena": 0], toplam: 0)) == nil, "nokta/değişmeyen sayı tetiklemez")
     var dock = MasaKarari()
     _ = dock.isle(.okunmamis(nil, toplam: 1))
-    check(dock.isle(.okunmamis(nil, toplam: 2)) == .calismaAc(neden: "yeni ileti", etkinlestir: false), "kenar okunamazsa Dock toplamı yedek")
+    check(dock.isle(.okunmamis(nil, toplam: 2)) == .calismaAc(neden: "yeni ileti", etkinlestir: false, bildirim: true), "kenar okunamazsa Dock toplamı yedek")
+    var bayat = MasaKarari()
+    _ = bayat.isle(.okunmamis(["Elena": 0, "Sarah": 0], toplam: 0))
+    check(bayat.isle(.okunmamis(["Elena": 0, "Sarah": 0], toplam: 1)) == .calismaAc(neden: "yeni ileti", etkinlestir: false, bildirim: true),
+          "Ferdium gizliyken kenar bayat kalsa da Dock'ta • belirince masa açılır (hesap sonra bulunur)")
+    check(bayat.isle(.okunmamis(["Elena": 0, "Sarah": 1], toplam: 1)) == nil, "masa açıkken kenarın tazelenmesi yeniden açmaz")
+    var yaris = MasaKarari()
+    _ = yaris.isle(.okunmamis(["Elena": 0, "Sena": 0], toplam: 0))
+    _ = yaris.isle(.okunmamis(["Elena": 0, "Sena": 0], toplam: 1))
+    yaris.tabanGuncelle(["Elena": 0, "Sena": 1])
+    _ = yaris.isle(.kucult)
+    check(yaris.isle(.okunmamis(["Elena": 0, "Sena": 1], toplam: 1)) == nil,
+          "masa kapanırken taze kenar temel alınınca aynı ileti masayı yeniden açmaz")
     check(dock.isle(.ferdiumKapandi) == .sakineDon(neden: "Ferdium kapandı") && dock.toplamOkunmamis == 0, "Ferdium kapanınca sıfırlanır")
     var kapali = MasaKarari(bildirimdeAc: false)
     _ = kapali.isle(.okunmamis(["A": 0], toplam: 0))
@@ -1263,7 +1275,7 @@ do {
           "kısayolsuz (10.+) hesap, hesap adlarının durduğu menüden bulunur")
     var cok = MasaKarari()
     _ = cok.isle(.okunmamis(["A": 0, "B": 0], toplam: 0))
-    check(cok.isle(.okunmamis(["A": 1, "B": 4], toplam: 5)) == .calismaAc(neden: "yeni ileti: B", etkinlestir: false, hesap: "B"),
+    check(cok.isle(.okunmamis(["A": 1, "B": 4], toplam: 5)) == .calismaAc(neden: "yeni ileti: B", etkinlestir: false, hesap: "B", bildirim: true),
           "aynı anda iki hesaba ileti: en çok artan hesapla açılır")
 
     let bos = try? JSONDecoder().decode(MasaAyarlari.self, from: Data("{}".utf8))

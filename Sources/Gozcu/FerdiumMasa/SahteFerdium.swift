@@ -4,6 +4,8 @@ import AppKit
 /// Ferdium gibi "Ferdium - <hesap> - WhatsApp" başlıklı bir pencere ve solda erişilebilirlikte liste olarak görünen
 /// hesap adları + rozetler; ayrıca "Supertext" başlıklı ikinci pencere (çeviri penceresi yerine).
 /// Pencereler neredeyse saydamdır (ekranda görünmez). Komutlar stdin'den: `baslik <metin>`, `rozet <ad> <değer|->`, `cik`.
+/// Gerçek Ferdium gibi: uygulama GİZLİYKEN kenar çubuğu erişilebilirlikte güncellenmez; rozet değişiklikleri uygulama
+/// yeniden görünür olunca yansır.
 @MainActor
 enum SahteFerdium {
     private static var etiketler: [String: NSTextField] = [:]
@@ -12,6 +14,7 @@ enum SahteFerdium {
     private static var pencere: NSWindow?
     private static let adlar = ["Elena", "Sarah", "Sena"]
     private static var servisler: SahteServisler?
+    private static var bekleyenRozetler: [(String, String)] = []
 
     static func calistir() -> Never {
         let uygulama = NSApplication.shared
@@ -32,6 +35,8 @@ enum SahteFerdium {
                            backing: .buffered, defer: false)
         ana.title = "Ferdium - Elena - WhatsApp"
         ana.alphaValue = 0.02
+        // Görünmez pencere kullanıcının tıklamalarını yutmasın (sınama sırasında yan ekranda çalışılabilir).
+        ana.ignoresMouseEvents = true
         ana.isReleasedWhenClosed = false
         let icerik = SahteKap(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
         let liste = SahteListe(frame: NSRect(x: 6, y: 30, width: 68, height: 400))
@@ -56,12 +61,20 @@ enum SahteFerdium {
                               backing: .buffered, defer: false)
         ceviri.title = "Workspace · Supertext"
         ceviri.alphaValue = 0.02
+        ceviri.ignoresMouseEvents = true
         ceviri.isReleasedWhenClosed = false
         ceviri.setFrameOrigin(NSPoint(x: o.x + 100, y: o.y + 80))
         ceviri.orderFrontRegardless()
         liste.yenile()
         if ProcessInfo.processInfo.environment["SAHTE_IZ"] != nil {
             print("iz ekranlar=\(NSScreen.screens.count) çerçeve=\(ana.frame) görünür=\(ana.isVisible) alan=\(ana.isOnActiveSpace) no=\(ana.windowNumber) ekran=\(ana.screen?.localizedName ?? "-")")
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didUnhideNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                let bekleyen = bekleyenRozetler
+                bekleyenRozetler = []
+                for (ad, deger) in bekleyen { rozetKoy(ad, deger) }
+            }
         }
         print("hazir \(getpid())")
         fflush(stdout)
@@ -79,18 +92,11 @@ enum SahteFerdium {
         case "baslik":
             pencere?.title = parcalar.dropFirst().joined(separator: " ")
         case "rozet" where parcalar.count == 3:
-            let ad = parcalar[1]
-            let deger = parcalar[2]
-            rozetler[ad]?.removeFromSuperview()
-            rozetler[ad] = nil
-            if deger != "-", let etiket = etiketler[ad], let liste {
-                let rozet = NSTextField(labelWithString: deger)
-                // Rozet simgenin sağ üstünde: adın 36 nokta yukarısında (Ferdium'daki gibi).
-                rozet.frame = NSRect(x: 44, y: etiket.frame.minY - 36, width: 20, height: 14)
-                liste.addSubview(rozet)
-                rozetler[ad] = rozet
+            if NSApplication.shared.isHidden {
+                bekleyenRozetler.append((parcalar[1], parcalar[2]))
+            } else {
+                rozetKoy(parcalar[1], parcalar[2])
             }
-            liste?.yenile()
         case "cik":
             exit(0)
         default:
@@ -98,5 +104,18 @@ enum SahteFerdium {
         }
         print("tamam \(satir)")
         fflush(stdout)
+    }
+
+    private static func rozetKoy(_ ad: String, _ deger: String) {
+        rozetler[ad]?.removeFromSuperview()
+        rozetler[ad] = nil
+        if deger != "-", let etiket = etiketler[ad], let liste {
+            let rozet = NSTextField(labelWithString: deger)
+            // Rozet simgenin sağ üstünde: adın 36 nokta yukarısında (Ferdium'daki gibi).
+            rozet.frame = NSRect(x: 44, y: etiket.frame.minY - 36, width: 20, height: 14)
+            liste.addSubview(rozet)
+            rozetler[ad] = rozet
+        }
+        liste?.yenile()
     }
 }

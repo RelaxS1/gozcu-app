@@ -28,6 +28,7 @@ final class KlasorPaneli {
         let panel = hazirla()
         panel.setFrame(MasaDuzeni.cevir(axCerceve, birincilYukseklik: birincilYukseklik), display: true)
         panel.alphaValue = masa?.gorunmez == true ? 0.02 : 1
+        panel.ignoresMouseEvents = masa?.gorunmez == true
         panel.orderFrontRegardless()
     }
 
