@@ -145,7 +145,7 @@ struct FerdiumMasasiPage: View {
             Text("Nasıl çalışır").font(.headline)
             Text("• Sakin: Payda kartının altında (kart yoksa yan ekranın sağ üstünde) hesap pencereciği durur: her hesap ve yanında yeni ileti sayısı. Ferdium gizli ama çalışıyor; bildirimler gelir.")
             Text("• Yeni ileti gelince masa açılır ve Ferdium iletinin geldiği hesaba kendiliğinden geçer (Ferdium'un Servisler menüsüyle; pencereye tıklanmaz). Pencerecikte bir hesaba tıklarsan masa o hesapla açılır. Klavye olduğu yerde kalır.")
-            Text("• Masa açıkken başka hesaplara gelen iletiler hesabı değiştirmez. Yan ekranda başka bir pencereyi öne alınca ya da Ferdium'a bakıp başka işe geçince masa pencereciğe iner. Sabitle (raptiye) ile yalnız Küçült kapatır.")
+            Text("• Masa açıkken başka hesaplara gelen iletiler hesabı değiştirmez. Ferdium, çeviri, klasör ve pencerecik dışında herhangi bir yere tıklayınca (menü çubuğu ve Dock hariç) masa pencereciğe iner; OtoTıklayıcı'nın tıkları sayılmaz. Sabitle (raptiye) ile yalnız Küçült kapatır.")
             Text("• Klasörde gezerken sol üstteki ← ya da farenin geri tuşu bir önceki klasöre döner. Dosyayı sohbete sürükle ya da sağ tık › Kopyala, sohbette ⌘V. Çift tık büyük önizleme.")
         }
         .font(.callout).foregroundStyle(.secondary)
