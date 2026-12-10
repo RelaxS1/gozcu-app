@@ -57,6 +57,8 @@ struct ToolHubView: View {
         case .payda:
             PaydaPage(bridge: hub.payda, replies: hub.replies, openForm: { hub.paydaPanels.openForm($0) },
                       openVoice: { hub.paydaPanels.openVoice() })
+        case .masa:
+            FerdiumMasasiPage(masa: hub.masa)
         case .sentence:
             SentenceToolPage()
         case .general:

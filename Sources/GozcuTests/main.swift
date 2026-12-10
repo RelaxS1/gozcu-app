@@ -1086,6 +1086,117 @@ do {
     check(CokmeOzeti.ozetle("bozuk") == nil, "bozuk .ips özetlenmez")
 }
 
+
+do {
+    section("Ferdium Masası: kenar rozetleri, düzen, karar, yapışkan klasör")
+    typealias M = FerdiumKenarOkuma.Metin
+    // Ölçülen sıra (Ferdium 7.2.3): ad, ardından rozet; rozet adın ÜSTÜNDE.
+    let olculen = [M("Elena", y: 80), M("3", y: 44), M("Sarah", y: 153), M("Zara", y: 226), M("Sena", y: 299), M("•", y: 263),
+                   M("Hevin", y: 372), M("Telegram", y: 445), M("•", y: 440)]
+    let h = FerdiumKenarOkuma.hesaplar(olculen)
+    check(h.map(\.ad) == ["Elena", "Sarah", "Zara", "Sena", "Hevin", "Telegram"], "altı hesap adı sırayla: \(h.map(\.ad))")
+    check(h[0].okunmamis == 3 && !h[0].nokta, "Elena rozeti 3")
+    check(h[3].okunmamis == 0 && h[3].nokta && h[5].nokta && !h[4].nokta, "nokta rozetleri Sena ve Telegram'a")
+    let domSirasi = FerdiumKenarOkuma.hesaplar([M("Elena"), M("2"), M("Sarah"), M("Sena"), M("99+")])
+    check(domSirasi.map(\.okunmamis) == [2, 0, 99], "konumsuz: rozet önceki ada, 99+ = 99: \(domSirasi.map(\.okunmamis))")
+    check(FerdiumKenarOkuma.hesaplar([M("3"), M("•")]).isEmpty, "ad yoksa hesap yok")
+    check(FerdiumKenarOkuma.rozetSayisi("12") == 12 && FerdiumKenarOkuma.rozetSayisi("1a") == nil && FerdiumKenarOkuma.rozetSayisi("") == nil,
+          "rozet sayısı ayrıştırma")
+    check(FerdiumKenarOkuma.hesapAdi(baslik: "Ferdium - Sena - WhatsApp") == "Sena", "başlıktan hesap adı")
+    check(h[0].seviye == 6 && h[3].seviye == 1 && h[1].seviye == 0, "seviye: sayı 2×, nokta 1, boş 0")
+    check(FerdiumHesap.seviye(dockRozeti: "3") == 6 && FerdiumHesap.seviye(dockRozeti: "•") == 1 && FerdiumHesap.seviye(dockRozeti: "") == 0,
+          "Dock rozeti seviyesi")
+    var noktali = MasaKarari()
+    _ = noktali.isle(.okunmamis(["Sena": 0, "Elena": 0], toplam: 0))
+    check(noktali.isle(.okunmamis(["Sena": 1, "Elena": 0], toplam: 1)) == .calismaAc(neden: "yeni ileti: Sena", etkinlestir: false),
+          "nokta rozetinin belirmesi yeni ileti sayılır (sahibin Ferdium'u sayı değil nokta gösteriyor)")
+    check(FerdiumKenarOkuma.hesapAdi(baslik: "Ferdium") == nil && FerdiumKenarOkuma.hesapAdi(baslik: "Safari - Sena") == nil,
+          "servis açık değilse hesap yok")
+
+    // Yan ekran (ölçülen): Cocoa (-1920, 87, 1920×993), birincil yükseklik 1440 → AX y 360.
+    let alan = MasaDuzeni.cevir(CGRect(x: -1920, y: 87, width: 1920, height: 993), birincilYukseklik: 1440)
+    check(alan == CGRect(x: -1920, y: 360, width: 1920, height: 993), "Cocoa → AX dönüşümü: \(alan)")
+    check(MasaDuzeni.cevir(alan, birincilYukseklik: 1440) == CGRect(x: -1920, y: 87, width: 1920, height: 993), "dönüşüm kendi tersi")
+    let d = MasaDuzeni.varsayilan(alan: alan, ferdiumSagda: true)
+    check(d.ferdium.maxX == alan.maxX && d.ferdium.height == alan.height && d.ferdium.width == 957, "Ferdium sağ yarıda tam boy: \(d.ferdium)")
+    check(d.ceviri.minX == alan.minX && d.klasor.minX == alan.minX && d.ceviri.maxY < d.klasor.minY && d.klasor.maxY == alan.maxY,
+          "çeviri sol üstte, klasör sol altta: \(d.ceviri) \(d.klasor)")
+    check(!d.ferdium.intersects(d.ceviri) && !d.ferdium.intersects(d.klasor) && !d.ceviri.intersects(d.klasor), "pencereler üst üste binmez")
+    check(d.sigar(alan) && !d.sigar(CGRect(x: 0, y: 0, width: 2560, height: 1440)), "düzen yalnız kendi ekranına sığar")
+    let solda = MasaDuzeni.varsayilan(alan: CGRect(x: 2560, y: 0, width: 1920, height: 1080), ferdiumSagda: false)
+    check(solda.ferdium.minX == 2560 && solda.ceviri.maxX == 4480, "yan ekran sağdaysa Ferdium sol yarıda")
+    let ekranlar = [(ad: "Mi Monitor", cerceve: CGRect(x: 0, y: 0, width: 2560, height: 1440)),
+                    (ad: "VG249Q3A", cerceve: CGRect(x: -1920, y: 360, width: 1920, height: 1080))]
+    check(MasaEkrani.sec(ekranlar, tercih: nil, ferdiumMerkezi: CGPoint(x: -500, y: 800)) == 1, "Ferdium yan ekrandaysa o ekran")
+    check(MasaEkrani.sec(ekranlar, tercih: nil, ferdiumMerkezi: CGPoint(x: 900, y: 500)) == 1, "Ferdium ana ekrandaysa ilk yan ekran")
+    check(MasaEkrani.sec(ekranlar, tercih: "Mi Monitor", ferdiumMerkezi: nil) == 0, "elle seçilen ekran")
+    check(MasaEkrani.sec([ekranlar[0]], tercih: nil, ferdiumMerkezi: nil) == 0 && MasaEkrani.sec([], tercih: nil, ferdiumMerkezi: nil) == nil,
+          "tek ekranda birincil")
+
+    var k = MasaKarari()
+    check(k.isle(.okunmamis(["Elena": 1, "Sena": 0], toplam: 1)) == nil, "ilk okuma (açılıştaki eski rozetler) masayı açmaz")
+    check(k.isle(.okunmamis(nil, toplam: nil)) == nil && k.isle(.okunmamis(["Elena": 1, "Sena": 0], toplam: 1)) == nil,
+          "okuma kesintisi sonrası aynı sayılar yeni ileti sayılmaz")
+    check(k.isle(.okunmamis(["Elena": 1, "Sena": 2], toplam: 3)) == .calismaAc(neden: "yeni ileti: Sena", etkinlestir: false),
+          "Sena'ya yeni ileti → masa öne, klavye yerinde")
+    check(k.hal == .calisma && k.sonBildirim == "Sena", "hal çalışma, son bildirim Sena")
+    check(k.isle(.okunmamis(["Elena": 2, "Sena": 2], toplam: 4)) == nil, "masa açıkken yeni ileti yeniden açmaz")
+    check(k.isle(.baskaPencereOnde(yanEkranda: false)) == nil, "bildirimle açılıp bakılmadıysa ana ekranda başka uygulama masayı kapatmaz")
+    check(k.isle(.baskaPencereOnde(yanEkranda: true)) == .sakineDon(neden: "yan ekranda başka pencere"), "yan ekranda başka pencere → şerit")
+    check(k.isle(.seritTiklandi) == .calismaAc(neden: "şeride tıklandı", etkinlestir: true), "şerit tıklaması Ferdium'u da öne alır")
+    check(k.isle(.baskaPencereOnde(yanEkranda: false)) == .sakineDon(neden: "Ferdium'a bakıldı, başka işe geçildi") && k.hal == .sakin,
+          "Ferdium'a bakıldıktan sonra başka uygulamaya geçmek yeter")
+    var bakilmadi = MasaKarari()
+    _ = bakilmadi.isle(.okunmamis(["A": 0], toplam: 0))
+    _ = bakilmadi.isle(.okunmamis(["A": 1], toplam: 1))
+    _ = bakilmadi.isle(.okunmamis(["A": 0], toplam: 0))
+    check(bakilmadi.isle(.baskaPencereOnde(yanEkranda: false)) != nil, "bakılmasa da okunmamış kalmayınca başka uygulamaya geçmek yeter")
+    check(k.isle(.ferdiumOnde) != nil && k.hal == .calisma, "Ferdium'a tıklayınca masa açılır")
+    k.sabit = true
+    check(k.isle(.baskaPencereOnde(yanEkranda: true)) == nil && k.hal == .calisma, "sabitliyken yalnız Küçült kapatır")
+    check(k.isle(.kucult) == .sakineDon(neden: "küçült") && !k.sabit, "Küçült sabitlemeyi de kaldırır")
+    check(k.isle(.okunmamis(["Elena": 0, "Sena": 0], toplam: 0)) == nil, "nokta/değişmeyen sayı tetiklemez")
+    var dock = MasaKarari()
+    _ = dock.isle(.okunmamis(nil, toplam: 1))
+    check(dock.isle(.okunmamis(nil, toplam: 2)) == .calismaAc(neden: "yeni ileti", etkinlestir: false), "kenar okunamazsa Dock toplamı yedek")
+    check(dock.isle(.ferdiumKapandi) == .sakineDon(neden: "Ferdium kapandı") && dock.toplamOkunmamis == 0, "Ferdium kapanınca sıfırlanır")
+    var kapali = MasaKarari(bildirimdeAc: false)
+    _ = kapali.isle(.okunmamis(["A": 0], toplam: 0))
+    check(kapali.isle(.okunmamis(["A": 1], toplam: 1)) == nil && kapali.sonBildirim == "A", "'bildirimde aç' kapalıysa yalnız şerit vurgulanır")
+
+    let kokler = tmpRoot.appendingPathComponent("masa", isDirectory: true)
+    let kokA = kokler.appendingPathComponent("Elena", isDirectory: true)
+    let kokB = kokler.appendingPathComponent("Sena", isDirectory: true)
+    let alt = kokA.appendingPathComponent("Fotolar/Set 3", isDirectory: true)
+    try? FileManager.default.createDirectory(at: alt, withIntermediateDirectories: true)
+    try? FileManager.default.createDirectory(at: kokB, withIntermediateDirectories: true)
+    try? FileManager.default.createSymbolicLink(at: kokA.appendingPathComponent("kacis"), withDestinationURL: kokB)
+    var y = YapiskanKlasor()
+    y.hesabaGec("Elena", kok: kokA)
+    check(y.konum == kokA.standardizedFileURL, "hesap açılınca kökü")
+    check(y.ac(alt) && y.yol.count == 3, "alt klasöre girilir, kırıntı 3 parça: \(y.yol.map(\.lastPathComponent))")
+    check(!y.ac(kokB) && !y.ac(kokA.appendingPathComponent("../Sena")) && !y.ac(kokA.appendingPathComponent("kacis")),
+          "kökün dışına (yol, '..', sembolik bağlantı) çıkılamaz")
+    y.hesabaGec("Sena", kok: kokB)
+    check(y.konum == kokB.standardizedFileURL && y.hesap == "Sena", "başka hesaba geçince o hesabın klasörüne atlar")
+    y.hesabaGec("Elena", kok: kokA)
+    check(y.konum?.lastPathComponent == "Set 3", "geri dönünce hesapta kalınan alt klasör hatırlanır")
+    check(y.yukari() && y.yukari() && !y.yukari() && y.konum == kokA.standardizedFileURL, "yukarı kökte durur")
+    y.hesabaGec("Hevin", kok: nil)
+    check(y.konum == nil && y.kok == nil, "klasörü eşlenmemiş hesap: boş")
+
+    let bos = try? JSONDecoder().decode(MasaAyarlari.self, from: Data("{}".utf8))
+    check(bos == MasaAyarlari() && bos?.ceviriAdresleri.count == 2 && bos?.bildirimdeAc == true, "eski/boş ayar varsayılanla okunur")
+    var ayar = MasaAyarlari()
+    ayar.acik = true
+    ayar.klasorler = ["Elena": kokA.path]
+    ayar.duzen = d
+    let geri = (try? JSONEncoder().encode(ayar)).flatMap { try? JSONDecoder().decode(MasaAyarlari.self, from: $0) }
+    check(geri == ayar && geri?.klasor("Elena")?.path == kokA.path && geri?.klasor("Sena") == nil, "ayar gidiş-dönüş")
+    check(CeviriSekmesi.ceviriMi("Workspace von Sami · Supertext") && CeviriSekmesi.ceviriMi("çeviri - Google'da Ara")
+          && CeviriSekmesi.ceviriMi("Google Çeviri") && !CeviriSekmesi.ceviriMi("YouTube"), "çeviri sekmesi tanıma")
+}
+
 try? FileManager.default.removeItem(at: tmpRoot)
 print("\n\(failed == 0 ? "GEÇTİ" : "KALDI"): \(passed) kontrol geçti, \(failed) başarısız")
 exit(failed == 0 ? 0 : 1)

@@ -21,6 +21,7 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
     let access: AccessController
     let replies = ReadyReplies()
     let payda = PaydaBridge()
+    let masa = FerdiumMasasi()
     private(set) lazy var paydaPanels = PaydaPanels(bridge: payda, replies: replies)
     private lazy var paydaList = PaydaListOverlay(bridge: payda)
     @Published var replySelection: ReadyReply.ID?
@@ -58,6 +59,7 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
         _ = paydaPanels
         payda.start()
         paydaList.start()
+        masa.baslat()
         permissions.onAccessibilityRefresh = { [weak self] granted in
             guard let self else { return }
             inputMonitor.update(accessibilityGranted: granted)
@@ -191,5 +193,6 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
         access.stopMonitoring()
         payda.stop()
         paydaList.stop()
+        masa.durdur()
     }
 }

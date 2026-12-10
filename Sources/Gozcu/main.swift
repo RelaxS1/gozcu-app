@@ -31,6 +31,53 @@ if let i = arguments.firstIndex(of: "--liste-onizleme"), i + 1 < arguments.count
     exit(0)
 }
 
+if arguments.contains("--sahte-ferdium") {
+    MainActor.assumeIsolated { SahteFerdium.calistir() }
+}
+
+if arguments.contains("--masa-sinama") {
+    let code = MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.accessory)
+        return MasaSinamasi.calistir()
+    }
+    exit(code)
+}
+
+if let i = arguments.firstIndex(of: "--masa-onizleme"), i + 1 < arguments.count {
+    let code = MainActor.assumeIsolated {
+        _ = NSApplication.shared
+        NSApplication.shared.setActivationPolicy(.accessory)
+        return MasaOnizleme.calistir(arguments[i + 1])
+    }
+    exit(code)
+}
+
+if arguments.contains("--masa-oku") {
+    // Ferdium Masası'nın gerçek Ferdium/Safari'de gördüğü (YALNIZ okuma; pencere taşımaz, gizlemez).
+    MainActor.assumeIsolated {
+        guard let ferdium = NSRunningApplication.runningApplications(withBundleIdentifier: FerdiumMasasi.ferdiumKimligi).first else {
+            print("Ferdium çalışmıyor"); return
+        }
+        let okuyucu = FerdiumOkuyucu(pid: ferdium.processIdentifier, dockAdi: "Ferdium")
+        for tur in 0..<3 {
+            let t0 = Date()
+            let hesap = okuyucu.hesapAdi()
+            let t1 = Date()
+            let kenar = okuyucu.kenar()
+            let t2 = Date()
+            let rozet = okuyucu.dockRozeti()
+            let t3 = Date()
+            func ms(_ a: Date, _ b: Date) -> Int { Int(b.timeIntervalSince(a) * 1000) }
+            print("tur \(tur + 1): açık hesap=\(hesap ?? "yok") (\(ms(t0, t1)) ms) · kenar=\(kenar.map { $0.map { "\($0.ad)\($0.okunmamis > 0 ? ":\($0.okunmamis)" : "")\($0.nokta ? "•" : "")" }.joined(separator: " ") } ?? "okunamadı") (\(ms(t1, t2)) ms) · dock=\(rozet.map { "\"\($0)\"" } ?? "yok") (\(ms(t2, t3)) ms)")
+        }
+        let t = Date()
+        let ceviri = SafariCeviri.pencere()
+        print("çeviri penceresi: \(ceviri == nil ? "yok" : "bulundu") (\(Int(Date().timeIntervalSince(t) * 1000)) ms) · sekme sayısı \(ceviri.map { SafariCeviri.sekmeBasliklari($0).count } ?? 0)")
+    }
+    exit(0)
+}
+
 if arguments.contains("--kart-yeri-sinama") {
     let code = MainActor.assumeIsolated {
         _ = NSApplication.shared

@@ -94,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         summary["paydaListeIsaretleri"] = "\(payda.settings.listBadgesEnabled)"
         summary["paydaHesapEslemesi"] = "\(payda.settings.mappings.count)"
         summary["hazirYanitlar"] = "\(hub.replies.library.expansionEnabled)"
+        summary["ferdiumMasasi"] = hub.masa.ayarlar.acik ? "\(hub.masa.hal.rawValue) · \(hub.masa.ayarlar.klasorler.count) klasör" : "kapalı"
         return summary
     }
 
