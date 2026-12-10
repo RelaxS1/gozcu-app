@@ -8,6 +8,7 @@ import SwiftUI
 final class KlasorPaneli {
     private weak var masa: FerdiumMasasi?
     private var panel: NSPanel?
+    private var geriTusu: Any?
 
     init(masa: FerdiumMasasi) {
         self.masa = masa
@@ -59,6 +60,12 @@ final class KlasorPaneli {
         if let masa {
             panel.contentView = NSHostingView(rootView: KlasorPaneliView(masa: masa, gezgin: masa.gezgin)
                 .preferredColorScheme(.dark))
+            // Farenin "geri" yan tuşu (3) panelin üstündeyken klasörde geri gider (Windows Gezgini gibi).
+            geriTusu = NSEvent.addLocalMonitorForEvents(matching: .otherMouseDown) { [weak panel, weak masa] olay in
+                guard olay.buttonNumber == 3, let panel, olay.window === panel else { return olay }
+                MainActor.assumeIsolated { masa?.gezgin.geri() }
+                return nil
+            }
         }
         self.panel = panel
         return panel

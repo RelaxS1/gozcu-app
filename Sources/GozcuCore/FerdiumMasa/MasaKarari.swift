@@ -1,6 +1,7 @@
 /// Masanın ne zaman açılıp ne zaman şeride ineceğine karar verir (saf mantık; pencereye dokunmaz).
 ///
-/// - Bir hesabın okunmamış sayısı ARTINCA (yeni ileti) masa öne gelir; klavye olduğu yerde kalır.
+/// - Bir hesabın okunmamış sayısı ARTINCA (yeni ileti) masa öne gelir ve Ferdium o hesaba geçer; klavye olduğu yerde
+///   kalır. Masa zaten açıkken (Ferdium'da çalışılırken) başka hesaplara gelen iletiler hesabı DEĞİŞTİRMEZ.
 /// - Ferdium'a tıklanınca ya da şeride basılınca masa açılır (şeritte Ferdium da öne alınır).
 /// - Masa açıkken yan ekranda BAŞKA bir pencere öne gelince masa şeride iner. Ferdium'a bakıldıysa (ya da okunmamış
 ///   kalmadıysa) başka herhangi bir uygulamaya geçmek de yeter; bildirimle açılıp hiç bakılmadıysa masa hatırlatıcı
@@ -18,7 +19,8 @@ public struct MasaKarari: Sendable {
     }
 
     public enum Eylem: Equatable, Sendable {
-        case calismaAc(neden: String, etkinlestir: Bool)
+        /// `hesap`: Ferdium'un geçmesi gereken hesap (yalnız sakin haldeyken gelen yeni iletide).
+        case calismaAc(neden: String, etkinlestir: Bool, hesap: String? = nil)
         case sakineDon(neden: String)
     }
 
@@ -50,7 +52,9 @@ public struct MasaKarari: Sendable {
             if let yeniToplam { toplam = yeniToplam }
             var artan: [String] = []
             if let onceki, let yeni {
-                artan = yeni.filter { $0.value > (onceki[$0.key] ?? 0) }.map(\.key).sorted()
+                // En çok artan önce (eşitse ada göre): birden çok hesaba aynı anda ileti gelirse masa onunla açılır.
+                artan = yeni.map { (ad: $0.key, fark: $0.value - (onceki[$0.key] ?? 0)) }.filter { $0.fark > 0 }
+                    .sorted { $0.fark != $1.fark ? $0.fark > $1.fark : $0.ad < $1.ad }.map(\.ad)
             }
             // Kenar okunamazsa Dock toplamı yedek sinyaldir.
             let toplamArtti = yeni == nil && oncekiToplam != nil && (yeniToplam ?? 0) > (oncekiToplam ?? 0)
@@ -59,7 +63,7 @@ public struct MasaKarari: Sendable {
             guard bildirimdeAc, hal == .sakin else { return nil }
             hal = .calisma
             goruldu = false
-            return .calismaAc(neden: artan.first.map { "yeni ileti: \($0)" } ?? "yeni ileti", etkinlestir: false)
+            return .calismaAc(neden: artan.first.map { "yeni ileti: \($0)" } ?? "yeni ileti", etkinlestir: false, hesap: artan.first)
         case .ferdiumOnde:
             goruldu = true
             guard hal == .sakin else { return nil }

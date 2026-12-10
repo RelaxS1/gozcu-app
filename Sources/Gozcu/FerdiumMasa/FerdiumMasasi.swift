@@ -42,6 +42,8 @@ final class FerdiumMasasi: ObservableObject {
     var ceviriAcici: @Sendable ([String]) -> String = { SafariCeviri.ac($0) }
     var safariPid: () -> pid_t? = { SafariCeviri.safari?.processIdentifier }
     var dockAdi: String? = "Ferdium"
+    /// Payda müşteri kartı (görünürse hesap pencereciği ona bağlanır).
+    var kartPenceresi: (() -> NSWindow?)? = { PaydaPanels.etkinKart }
     var etkinlestirmeKapali = false
     var ekranZorla: NSScreen?
     var gorunmez = false
@@ -58,6 +60,8 @@ final class FerdiumMasasi: ObservableObject {
     private var sonRozet: String?
     private var sonOn: String?
     private var acilis = Date.distantPast
+    /// Sakin halde hesap pencereciği görünmeli mi (masa çalışırken ve kapalıyken değil).
+    private var seritIstenir = false
     private var sonDuzen: MasaDuzeni?
     private var gizledik = false
     private var gozlemciler: [(NotificationCenter, NSObjectProtocol)] = []
@@ -78,6 +82,7 @@ final class FerdiumMasasi: ObservableObject {
             ceviriAcici = { _ in "sınama" }
             safariPid = { nil }
             dockAdi = nil
+            kartPenceresi = nil
         }
         if kalici, let veri = UserDefaults.standard.data(forKey: Self.anahtar),
            let kayitli = try? JSONDecoder().decode(MasaAyarlari.self, from: veri) {
@@ -164,7 +169,7 @@ final class FerdiumMasasi: ObservableObject {
         gizledik = false
         if okuyucu != nil {
             klasorPaneli.gizle()
-            serit.gizle()
+            seritIstenir = false; serit.gizle()
         }
         okuyucu = nil
         hedef = nil
@@ -210,7 +215,8 @@ final class FerdiumMasasi: ObservableObject {
 
     // MARK: - Kullanıcı eylemleri
 
-    func seritTiklandi() { uygula(karar.isle(.seritTiklandi)) }
+    /// Şeride tıklandı; bir hesabın adına tıklandıysa masa o hesapla açılır.
+    func seritTiklandi(hesap: String? = nil) { uygula(karar.isle(.seritTiklandi), hesap: hesap) }
 
     func kucult() { uygula(karar.isle(.kucult)); sabit = karar.sabit }
 
@@ -350,6 +356,8 @@ final class FerdiumMasasi: ObservableObject {
             gezgin.hesabaGec(hesap, kok: ayarlar.klasor(hesap))
         }
         if let kenar, kenar != hesaplar { hesaplar = kenar }
+        // Sakin halde pencerecik hep görünsün (Payda kartı gizlenip açılınca karta bağlanır/ayrılır).
+        if hal == .sakin, seritIstenir { serit.goster() }
         if let rozet { sonRozet = rozet }
         let seviyeler = kenar.map { Dictionary($0.map { ($0.ad, $0.seviye) }, uniquingKeysWith: +) }
         if kenarOkundu || rozet != nil {
@@ -415,22 +423,24 @@ final class FerdiumMasasi: ObservableObject {
 
     // MARK: - Haller
 
-    private func uygula(_ eylem: MasaKarari.Eylem?) {
+    private func uygula(_ eylem: MasaKarari.Eylem?, hesap secilen: String? = nil) {
         guard let eylem else { return }
         hal = karar.hal
         sabit = karar.sabit
         switch eylem {
-        case let .calismaAc(neden, etkinlestir):
+        case let .calismaAc(neden, etkinlestir, hesap):
             olay("masa açıldı · \(neden)")
-            masayiAc(etkinlestir: etkinlestir && !etkinlestirmeKapali)
+            masayiAc(etkinlestir: etkinlestir && !etkinlestirmeKapali, hesap: secilen ?? hesap)
         case let .sakineDon(neden):
             olay("şeride indi · \(neden)")
             seritteTopla()
         }
     }
 
-    private func masayiAc(etkinlestir: Bool) {
+    private func masayiAc(etkinlestir: Bool, hesap gidilecek: String? = nil) {
         guard let hedef, let okuyucu else { return }
+        let hesapAdlari = Set(hesaplar.map(\.ad))
+        let ondeki = NSWorkspace.shared.frontmostApplication
         acilis = Date()
         let alan = yanEkranAlani()
         let duzen = ayarlar.duzen.flatMap { $0.sigar(alan) ? $0 : nil }
@@ -438,6 +448,7 @@ final class FerdiumMasasi: ObservableObject {
         sonDuzen = duzen
         if hedef.isHidden { hedef.unhide() }
         gizledik = false
+        seritIstenir = false
         serit.gizle()
         klasorPaneli.goster(axCerceve: duzen.klasor)
         let durum = self.durum
@@ -448,6 +459,20 @@ final class FerdiumMasasi: ObservableObject {
             for _ in 0..<8 where pencere == nil {
                 usleep(60_000)
                 pencere = okuyucu.anaPencere()
+            }
+            // Bildirim gelen (ya da şeritte tıklanan) hesaba geç: Ferdium'un Servisler menüsündeki öğesine basılır.
+            var gecis: String?
+            if let gidilecek, pencere != nil, okuyucu.hesapAdi() != gidilecek {
+                if okuyucu.hesabaGec(gidilecek, hesaplar: hesapAdlari) {
+                    var tamam = false
+                    for _ in 0..<20 where !tamam {
+                        usleep(50_000)
+                        tamam = okuyucu.hesapAdi() == gidilecek
+                    }
+                    gecis = tamam ? "\(gidilecek) hesabına geçildi" : "\(gidilecek) hesabına geçiş doğrulanamadı"
+                } else {
+                    gecis = "\(gidilecek) hesabı Ferdium menüsünde bulunamadı"
+                }
             }
             if let pencere {
                 MasaAX.kucult(pencere, false)
@@ -462,8 +487,16 @@ final class FerdiumMasasi: ObservableObject {
             }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let self, self.hal == .calisma else { return }
-                    if etkinlestir { hedef.activate() }
+                    guard let self else { return }
+                    if let gecis { self.olay(gecis) }
+                    guard self.hal == .calisma else { return }
+                    if etkinlestir {
+                        hedef.activate()
+                    } else if gecis != nil, hedef.isActive, let ondeki, ondeki != hedef, !ondeki.isTerminated {
+                        // Menüden geçiş Ferdium'u öne aldıysa klavye önceki uygulamaya geri verilir.
+                        ondeki.activate()
+                        self.olay("klavye \(ondeki.localizedName ?? "önceki uygulama")'a geri verildi")
+                    }
                     self.klasorPaneli.onegetir()
                 }
             }
@@ -495,6 +528,7 @@ final class FerdiumMasasi: ObservableObject {
                         hedef.hide()
                         self.gizledik = true
                     }
+                    self.seritIstenir = true
                     self.serit.goster()
                 }
             }

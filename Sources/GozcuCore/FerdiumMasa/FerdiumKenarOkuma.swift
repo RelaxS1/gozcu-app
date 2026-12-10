@@ -66,4 +66,21 @@ public enum FerdiumKenarOkuma {
         let ad = parcalar[1].trimmingCharacters(in: .whitespaces)
         return ad.isEmpty ? nil : ad
     }
+
+    /// Ferdium'un "Servisler" menüsünde `ad` hesabının öğesi: başlığı tam `ad` olan ve ⌘rakam kısayolu taşıyan öğe;
+    /// kısayolsuzsa (10. hesaptan sonrası) en az iki bilinen hesap adının durduğu menüdeki öğe. Yoksa nil.
+    /// Menü başlıkları dile göre değiştiği için menünün adına bakılmaz.
+    public static func servisOgesi(menuler: [[(baslik: String, kisayol: String?)]], ad: String, hesaplar: Set<String>) -> (menu: Int, oge: Int)? {
+        let hedef = ad.trimmingCharacters(in: .whitespaces)
+        guard !hedef.isEmpty else { return nil }
+        var yedek: (menu: Int, oge: Int)?
+        for (m, ogeler) in menuler.enumerated() {
+            for (o, oge) in ogeler.enumerated() where oge.baslik.trimmingCharacters(in: .whitespaces) == hedef {
+                if let k = oge.kisayol, k.count == 1, k.first?.isNumber == true { return (m, o) }
+                let bilinen = ogeler.filter { hesaplar.contains($0.baslik.trimmingCharacters(in: .whitespaces)) }.count
+                if yedek == nil, bilinen >= 2 { yedek = (m, o) }
+            }
+        }
+        return yedek
+    }
 }

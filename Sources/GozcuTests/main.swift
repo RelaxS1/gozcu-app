@@ -1108,7 +1108,7 @@ do {
           "Dock rozeti seviyesi")
     var noktali = MasaKarari()
     _ = noktali.isle(.okunmamis(["Sena": 0, "Elena": 0], toplam: 0))
-    check(noktali.isle(.okunmamis(["Sena": 1, "Elena": 0], toplam: 1)) == .calismaAc(neden: "yeni ileti: Sena", etkinlestir: false),
+    check(noktali.isle(.okunmamis(["Sena": 1, "Elena": 0], toplam: 1)) == .calismaAc(neden: "yeni ileti: Sena", etkinlestir: false, hesap: "Sena"),
           "nokta rozetinin belirmesi yeni ileti sayılır (sahibin Ferdium'u sayı değil nokta gösteriyor)")
     check(FerdiumKenarOkuma.hesapAdi(baslik: "Ferdium") == nil && FerdiumKenarOkuma.hesapAdi(baslik: "Safari - Sena") == nil,
           "servis açık değilse hesap yok")
@@ -1137,7 +1137,7 @@ do {
     check(k.isle(.okunmamis(["Elena": 1, "Sena": 0], toplam: 1)) == nil, "ilk okuma (açılıştaki eski rozetler) masayı açmaz")
     check(k.isle(.okunmamis(nil, toplam: nil)) == nil && k.isle(.okunmamis(["Elena": 1, "Sena": 0], toplam: 1)) == nil,
           "okuma kesintisi sonrası aynı sayılar yeni ileti sayılmaz")
-    check(k.isle(.okunmamis(["Elena": 1, "Sena": 2], toplam: 3)) == .calismaAc(neden: "yeni ileti: Sena", etkinlestir: false),
+    check(k.isle(.okunmamis(["Elena": 1, "Sena": 2], toplam: 3)) == .calismaAc(neden: "yeni ileti: Sena", etkinlestir: false, hesap: "Sena"),
           "Sena'ya yeni ileti → masa öne, klavye yerinde")
     check(k.hal == .calisma && k.sonBildirim == "Sena", "hal çalışma, son bildirim Sena")
     check(k.isle(.okunmamis(["Elena": 2, "Sena": 2], toplam: 4)) == nil, "masa açıkken yeni ileti yeniden açmaz")
@@ -1184,6 +1184,47 @@ do {
     check(y.yukari() && y.yukari() && !y.yukari() && y.konum == kokA.standardizedFileURL, "yukarı kökte durur")
     y.hesabaGec("Hevin", kok: nil)
     check(y.konum == nil && y.kok == nil, "klasörü eşlenmemiş hesap: boş")
+
+    // Geri (Windows Gezgini'ndeki gibi: önceki klasör; geçmiş yoksa üst klasör)
+    var g = YapiskanKlasor()
+    g.hesabaGec("Elena", kok: kokA)
+    check(!g.geriVar && !g.geri(), "kökte, geçmiş yokken geri yok")
+    _ = g.ac(kokA.appendingPathComponent("Fotolar", isDirectory: true))
+    _ = g.ac(alt)
+    check(g.geriVar && g.geri() && g.konum?.lastPathComponent == "Fotolar", "geri bir önceki klasöre döner")
+    check(g.geri() && g.konum == kokA.standardizedFileURL && !g.geriVar, "ikinci geri köke döner, sonra geri biter")
+    _ = g.ac(alt)
+    g.kokeDon()
+    check(g.geri() && g.konum?.lastPathComponent == "Set 3", "ana klasöre dönüş de geri ile geri alınır")
+    g.hesabaGec("Sena", kok: kokB)
+    g.hesabaGec("Elena", kok: kokA)
+    check(g.konum?.lastPathComponent == "Set 3" && g.geri() && g.konum?.lastPathComponent == "Fotolar",
+          "hesap değişince geçmiş sıfırlanır; geçmiş yoksa geri üst klasöre çıkar")
+    let kart = CGRect(x: 1600, y: 1100, width: 290, height: 138)
+    let ekranAlani = CGRect(x: 0, y: 0, width: 1920, height: 1250)
+    check(MasaDuzeni.kartaBagliKoken(kart: kart, alan: ekranAlani, boyut: CGSize(width: 290, height: 96)) == CGPoint(x: 1600, y: 998),
+          "pencerecik Payda kartının hemen altına, aynı hizaya bağlanır")
+    check(MasaDuzeni.kartaBagliKoken(kart: CGRect(x: 1600, y: 40, width: 290, height: 138), alan: ekranAlani,
+                                     boyut: CGSize(width: 290, height: 96)) == CGPoint(x: 1600, y: 184),
+          "kart alt köşedeyse pencerecik kartın üstüne geçer")
+    check(MasaDuzeni.koseKokeni(alan: ekranAlani, boyut: CGSize(width: 290, height: 96)) == CGPoint(x: 1618, y: 1146),
+          "kart yokken pencerecik sağ üst köşede")
+    let menuler: [[(baslik: String, kisayol: String?)]] = [
+        [("Geri Al", "Z"), ("Elena", nil)],
+        [("Yeni servis ekle…", "N"), ("Bildirimleri ve sesli uyarıları kapat", "M"), ("Elena", "1"), ("Sarah", "2"), ("Sena", "4")],
+    ]
+    let adlar: Set<String> = ["Elena", "Sarah", "Sena"]
+    check(FerdiumKenarOkuma.servisOgesi(menuler: menuler, ad: "Elena", hesaplar: adlar).map { [$0.menu, $0.oge] } == [1, 2],
+          "hesaba geçiş: Servisler menüsündeki ⌘rakamlı öğe seçilir (aynı adlı başka öğe değil)")
+    check(FerdiumKenarOkuma.servisOgesi(menuler: menuler, ad: "Zara", hesaplar: adlar) == nil
+          && FerdiumKenarOkuma.servisOgesi(menuler: menuler, ad: "", hesaplar: adlar) == nil, "menüde olmayan hesap: geçiş yok")
+    let onuncu: [[(baslik: String, kisayol: String?)]] = [[("Elena", "1"), ("Sarah", "2"), ("Onuncu", nil)]]
+    check(FerdiumKenarOkuma.servisOgesi(menuler: onuncu, ad: "Onuncu", hesaplar: ["Elena", "Sarah", "Onuncu"]).map { $0.oge } == 2,
+          "kısayolsuz (10.+) hesap, hesap adlarının durduğu menüden bulunur")
+    var cok = MasaKarari()
+    _ = cok.isle(.okunmamis(["A": 0, "B": 0], toplam: 0))
+    check(cok.isle(.okunmamis(["A": 1, "B": 4], toplam: 5)) == .calismaAc(neden: "yeni ileti: B", etkinlestir: false, hesap: "B"),
+          "aynı anda iki hesaba ileti: en çok artan hesapla açılır")
 
     let bos = try? JSONDecoder().decode(MasaAyarlari.self, from: Data("{}".utf8))
     check(bos == MasaAyarlari() && bos?.ceviriAdresleri.count == 2 && bos?.bildirimdeAc == true, "eski/boş ayar varsayılanla okunur")

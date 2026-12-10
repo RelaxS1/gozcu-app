@@ -70,6 +70,29 @@ final class FerdiumOkuyucu: @unchecked Sendable {
         }
     }
 
+    /// Ferdium'u `ad` hesabına geçirir: "Servisler" menüsündeki hesap öğesine erişilebilirlikle basılır (⌘1… ile aynı iş).
+    /// Pencereye tıklanmaz, fare ve klavye kullanılmaz. Öğe bulunamazsa ya da basılamazsa false.
+    func hesabaGec(_ ad: String, hesaplar: Set<String>) -> Bool {
+        guard let oge = hesapOgesi(ad, hesaplar: hesaplar) else { return false }
+        return AXUIElementPerformAction(oge, kAXPressAction as CFString) == .success
+    }
+
+    /// Hesabın Servisler menüsündeki öğesi (basmadan; salt okuma).
+    func hesapOgesi(_ ad: String, hesaplar: Set<String>) -> AXUIElement? {
+        guard let cubuk = MasaAX.deger(uygulama, kAXMenuBarAttribute), CFGetTypeID(cubuk) == AXUIElementGetTypeID() else { return nil }
+        var ogeler: [[AXUIElement]] = []
+        var menuler: [[(baslik: String, kisayol: String?)]] = []
+        for ust in MasaAX.cocuklar(cubuk as! AXUIElement) {
+            for menu in MasaAX.cocuklar(ust) {
+                let liste = MasaAX.cocuklar(menu)
+                ogeler.append(liste)
+                menuler.append(liste.map { (MasaAX.metin($0, kAXTitleAttribute) ?? "", MasaAX.metin($0, "AXMenuItemCmdChar")) })
+            }
+        }
+        guard let yer = FerdiumKenarOkuma.servisOgesi(menuler: menuler, ad: ad, hesaplar: hesaplar) else { return nil }
+        return ogeler[yer.menu][yer.oge]
+    }
+
     /// Dock simgesindeki rozet ("" yok, "3", "•"); Dock'ta simge yoksa nil.
     func dockRozeti() -> String? {
         guard let dockAdi else { return nil }

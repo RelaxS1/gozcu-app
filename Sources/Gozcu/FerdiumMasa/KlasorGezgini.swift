@@ -40,6 +40,14 @@ final class KlasorGezgini: ObservableObject {
         yenile()
     }
 
+    /// Windows Gezgini'ndeki "Geri": önceki klasör (yoksa üst klasör).
+    func geri() {
+        guard klasor.geri() else { return }
+        secili = nil
+        onizleme = nil
+        yenile()
+    }
+
     func yenile() {
         izleyici?.cancel()
         izleyici = nil
