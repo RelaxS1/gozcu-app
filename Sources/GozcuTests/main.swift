@@ -1171,6 +1171,55 @@ do {
     _ = yaris.isle(.kucult)
     check(yaris.isle(.okunmamis(["Elena": 0, "Sena": 1], toplam: 1)) == nil,
           "masa kapanırken taze kenar temel alınınca aynı ileti masayı yeniden açmaz")
+
+    // Masa dışına tıklama: bildirimle açılıp bakılmamış masayı da indirir; sabit masayı indirmez.
+    var tik = MasaKarari()
+    _ = tik.isle(.okunmamis(["Elena": 0], toplam: 0))
+    _ = tik.isle(.okunmamis(["Elena": 1], toplam: 1))
+    check(tik.hal == .calisma && tik.isle(.baskaPencereOnde(yanEkranda: false)) == nil,
+          "bakılmamış bildirim masası başka uygulamaya geçişle inmez (hatırlatıcı)")
+    check(tik.isle(.disariTiklandi) == .sakineDon(neden: "masa dışına tıklandı") && tik.hal == .sakin,
+          "masa dışına tıklamak bakılmamış masayı da indirir")
+    check(tik.isle(.disariTiklandi) == nil, "masa kapalıyken dışarı tıklamak bir şey yapmaz")
+    _ = tik.isle(.seritTiklandi)
+    tik.sabit = true
+    check(tik.isle(.disariTiklandi) == nil && tik.hal == .calisma, "sabit masa dışarı tıklamayla inmez")
+
+    // Tıklamanın hedefi (önden arkaya pencere listesi, CG koordinatları).
+    let ferdiumP: Int32 = 100, kendiP: Int32 = 200, safariP: Int32 = 300, yabanciP: Int32 = 400
+    let yan = CGRect(x: -1920, y: 390, width: 1920, height: 1050)
+    let ceviriC = CGRect(x: -1920, y: 390, width: 960, height: 1050)
+    let ferdiumC = CGRect(x: -957, y: 390, width: 957, height: 1050)
+    let pencereler: [(pid: Int32, katman: Int, cerceve: CGRect, alfa: Double)] = [
+        (0, 25, CGRect(x: 0, y: 0, width: 2560, height: 30), 1),            // menü çubuğu
+        (kendiP, 3, CGRect(x: -296, y: 408, width: 290, height: 106), 1),  // pencerecik
+        (yabanciP, 0, CGRect(x: -1000, y: 1000, width: 300, height: 200), 1), // yan ekranda Ferdium'un kenarını örten yabancı pencere
+        (ferdiumP, 0, ferdiumC, 1),
+        (safariP, 0, ceviriC, 1),
+        (safariP, 0, CGRect(x: 100, y: 100, width: 800, height: 600), 1),  // ana ekranda başka Safari penceresi
+        (yabanciP, 0, CGRect(x: 0, y: 30, width: 2560, height: 1410), 1),  // ana ekranda başka uygulama
+        (9, 0, CGRect(x: -1920, y: 0, width: 4480, height: 1440), 0),      // görünmez katman (sayılmaz)
+    ]
+    func hedef(_ x: CGFloat, _ y: CGFloat, ceviri: CGRect? = ceviriC) -> TiklamaHedefi {
+        TiklamaHedefi.belirle(nokta: CGPoint(x: x, y: y), pencereler: pencereler, ferdiumPid: ferdiumP, kendiPid: kendiP,
+                              safariPid: safariP, ceviriCercevesi: ceviri, yanEkran: yan)
+    }
+    check(hedef(-500, 800) == .masa, "Ferdium penceresine tıklama masaya ait")
+    check(hedef(-200, 450) == .masa, "pencereciğe tıklama masaya ait")
+    check(hedef(-1700, 600) == .masa, "çeviri penceresine tıklama masaya ait")
+    check(hedef(-1700, 600, ceviri: nil) == .masa, "çeviri yeri bilinmiyorsa yan ekrandaki Safari penceresi çeviri sayılır")
+    check(hedef(500, 400) == .disari, "ana ekrandaki başka Safari penceresi masa dışı")
+    check(hedef(1500, 900) == .disari, "ana ekrandaki başka uygulama masa dışı")
+    check(hedef(-850, 1100) == .disari, "yan ekranda masanın üstüne gelen yabancı pencere masa dışı")
+    check(hedef(500, 10) == .sistem, "menü çubuğu masayı kapatmaz")
+    check(hedef(-960, 800) == .masa, "Ferdium'un kenar payına (boyutlandırma) tıklama masaya ait")
+    check(hedef(-962, 1100) == .disari, "Ferdium kenarını örten yabancı pencereye tıklama kenar payı sayılmaz")
+    check(TiklamaHedefi.belirle(nokta: CGPoint(x: 3000, y: 2000), pencereler: [], ferdiumPid: 1, kendiPid: 2, safariPid: nil,
+                                ceviriCercevesi: nil, yanEkran: nil) == .disari, "masaüstüne (pencere yok) tıklama masa dışı")
+    check(TiklamaHedefi.kullaniciTiklamasi(kaynakPid: 0, kullaniciVerisi: 0), "donanım tıklaması kullanıcınındır")
+    check(!TiklamaHedefi.kullaniciTiklamasi(kaynakPid: 0, kullaniciVerisi: TiklamaHedefi.otoTiklayiciIsareti),
+          "OtoTıklayıcı'nın yapay tıklaması masayı kapatmaz")
+    check(!TiklamaHedefi.kullaniciTiklamasi(kaynakPid: 4242, kullaniciVerisi: 0), "başka sürecin ürettiği tıklama sayılmaz")
     check(dock.isle(.ferdiumKapandi) == .sakineDon(neden: "Ferdium kapandı") && dock.toplamOkunmamis == 0, "Ferdium kapanınca sıfırlanır")
     var kapali = MasaKarari(bildirimdeAc: false)
     _ = kapali.isle(.okunmamis(["A": 0], toplam: 0))

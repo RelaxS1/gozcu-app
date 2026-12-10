@@ -5,7 +5,8 @@
 /// - Ferdium'a tıklanınca ya da şeride basılınca masa açılır (şeritte Ferdium da öne alınır).
 /// - Masa açıkken yan ekranda BAŞKA bir pencere öne gelince masa şeride iner. Ferdium'a bakıldıysa (ya da okunmamış
 ///   kalmadıysa) başka herhangi bir uygulamaya geçmek de yeter; bildirimle açılıp hiç bakılmadıysa masa hatırlatıcı
-///   olarak açık kalır. Sabitlenmişse yalnız "Küçült" kapatır.
+///   olarak açık kalır. Masanın dışına (başka uygulamanın penceresine ya da masaüstüne) TIKLAMAK ise bakılmış olsun
+///   olmasın masayı her zaman indirir. Sabitlenmişse yalnız "Küçült" kapatır.
 /// Sayılar "seviye"dir (bkz. `FerdiumHesap.seviye`): nokta rozeti de yeni ileti sayılır.
 /// Ölçüldü: Ferdium GİZLİYKEN kenar çubuğu erişilebilirlikte güncellenmez (eski rozetler kalır), Dock rozeti güncellenir.
 /// Bu yüzden Dock rozetinin artması da (kenar okunsa bile) yeni ileti sayılır; hesap o zaman masa açılınca bulunur.
@@ -16,6 +17,8 @@ public struct MasaKarari: Sendable {
         case ferdiumOnde
         case seritTiklandi
         case baskaPencereOnde(yanEkranda: Bool)
+        /// Kullanıcı masaya ait olmayan bir yere tıkladı (bkz. `TiklamaHedefi`).
+        case disariTiklandi
         case kucult
         case ferdiumKapandi
     }
@@ -82,6 +85,10 @@ public struct MasaKarari: Sendable {
             guard hal == .calisma, !sabit, yanEkranda || goruldu || toplamOkunmamis == 0 else { return nil }
             hal = .sakin
             return .sakineDon(neden: yanEkranda ? "yan ekranda başka pencere" : "Ferdium'a bakıldı, başka işe geçildi")
+        case .disariTiklandi:
+            guard hal == .calisma, !sabit else { return nil }
+            hal = .sakin
+            return .sakineDon(neden: "masa dışına tıklandı")
         case .kucult:
             sabit = false
             guard hal == .calisma else { return nil }

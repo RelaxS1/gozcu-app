@@ -69,6 +69,10 @@ final class FerdiumMasasi: ObservableObject {
     private var sonDuzen: MasaDuzeni?
     private var gizledik = false
     private var gozlemciler: [(NotificationCenter, NSObjectProtocol)] = []
+    /// Masa dışına yapılan fare tıklamalarını izleyen genel izleyici (yalnız kalıcı örnekte).
+    private var tiklamaIzleyici: Any?
+    /// Çeviri penceresinin son okunan yeri (tıklamanın çeviriye mi geldiğini anlamak için).
+    private var sonCeviriCercevesi: CGRect?
     private(set) lazy var klasorPaneli = KlasorPaneli(masa: self)
     private(set) lazy var serit = MasaSeridi(masa: self)
 
@@ -118,6 +122,16 @@ final class FerdiumMasasi: ObservableObject {
             MainActor.assumeIsolated { self?.ekranlarDegisti() }
         }
         gozlemciler.append((NotificationCenter.default, ekran))
+        // Sınama/önizleme örneği gerçek tıklamaları dinlemez (kullanıcının tıklamaları sınamayı bozmasın).
+        if kalici, tiklamaIzleyici == nil {
+            tiklamaIzleyici = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] olay in
+                guard let cg = olay.cgEvent,
+                      TiklamaHedefi.kullaniciTiklamasi(kaynakPid: cg.getIntegerValueField(.eventSourceUnixProcessID),
+                                                       kullaniciVerisi: cg.getIntegerValueField(.eventSourceUserData)) else { return }
+                let konum = cg.location
+                MainActor.assumeIsolated { _ = self?.disTiklama(konum) }
+            }
+        }
         tazele()
     }
 
@@ -125,6 +139,8 @@ final class FerdiumMasasi: ObservableObject {
     func durdur() {
         for (merkez, gozlemci) in gozlemciler { merkez.removeObserver(gozlemci) }
         gozlemciler.removeAll()
+        if let tiklamaIzleyici { NSEvent.removeMonitor(tiklamaIzleyici) }
+        tiklamaIzleyici = nil
         kapat(geriAl: true)
     }
 
@@ -244,6 +260,23 @@ final class FerdiumMasasi: ObservableObject {
     /// Yalnız sınama: karar makinesine olay ver.
     func sinamaOlayi(_ olay: MasaKarari.Olay) { uygula(karar.isle(olay)) }
 
+    /// Masa açıkken `konum`a (AX/CG koordinatı) yapılan tıklama neye geldi? Masa kapalıysa nil. Yan etkisi yoktur.
+    func tiklamaHedefi(_ konum: CGPoint) -> TiklamaHedefi? {
+        guard hal == .calisma, let okuyucu else { return nil }
+        return TiklamaHedefi.belirle(nokta: konum, pencereler: Self.ekrandakiPencereler(), ferdiumPid: okuyucu.pid,
+                                     kendiPid: getpid(), safariPid: safariPid(), ceviriCercevesi: sonCeviriCercevesi,
+                                     yanEkran: yanEkranAlani())
+    }
+
+    /// Kullanıcının masa açıkken yaptığı tıklama: masanın dışındaysa masa şeride iner (sabitse inmez).
+    /// Açılıştan hemen sonraki tıklama (zaten yolda olan) sayılmaz.
+    @discardableResult
+    func disTiklama(_ konum: CGPoint) -> TiklamaHedefi? {
+        guard Date().timeIntervalSince(acilis) > 0.4, let hedef = tiklamaHedefi(konum) else { return nil }
+        if hedef == .disari { uygula(karar.isle(.disariTiklandi)) }
+        return hedef
+    }
+
     func duzeniSifirla() {
         ayarlar.duzen = nil
         if hal == .calisma { masayiAc(etkinlestir: false) }
@@ -327,6 +360,7 @@ final class FerdiumMasasi: ObservableObject {
             let kenar = kenarOku ? okuyucu.kenar() : nil
             var ceviriOnde = false
             var ustte: [Bool]?
+            var ceviriYeri: CGRect?
             if calismada || safariOnde {
                 if !MasaAX.gecerli(durum.ceviri) { durum.ceviri = bul() }
             }
@@ -336,6 +370,7 @@ final class FerdiumMasasi: ObservableObject {
             }
             if calismada {
                 let ceviriCercevesi = durum.ceviri.flatMap { MasaAX.kucukMu($0) ? nil : MasaAX.cerceve($0) }
+                ceviriYeri = ceviriCercevesi
                 let ferdiumCercevesi = okuyucu.anaPencere().flatMap(MasaAX.cerceve)
                 let yuvalar = [ferdiumCercevesi, ceviriCercevesi, klasorCercevesi].map { $0.flatMap { $0.intersects(alan) ? $0 : nil } ?? .zero }
                 ustte = Self.ustteki(yuvalar: yuvalar, ferdiumPid: okuyucu.pid, kendiPid: kendiPid,
@@ -344,7 +379,7 @@ final class FerdiumMasasi: ObservableObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self?.okumaGeldi(hesap: hesap, rozet: rozet, kenar: kenar, kenarOkundu: kenarOku, onPid: onPid,
-                                     ceviriOnde: ceviriOnde, ustte: ustte, ferdiumPid: okuyucu.pid,
+                                     ceviriOnde: ceviriOnde, ustte: ustte, ceviriYeri: ceviriYeri, ferdiumPid: okuyucu.pid,
                                      safariPid: safariPid)
                 }
             }
@@ -352,9 +387,10 @@ final class FerdiumMasasi: ObservableObject {
     }
 
     private func okumaGeldi(hesap: String?, rozet: String?, kenar: [FerdiumHesap]?, kenarOkundu: Bool, onPid: pid_t?,
-                            ceviriOnde: Bool, ustte: [Bool]?, ferdiumPid: pid_t, safariPid: pid_t?) {
+                            ceviriOnde: Bool, ustte: [Bool]?, ceviriYeri: CGRect?, ferdiumPid: pid_t, safariPid: pid_t?) {
         okumaSuruyor = false
         guard okuyucu?.pid == ferdiumPid else { return }
+        if let ceviriYeri { sonCeviriCercevesi = ceviriYeri }
         // Yapışkan klasör: Ferdium'da hesap değişince klasör de değişir (okunamayan anlarda eski hesap kalır).
         if let hesap, hesap != aktifHesap {
             aktifHesap = hesap
@@ -418,22 +454,28 @@ final class FerdiumMasasi: ObservableObject {
 
     /// Her yuvada en üstteki (yuvanın %30'undan fazlasını örten, görünür, normal katman) pencerenin sahibi ve çerçevesi.
     nonisolated static func ustSahipleri(_ yuvalar: [CGRect]) -> [(pid: pid_t, cerceve: CGRect)?] {
-        guard let liste = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-            as? [[String: Any]] else { return yuvalar.map { _ in nil } }
+        let liste = ekrandakiPencereler().filter { $0.katman == 0 && $0.alfa >= 0.01 && $0.cerceve.width > 80 && $0.cerceve.height > 80 }
         return yuvalar.map { yuva in
             guard yuva.width > 0, yuva.height > 0 else { return nil }
-            for bilgi in liste {
-                guard (bilgi[kCGWindowLayer as String] as? Int) == 0,
-                      let sozluk = bilgi[kCGWindowBounds as String] as? NSDictionary,
-                      let cerceve = CGRect(dictionaryRepresentation: sozluk),
-                      cerceve.width > 80, cerceve.height > 80,
-                      let pid = (bilgi[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { continue }
-                if (bilgi[kCGWindowAlpha as String] as? Double).map({ $0 < 0.01 }) == true { continue }
-                let kesisim = cerceve.intersection(yuva)
+            for pencere in liste {
+                let kesisim = pencere.cerceve.intersection(yuva)
                 guard !kesisim.isNull, kesisim.width * kesisim.height > 0.3 * yuva.width * yuva.height else { continue }
-                return (pid, cerceve)
+                return (pencere.pid, pencere.cerceve)
             }
             return nil
+        }
+    }
+
+    /// Ekrandaki pencereler, önden arkaya (masaüstü öğeleri hariç).
+    nonisolated static func ekrandakiPencereler() -> [(pid: Int32, katman: Int, cerceve: CGRect, alfa: Double)] {
+        guard let liste = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else { return [] }
+        return liste.compactMap { bilgi in
+            guard let katman = bilgi[kCGWindowLayer as String] as? Int,
+                  let sozluk = bilgi[kCGWindowBounds as String] as? NSDictionary,
+                  let cerceve = CGRect(dictionaryRepresentation: sozluk),
+                  let pid = (bilgi[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value else { return nil }
+            return (pid, katman, cerceve, bilgi[kCGWindowAlpha as String] as? Double ?? 1)
         }
     }
 

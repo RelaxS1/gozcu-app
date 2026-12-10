@@ -227,8 +227,23 @@ enum MasaSinamasi {
         // Kenar çubuğu en geç 3 sn'de bir okunur: ileti masa açıkken görülmüş olsun.
         bekle(4)
         kontrol(masa.aktifHesap == "Elena", "masa açıkken başka hesaba gelen ileti hesabı değiştirmez", "\(masa.aktifHesap ?? "-")")
-        masa.kucult()
-        kontrol(bekle(enCok: 3) { masa.hal == .sakin && app.isHidden }, "yeniden şeride indi")
+        // Bildirimle açılıp bakılmamış masa: masaya tıklamak açık tutar, dışarı tıklamak indirir (gerçek pencere listesiyle).
+        func orta(_ c: CGRect?) -> CGPoint? { c.map { CGPoint(x: $0.midX, y: $0.midY) } }
+        for (ad, nokta) in [("Ferdium", orta(MasaAX.cerceve(anaPencere))), ("çeviri", orta(MasaAX.cerceve(ceviriPencere))),
+                            ("klasör paneli", orta(masa.klasorPaneli.axCerceve))] {
+            let sonuc = nokta.flatMap { masa.disTiklama($0) }
+            kontrol(sonuc == .masa && masa.hal == .calisma, "\(ad) penceresine tıklamak masayı açık tutar",
+                    "hedef=\(sonuc.map { "\($0)" } ?? "-") hal=\(masa.hal)")
+        }
+        let anaEkran = CGRect(origin: .zero, size: NSScreen.screens.first?.frame.size ?? .zero)
+        let disNokta = stride(from: anaEkran.minY + 120, to: anaEkran.maxY - 120, by: 80).lazy.flatMap { y in
+            stride(from: anaEkran.minX + 120, to: anaEkran.maxX - 120, by: 80).lazy.map { CGPoint(x: $0, y: y) }
+        }.first { masa.tiklamaHedefi($0) == .disari }
+        let disSonuc = disNokta.flatMap { masa.disTiklama($0) }
+        kontrol(disSonuc == .disari && bekle(enCok: 3) { masa.hal == .sakin && app.isHidden },
+                "bakılmamış bildirim masası dışarı (ana ekrana) tıklayınca şeride indi",
+                "nokta=\(disNokta.map { "\($0)" } ?? "bulunamadı") hedef=\(disSonuc.map { "\($0)" } ?? "-") hal=\(masa.hal)")
+        kontrol(masa.disTiklama(disNokta ?? .zero) == nil, "masa kapalıyken tıklama yok sayılır")
         // Pencerecikte hesaba tıklama → masa o hesapla açılır
         masa.seritTiklandi(hesap: "Sena")
         kontrol(bekle(enCok: 3) { masa.hal == .calisma && masa.aktifHesap == "Sena" }, "pencerecikte Sena'ya tıklayınca masa Sena ile açıldı",
