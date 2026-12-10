@@ -119,12 +119,35 @@ jobs:
           Get-ChildItem dist | Format-Table Name, Length
 
       - name: Kurulum sınaması (sessiz kur → yeniden açılma → denetle → kaldır)
+        timeout-minutes: 12
         run: |
           $setup = (Get-ChildItem dist\Gozcu-Kurulum-*.exe).FullName
-          # Uygulama içi güncellemenin kullandığı bağımsız değişkenlerin aynısı (Updater.InstallerArguments).
+          $kanit = Join-Path $PWD 'kanit'
+          New-Item -ItemType Directory -Force $kanit | Out-Null
+          # Takılırsa nerede takıldığı görülsün (iptal edilen işin günlüğü saklanmıyor): süreçler, Gözcü günlüğü, iş parçacığı yığınları.
+          function Tani([string]$nerede) {
+            Write-Host "::group::TAKILDI: $nerede"
+            Get-Process | Where-Object { $_.Name -match 'Gozcu|unins|_iu|Kurulum|\.tmp' } |
+              Format-Table Name, Id, CPU, StartTime, @{ n = 'is'; e = { $_.Threads.Count } }, Responding, MainWindowTitle -AutoSize | Out-String -Width 300 | Write-Host
+            $gunluk = Join-Path $env:APPDATA 'Gozcu\gozcu.log'
+            if (Test-Path $gunluk) { Write-Host '--- gozcu.log'; Get-Content $gunluk -Tail 80 | Write-Host }
+            try {
+              dotnet tool install -g dotnet-stack 2>&1 | Out-Null
+              $yigin = Join-Path $env:USERPROFILE '.dotnet\tools\dotnet-stack.exe'
+              foreach ($g in Get-Process Gozcu -ErrorAction SilentlyContinue) { Write-Host "--- yığın $($g.Id)"; & $yigin report -p $g.Id 2>&1 | Write-Host }
+            } catch { Write-Host "dotnet-stack: $_" }
+            Write-Host '::endgroup::'
+          }
+          # Uygulama içi güncellemenin kullandığı bağımsız değişkenlerin aynısı (Updater.InstallerArguments) + günlük.
           # -Wait kullanılmaz: kurulumun yeniden açtığı Gözcü'yü (alt süreç) de bekler ve hiç bitmez.
-          function Kur { $k = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RELAUNCH=1' -PassThru; $null = $k.Handle; $k.WaitForExit(); $k }
-          $p = Kur
+          function Kur([string]$ad) {
+            $log = Join-Path $kanit "$ad.txt"
+            $k = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RELAUNCH=1', "/LOG=`"$log`"" -PassThru
+            $null = $k.Handle
+            if (-not $k.WaitForExit(180000)) { Tani "kurulum ($ad)"; Write-Host '--- kurulum günlüğü'; Get-Content $log -Tail 60 -ErrorAction SilentlyContinue | Write-Host; throw "kurulum 3 dk'da bitmedi ($ad)" }
+            $k
+          }
+          $p = Kur 'kurulum-ilk'
           if ($p.ExitCode -ne 0) { throw "kurulum çıkış kodu $($p.ExitCode)" }
           $exe = Join-Path $env:LOCALAPPDATA 'Programs\Gozcu\Gozcu.exe'
           $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).'Gözcü'
@@ -140,16 +163,18 @@ jobs:
           if (-not $surum.StartsWith('${{ steps.surum.outputs.version }}')) { throw "kurulan sürüm $surum" }
           # Açıkken üstüne kurulum (güncelleme): Gözcü kapanır, yenisi kurulur, yeniden açılır.
           $eski = $calisan.Id
-          $p = Kur
+          $p = Kur 'kurulum-ustune'
           $yeni = $null
           for ($i = 0; $i -lt 20 -and -not $yeni; $i++) { Start-Sleep -Milliseconds 500; $yeni = Get-Process Gozcu -ErrorAction SilentlyContinue | Where-Object Id -ne $eski }
           Write-Host "üstüne kurulum: çıkış $($p.ExitCode) · eski süreç $eski · yeni süreç $($yeni.Id)"
           if ($p.ExitCode -ne 0 -or -not $yeni) { throw 'açıkken güncelleme yeniden açılmadı' }
           # Engelsiz Erişim hiç açılmamışken (öz-sınama Kaldır'la temizledi) kaldırıcı onun adımını atlamalı (UAC yok).
-          $kanit = Join-Path $PWD 'kanit'
-          New-Item -ItemType Directory -Force $kanit | Out-Null
           $bos = Join-Path $kanit 'kaldirici-izsiz-gunluk.txt'
-          Start-Process (Join-Path $env:LOCALAPPDATA 'Programs\Gozcu\unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=`"$bos`"" -Wait
+          $u = Start-Process (Join-Path $env:LOCALAPPDATA 'Programs\Gozcu\unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=`"$bos`"" -PassThru
+          $null = $u.Handle
+          if (-not $u.WaitForExit(180000)) { Tani 'kaldırma'; Get-Content $bos -Tail 60 -ErrorAction SilentlyContinue | Write-Host; throw "kaldırma 3 dk'da bitmedi" }
+          for ($i = 0; $i -lt 120 -and (Get-Process | Where-Object Name -like '_iu*'); $i++) { Start-Sleep -Milliseconds 500 }
+          if (Get-Process | Where-Object Name -like '_iu*') { Tani 'kaldırma (geçici kopya)'; throw "kaldırıcının geçici kopyası 1 dk'da bitmedi" }
           Start-Sleep -Seconds 3
           $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).'Gözcü'
           if (Test-Path $exe) { throw 'kaldırma Gozcu.exe dosyasını silmedi' }
