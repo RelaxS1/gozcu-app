@@ -170,6 +170,20 @@ enum PaydaLiveCheck {
         check(saved && quietCard?.touches.first?.want == "Belirtmedi" && quietCard?.touches.first?.outcome == "refused",
               "hiçbir şey seçmeden görüşme kaydı Payda'ya geçti (istek “Belirtmedi”, almadı)")
 
+        for (label, code) in [("Video", "video"), ("Sexchat", "sohbet")] {
+            guard let option = bridge.touchOptions.first(where: { $0.label == label }) else {
+                check(false, "\(label) görüşme seçeneklerinde yok")
+                continue
+            }
+            let want = option.requestText(detail: "deneme")
+            let saved = await bridge.submitTouch(phone: quiet, account: "Mia", wantCode: option.code, want: want,
+                                                 outcome: "refused", bank: "yok", priceList: PaydaProjectConfig.notShown)
+            let card = try? await client.customer(pid, phone: quiet)
+            check(saved && option.code == code && card?.touches.contains {
+                $0.want == "\(label) · deneme" && $0.outcome == "refused"
+            } == true, "\(label): açıklamalı Almadı kaydı Payda’dan okundu")
+        }
+
         print("• hatırlatma (yalnız ekleyene)")
         let added = await bridge.addReminder(due: Date().addingTimeInterval(-5), note: "Gözcü sınaması: tekrar yaz")
         check(added && bridge.reminders.contains { $0.note == "Gözcü sınaması: tekrar yaz" }, "hatırlatma Payda'ya yazıldı ve kendi listemde")

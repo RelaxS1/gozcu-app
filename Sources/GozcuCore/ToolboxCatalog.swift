@@ -14,6 +14,21 @@ public struct ToolboxCatalog: Decodable {
         public let lines: [[Double]]
     }
 
+    public struct VirtualCameraProfile: Decodable {
+        public struct Step: Decodable {
+            public let title, mac, windows: String
+        }
+        public let summary, details, player: String
+        public let download, macInstaller, windowsInstaller: URL
+        public let steps: [Step]
+        public let inputArguments, outputArguments: [String]
+
+        public func arguments(input: URL, output: URL) -> [String] {
+            inputArguments + ["-i", input.path] + outputArguments + [output.path]
+        }
+    }
+
+    public let virtualCamera: VirtualCameraProfile
     public let layout: Layout
     public let tools: [Tool]
 

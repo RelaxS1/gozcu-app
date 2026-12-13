@@ -41,6 +41,7 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
         translationIfLoaded = controller
         return controller
     }
+    let virtualCamera = VirtualCameraConverter()
     private var videoIfLoaded: VideoKirpiciSession?
     private var window: NSWindow?
     var onWillPresent: (() -> Void)?
@@ -56,6 +57,7 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
         repeater.start(hostAccessibility: false)
         replies.onExpanded = { [weak self] title, content in self?.payda.recordReply(title: title, content: content) }
         _ = paydaPanels
+        virtualCamera.bind(payda)
         payda.start()
         paydaList.start()
         permissions.onAccessibilityRefresh = { [weak self] granted in
@@ -95,7 +97,7 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
         if window == nil {
             let layout = ToolboxStyle.layout
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: layout.windowWidth, height: layout.windowHeight),
-                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                  styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
             window.title = "Gözcü"
             window.titlebarAppearsTransparent = true
@@ -115,7 +117,6 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
             } else { window.center() }
             self.window = window
         }
-        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         if destination == .video { video.resume() }
@@ -181,7 +182,6 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         store.setVisible(false, owner: "hub")
         videoIfLoaded?.pause()
-        NSApp.setActivationPolicy(.accessory)
     }
 
     func shutdown() {
@@ -190,6 +190,7 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
         repeater.shutdown()
         translationIfLoaded?.stop()
         videoIfLoaded?.shutdown()
+        virtualCamera.shutdown()
         access.stopMonitoring()
         payda.stop()
         paydaList.stop()

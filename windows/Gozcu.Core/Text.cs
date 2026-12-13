@@ -81,6 +81,14 @@ public static class PaydaPhone
         return normalized;
     }
 
+    /// <summary>OCR only suggests a single visible, international number on a standalone line.</summary>
+    public static string? SuggestFromHeader(IEnumerable<string> lines)
+    {
+        var numbers = lines.Select(Detect).OfType<string>().Distinct().Take(2).ToArray();
+        return numbers.Length == 1 && (numbers[0].StartsWith('+') || numbers[0].StartsWith("00"))
+            && numbers[0].Count(c => c == '+') <= 1 ? numbers[0] : null;
+    }
+
     /// <summary>Müşteri kartı belge kimliği — Payda canonPhone: yalnız rakamlar; 90…(12) ve 0…(11) → son 10 hane.</summary>
     public static string Canonical(string raw)
     {

@@ -38,7 +38,12 @@ struct PaydaSettings: Codable, Equatable {
     /// Sohbet listesinde müşteri/boş yapıyor/yeni işaretleri (isteğe bağlı alan; varsayılan açık).
     var showListBadges: Bool?
     var listBadgesEnabled: Bool { showListBadges ?? true }
-    var touchOrder: [String] { touchCategoryOrder ?? PaydaCategories.defaultTouch }
+    var touchOrder: [String] {
+        guard let order = touchCategoryOrder else { return PaydaCategories.defaultTouch }
+        return order + PaydaCategories.requiredTouch.filter { label in
+            !order.contains { $0.caseInsensitiveCompare(label) == .orderedSame }
+        }
+    }
     /// Gün sonu "doldurulmadı" bildirimi (yalnız bu Mac'e, kullanıcının kendisine). İsteğe bağlı alanlar.
     var endOfDayEnabled: Bool?
     /// Gece yarısından itibaren dakika (varsayılan 23:30).

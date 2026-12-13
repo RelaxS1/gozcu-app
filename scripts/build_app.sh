@@ -66,6 +66,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSAppleEventsUsageDescription</key><string>Seçtiğiniz PDF belgelerini iCloud Notlar hesabınızdaki Gözcü klasörüne eklemek için izin gerekir.</string>
   <key>NSDesktopFolderUsageDescription</key><string>Masaüstünüzdeki dosyaları önizlemek ve seçtiğiniz konuma taşımak için erişim gerekir.</string>
+  <key>NSCameraUsageDescription</key><string>Gözcü, SplitCam’in dikey sanal kamera çıkışından kurulum için tek test karesi alır.</string>
   <key>NSScreenCaptureUsageDescription</key><string>Seçtiğiniz ekran bölgesindeki metni okuyup çeviri katmanında göstermek için ekran kaydı erişimi gerekir.</string>
   <key>CFBundleDocumentTypes</key><array><dict>
     <key>CFBundleTypeName</key><string>Video</string>

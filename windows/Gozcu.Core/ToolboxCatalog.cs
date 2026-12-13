@@ -10,7 +10,17 @@ public sealed record ToolboxLayout(
 
 public sealed record ToolboxTool(string Id, string Title, string? Detail, string Tint, double[][] Lines);
 
-public sealed record ToolboxCatalog(ToolboxLayout Layout, ToolboxTool[] Tools)
+public sealed record VirtualCameraStep(string Title, string Mac, string Windows);
+
+public sealed record VirtualCameraProfile(string Summary, string Details, string Download,
+    string Player, string MacInstaller, string WindowsInstaller,
+    VirtualCameraStep[] Steps, string[] InputArguments, string[] OutputArguments)
+{
+    public string[] Arguments(string input, string output) =>
+        [.. InputArguments, "-i", input, .. OutputArguments, output];
+}
+
+public sealed record ToolboxCatalog(ToolboxLayout Layout, ToolboxTool[] Tools, VirtualCameraProfile VirtualCamera)
 {
     public static ToolboxCatalog Shared { get; } = Load();
 

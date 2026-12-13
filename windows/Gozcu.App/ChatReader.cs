@@ -62,13 +62,36 @@ public static class ChatReader
     {
         if (hwnd == IntPtr.Zero) return null;
         string name;
-        try { using var process = Process.GetProcessById((int)Native.ProcessId(hwnd)); name = process.ProcessName; } catch { return null; }
+        var pid = Native.ProcessId(hwnd);
+        var processName = ProcessName(pid);
+        if (processName is null) return null;
+        name = processName;
         var title = Native.WindowTitle(hwnd);
+        if (name.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
+        {
+            string? hosted = null;
+            TaskNative.EnumChildWindows(hwnd, (child, _) =>
+            {
+                var childPid = Native.ProcessId(child);
+                if (childPid == pid) return true;
+                var childName = ProcessName(childPid);
+                if (childName is null || !childName.StartsWith("WhatsApp", StringComparison.OrdinalIgnoreCase)) return true;
+                hosted = childName;
+                return false;
+            }, IntPtr.Zero);
+            if (hosted is not null) return (hosted, "WhatsApp");
+        }
         if (ChatApps.TryGetValue(name, out var app)) return (name, app);
         if (name.StartsWith("WhatsApp", StringComparison.OrdinalIgnoreCase)) return (name, "WhatsApp");
         if (Browsers.Contains(name) && title.Contains("WhatsApp", StringComparison.OrdinalIgnoreCase)) return (name, "WhatsApp Web");
         if (ExtraChatWindow?.Invoke(name, title) == true) return (name, "Sınama");
         return null;
+    }
+
+    static string? ProcessName(uint pid)
+    {
+        try { using var process = Process.GetProcessById((int)pid); return process.ProcessName; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
     }
 
     public static ChatIdentity? Read(IntPtr hwnd, bool refreshHeader = false)
@@ -125,38 +148,82 @@ public static class ChatReader
     public static (string? Phone, string? Name) ReadHeader(IntPtr hwnd, bool refresh = false)
     {
         var trace = new StringBuilder();
-        var result = ReadHeaderCore(hwnd, trace, refresh);
-        LastTrace = $"{DateTime.Now:HH:mm:ss} · {trace}→ numara {Mask(result.Phone)}, ad {(result.Name is null ? "yok" : "var")}";
-        return result;
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            var result = ReadHeaderCore(hwnd, trace, refresh);
+            LastTrace = $"{DateTime.Now:HH:mm:ss} · {watch.ElapsedMilliseconds} ms · {trace}→ numara {Mask(result.Phone)}, ad {(result.Name is null ? "yok" : "var")}";
+            return result;
+        }
+        catch (Exception e)
+        {
+            LastTrace = $"{DateTime.Now:HH:mm:ss} · {watch.ElapsedMilliseconds} ms · başlık okunamadı ({e.GetType().Name})";
+            throw;
+        }
     }
 
-    static readonly Dictionary<IntPtr, (DateTime At, (string? Phone, string? Name) Result)> slowHeader = new();
+    sealed record HeaderRegion(IntPtr Hwnd, int Revision, long At, Rect Bounds);
+    static HeaderRegion? headerRegion;
+
+    internal static Rect? CaptureRegion(IntPtr hwnd)
+    {
+        var region = Volatile.Read(ref headerRegion);
+        return region is not null && region.Hwnd == hwnd && region.Revision == ChatSignals.Revision
+            && Stopwatch.GetElapsedTime(region.At) < TimeSpan.FromSeconds(3) ? region.Bounds : null;
+    }
+
+    static readonly Dictionary<(IntPtr Hwnd, uint Pid, string Title), long> emptyHeaderReads = new();
 
     static (string? Phone, string? Name) ReadHeaderCore(IntPtr hwnd, StringBuilder trace, bool refresh)
     {
+        var revision = ChatSignals.Revision;
         var root = AutomationElement.FromHandle(hwnd);
         var window = root.Current.BoundingRectangle;
-        if (window.IsEmpty || window.Width < 200) { trace.Append("pencere küçük "); return (null, null); }
+        if (window.IsEmpty || window.Width < 200)
+        {
+            Volatile.Write(ref headerRegion, null);
+            trace.Append("pencere küçük ");
+            return (null, null);
+        }
         var scale = Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0);
         var active = ActiveDocument(root, window);
         if (active is not null)
         {
             // HIZLI YOL (Mac'teki isabet testi gibi): ağacı taramadan başlıktaki birkaç noktaya "burada ne var" diye sorulur.
             var page = active.Cached.BoundingRectangle;
-            var fast = FastHeader(page, scale, trace);
+            var fast = FastHeader(page, scale, trace, out var headerLeft);
+            var right = Math.Min(page.Right, headerLeft + 430 * scale);
+            var region = right - headerLeft >= 120 * scale && page.Height >= 96 * scale
+                ? new HeaderRegion(hwnd, revision, Stopwatch.GetTimestamp(),
+                    new Rect(headerLeft, page.Top + 8 * scale, right - headerLeft, 50 * scale)) : null;
+            Volatile.Write(ref headerRegion, region);
             if (fast.Phone is not null || fast.Name is not null) return fast;
         }
-        // Web sayfasında yavaş yol (tam ağaç taraması) en çok 3 sn'de bir: kart her okumada beklemesin.
-        // (Web sayfası olmayan küçük pencerelerde tek yol budur ve hızlıdır.)
-        if (active is null) return SlowHeader(root, window, scale, active, trace);
-        lock (slowHeader)
-            if (!refresh && slowHeader.TryGetValue(hwnd, out var recent) && DateTime.Now - recent.At < TimeSpan.FromSeconds(3)) { trace.Append("(son tam tarama) "); return recent.Result; }
-        var slow = SlowHeader(root, window, scale, active, trace);
-        lock (slowHeader)
+        else
         {
-            if (slowHeader.Count >= 32 && !slowHeader.ContainsKey(hwnd)) slowHeader.Clear();
-            slowHeader[hwnd] = (DateTime.Now, slow);
+            Volatile.Write(ref headerRegion, null);
+            return SlowHeader(root, window, scale, null, trace);
         }
+
+        // Bir pencere aynı başlıkla başka bir kişiye geçebilir. Yalnız sonuçsuz tarama bekletilir.
+        var key = (hwnd, Native.ProcessId(hwnd), Native.WindowTitle(hwnd));
+        lock (emptyHeaderReads)
+        {
+            if (!refresh && emptyHeaderReads.TryGetValue(key, out var recent)
+                && Stopwatch.GetElapsedTime(recent).TotalMilliseconds < 500)
+            {
+                trace.Append("son tam tarama sonuçsuz · ");
+                return (null, null);
+            }
+            emptyHeaderReads.Remove(key);
+        }
+        var slow = SlowHeader(root, window, scale, active, trace);
+        if (slow is (null, null))
+            lock (emptyHeaderReads)
+            {
+                if (emptyHeaderReads.Count >= 32) emptyHeaderReads.Clear();
+                emptyHeaderReads[key] = Stopwatch.GetTimestamp();
+            }
         return slow;
     }
 
@@ -213,7 +280,7 @@ public static class ChatReader
     /// Başlığı yalnız birkaç noktadan okur: sohbet sütununun sol kenarı yazı kutusundan (sayfanın altı) bulunur; başlıkta
     /// kişi adı/numarası avatarın hemen sağındadır. Numara tek başına metinse ya da başlık düğmesinin adının başındaysa alınır.
     /// </summary>
-    static (string? Phone, string? Name) FastHeader(Rect page, double scale, StringBuilder trace)
+    static (string? Phone, string? Name) FastHeader(Rect page, double scale, StringBuilder trace, out double headerLeft)
     {
         double? paneLeft = null;
         var seenTypes = "";
@@ -230,6 +297,7 @@ public static class ChatReader
             if (paneLeft is not null) break;
         }
         var left = paneLeft ?? page.X + page.Width * 0.36;
+        headerLeft = Math.Clamp(left + 46 * scale, page.Left, page.Right);
         trace.Append($"hızlı yol · yazı kutusu {(paneLeft is null ? $"yok ({seenTypes})" : "var")} · ");
         string? name = null;
         var asked = 0;
@@ -424,30 +492,27 @@ public static class ChatReader
     /// son mesaj saati/günü. Mesaj önizlemesi okunmaz. Liste: sayfanın sol %45'indeki en uzun tablo; bulunamazsa sol
     /// taraftaki satır biçimli öğeler (satır yüksekliğinde veri/liste öğeleri).
     /// </summary>
-    static readonly Dictionary<IntPtr, DateTime> slowList = new();
-
     public static (Rect Window, List<ChatListRow> Rows)? ListRows(IntPtr hwnd)
     {
-        var root = AutomationElement.FromHandle(hwnd);
-        var window = root.Current.BoundingRectangle;
-        if (window.IsEmpty || window.Width < 300) return null;
-        var scale = Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0);
-        var active = ActiveDocument(root, window);
-        if (active is not null)
+        var watch = Stopwatch.StartNew();
+        LastListTrace = "";
+        try
         {
-            // HIZLI YOL: listenin sütununda yukarıdan aşağı, her satıra TEK nokta sorulur (ağaç taranmaz).
-            var fast = FastListRows(active.Cached.BoundingRectangle, window, scale);
-            if (fast.Count > 0) { LastListTrace = $"hızlı yol · {fast.Count} numaralı satır"; return (window, fast); }
+            var root = AutomationElement.FromHandle(hwnd);
+            var window = root.Current.BoundingRectangle;
+            if (window.IsEmpty || window.Width < 300) return null;
+            var scale = Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0);
+            return ReadListRows(root, window, scale, ActiveDocument(root, window));
         }
-        lock (slowList)
+        catch (Exception e)
         {
-            if (slowList.TryGetValue(hwnd, out var at) && DateTime.Now - at < TimeSpan.FromSeconds(5)) return (window, []);
-            slowList[hwnd] = DateTime.Now;
+            LastListTrace = $"liste okunamadı ({e.GetType().Name})";
+            throw;
         }
-        return SlowListRows(root, window, scale, active);
+        finally { LastListTrace = $"{watch.ElapsedMilliseconds} ms · {LastListTrace}"; }
     }
 
-    static List<ChatListRow> FastListRows(Rect page, Rect window, double scale)
+    static List<ChatListRow> FastListRows(Rect page, double scale)
     {
         var rows = new List<ChatListRow>();
         var seen = new HashSet<(string Phone, int Y)>();
@@ -526,70 +591,88 @@ public static class ChatReader
         return (phone, time);
     }
 
-    static (Rect Window, List<ChatListRow> Rows)? SlowListRows(AutomationElement root, Rect window, double scale, AutomationElement? active)
+    static (Rect Window, List<ChatListRow> Rows)? ReadListRows(AutomationElement root, Rect window, double scale, AutomationElement? active)
     {
         var scope = active ?? root;
-        var page = scope.Current.BoundingRectangle;
+        var page = active?.Cached.BoundingRectangle ?? window;
         var trace = new StringBuilder(active is null ? "görünüm yok · " : "görünüm var · ");
-        bool LeftSide(Rect f) => f.X + f.Width / 2 <= page.X + page.Width * 0.45;
-        bool RowSized(Rect f) => !f.IsEmpty && f.Height >= 36 * scale && f.Height <= 130 * scale && f.Bottom > window.Y + 60 * scale && f.Y < window.Bottom - 8;
+        bool LeftSide(Rect f) => f.Left >= page.Left - 8 * scale && f.Right <= page.Left + page.Width * 0.60
+            && f.Left + f.Width / 2 <= page.Left + page.Width * 0.45;
 
         AutomationElementCollection tables;
         using (Cache().Activate()) tables = scope.FindAll(TreeScope.Descendants, Tables);
-        AutomationElement? table = null;
-        var tallest = 200 * scale;
-        foreach (AutomationElement candidate in tables)
-        {
-            if (Info(candidate) is not { } info || info.Frame.IsEmpty || !LeftSide(info.Frame) || info.Frame.Height <= tallest) continue;
-            table = candidate;
-            tallest = info.Frame.Height;
-        }
-        trace.Append($"tablo adayı {tables.Count}, seçilen {(table is null ? "yok" : TypeName(Info(table)!.Value.Type))} · ");
+        var table = tables.Cast<AutomationElement>()
+            .Select(element => (Element: element, Info: Info(element)))
+            .Where(candidate => candidate.Info is { } info && !info.Frame.IsEmpty
+                && LeftSide(info.Frame) && info.Frame.IntersectsWith(page))
+            .OrderByDescending(candidate => Rect.Intersect(candidate.Info!.Value.Frame, page).Height)
+            .FirstOrDefault();
+        trace.Append($"tablo adayı {tables.Count}, seçilen {(table.Info is { } ti ? TypeName(ti.Type) : "yok")} · ");
 
-        var rowElements = new List<(AutomationElement Element, Rect Frame, string Name)>();
-        if (table is not null)
+        List<ChatListRow> rows = table.Element is null ? [] : ReadRowsIn(table.Element, Rect.Intersect(table.Info!.Value.Frame, page), true);
+        if (rows.Count == 0) rows = ReadRowsIn(scope, page, false);
+        if (rows.Count == 0 && active is not null)
         {
-            AutomationElementCollection children;
-            using (Cache().Activate()) children = table.FindAll(TreeScope.Children, NotOffscreen);
-            foreach (AutomationElement row in children)
-                if (Info(row) is { } ri && RowSized(ri.Frame)) rowElements.Add((row, ri.Frame, ri.Text));
+            rows = FastListRows(page, scale);
+            trace.Append("nokta taraması · ");
         }
-        if (rowElements.Count == 0)
+
+        List<ChatListRow> ReadRowsIn(AutomationElement container, Rect viewport, bool insideTable)
         {
-            // Yedek: soldaki satır biçimli öğeler; iç içe olanlardan (satır > hücre) her yükseklik için en genişi.
+            // Chromium satırları bir rowgroup altında sunabilir. UIA, satır ve hücre için aynı
+            // kontrol türünü de kullanabilir; aynı konumdaki dış öğeyi seç.
             AutomationElementCollection items;
-            using (Cache().Activate()) items = scope.FindAll(TreeScope.Descendants, RowLike);
+            using (Cache().Activate()) items = container.FindAll(TreeScope.Descendants, RowLike);
+            var candidates = new List<(AutomationElement Element, Rect Frame, string Name)>();
             foreach (AutomationElement item in items)
             {
-                if (Info(item) is not { } ii || !RowSized(ii.Frame) || !LeftSide(ii.Frame)) continue;
-                var same = rowElements.FindIndex(r => Math.Abs(r.Frame.Y - ii.Frame.Y) < 8 * scale);
-                if (same < 0) rowElements.Add((item, ii.Frame, ii.Text));
-                else if (ii.Frame.Width > rowElements[same].Frame.Width) rowElements[same] = (item, ii.Frame, ii.Text);
+                if (Info(item) is not { } info || info.Frame.IsEmpty) continue;
+                var f = info.Frame;
+                if (!f.IntersectsWith(viewport) || !LeftSide(f) || f.Width < 90 * scale) continue;
+                // Yapısal tablo sınırı varken tarayıcı yakınlaştırmasına bağlı satır yüksekliğini dayatma.
+                if (!insideTable && (f.Height < 24 * scale || f.Height > 160 * scale)) continue;
+                var same = candidates.FindIndex(r => Math.Abs(r.Frame.Top - f.Top) < 3 * scale);
+                if (same < 0) candidates.Add((item, f, info.Text));
+                else if (f.Width > candidates[same].Frame.Width) candidates[same] = (item, f, info.Text);
             }
-            rowElements.Sort((a, b) => a.Frame.Y.CompareTo(b.Frame.Y));
-            trace.Append($"yedek satır {rowElements.Count} · ");
-        }
-        else trace.Append($"tablo satırı {rowElements.Count} · ");
 
-        var rows = new List<ChatListRow>();
-        var seen = new HashSet<string>();
-        foreach (var (row, f, rowName) in rowElements)
-        {
-            AutomationElementCollection texts;
-            using (Cache().Activate()) texts = row.FindAll(TreeScope.Descendants, Texts);
-            string? phone = null, time = null;
-            foreach (AutomationElement text in texts)
+            trace.Append($"satır adayı {candidates.Count} · ");
+            var result = new List<ChatListRow>();
+            foreach (var (row, frame, name) in candidates.OrderBy(candidate => candidate.Frame.Top))
             {
-                if (Info(text) is not { } t || t.Text.Length == 0) continue;
-                var subject = ChatHeader.Subject(t.Text);
-                if (phone is null && PaydaPhone.Detect(subject) is { } found) { phone = found; continue; }
-                if (time is null && Clock.IsMatch(subject)) time = subject;
-                else if (time is null && subject.Length <= 12 && Day.IsMatch(subject) && t.Frame.X > f.X + f.Width * 0.7) time = subject;
+                var (phone, time) = RowFromName(name);
+                if (phone is null || time is null)
+                {
+                    AutomationElementCollection texts;
+                    using (Cache().Activate()) texts = row.FindAll(TreeScope.Descendants, Texts);
+                    var titleRead = phone is not null;
+                    var orderedTexts = texts.Cast<AutomationElement>().Select(Info)
+                        .OfType<(Rect Frame, string Text, ControlType Type)>()
+                        .OrderBy(text => text.Frame.Top);
+                    foreach (var t in orderedTexts)
+                    {
+                        if (t.Frame.IsEmpty || t.Text.Length == 0) continue;
+                        if (t.Frame.Top >= frame.Top + frame.Height * 0.55) continue;
+                        var subject = ChatHeader.Subject(t.Text);
+                        if (t.Frame.Right > frame.Left + frame.Width * 0.82 && (Clock.IsMatch(subject) || Day.IsMatch(subject)))
+                            time ??= subject;
+                        else if (!titleRead && t.Frame.Left < frame.Left + frame.Width * 0.7)
+                        {
+                            phone = PaydaPhone.Detect(subject);
+                            titleRead = true;
+                        }
+                        if (titleRead && time is not null) break;
+                    }
+                }
+                if (phone is null) continue;
+                var visible = Rect.Intersect(frame, viewport);
+                // Başlık görünür alanın dışındaysa etiket üst menüye veya sonraki satıra taşmasın.
+                if (visible.Height >= 20 * scale && frame.Top >= viewport.Top - 2 * scale)
+                    result.Add(new ChatListRow(phone, visible, time));
             }
-            // Satırın içindekiler ayrı öğe değilse: satır adındaki numara (saat numaraya eklenmez).
-            if (phone is null) { var parsed = RowFromName(rowName); phone = parsed.Phone; time ??= parsed.Time; }
-            if (phone is not null && seen.Add($"{phone}|{(int)f.Y}")) rows.Add(new ChatListRow(phone, f, time));
+            return result;
         }
+
         trace.Append($"numaralı {rows.Count}");
         LastListTrace = trace.ToString();
         return (window, rows);
@@ -606,33 +689,54 @@ public static class ChatSignals
 {
     public static readonly AutoResetEvent Header = new(false);
     public static readonly AutoResetEvent List = new(false);
-    static int revision;
+    static int revision, listRevision;
     public static int Revision => Volatile.Read(ref revision);
+    public static int ListRevision => Volatile.Read(ref listRevision);
     static Native.WinEventProc? proc;
-    static IntPtr foregroundHook, focusHook;
+    static readonly List<IntPtr> hooks = [];
+
+    public static void WakeList()
+    {
+        Interlocked.Increment(ref listRevision);
+        List.Set();
+    }
 
     /// <summary>Arayüz iş parçacığından (ileti döngüsü olan) bir kez çağrılır.</summary>
     public static void Install()
     {
         if (proc is not null) return;
-        proc = (_, _, hwnd, _, _, _, _) =>
+        proc = (_, kind, hwnd, objectId, childId, _, _) =>
         {
             var foreground = Native.GetForegroundWindow();
             const uint root = 2; // GA_ROOT
             if (hwnd == IntPtr.Zero || (hwnd != foreground && Native.GetAncestor(hwnd, root) != foreground)) return;
-            Interlocked.Increment(ref revision);
-            Header.Set();
-            List.Set();
+            if (kind is Native.EVENT_OBJECT_LOCATIONCHANGE or Native.EVENT_OBJECT_NAMECHANGE)
+            {
+                // Mesaj balonlarının olaylarını değil, yalnız ana pencerenin boyut ve başlık değişimini kullan.
+                if (hwnd != foreground || objectId != 0 || childId != 0) return;
+            }
+            if (kind != Native.EVENT_SYSTEM_SCROLLINGEND)
+            {
+                Interlocked.Increment(ref revision);
+                Header.Set();
+            }
+            WakeList();
         };
-        foregroundHook = Native.SetWinEventHook(Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, proc, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
-        focusHook = Native.SetWinEventHook(Native.EVENT_OBJECT_FOCUS, Native.EVENT_OBJECT_FOCUS, IntPtr.Zero, proc, 0, 0, Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
+        foreach (var kind in new[] { Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_OBJECT_FOCUS,
+                     Native.EVENT_SYSTEM_SCROLLINGEND, Native.EVENT_OBJECT_LOCATIONCHANGE, Native.EVENT_OBJECT_NAMECHANGE })
+        {
+            var hook = Native.SetWinEventHook(kind, kind, IntPtr.Zero, proc, 0, 0,
+                Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS);
+            if (hook != IntPtr.Zero) hooks.Add(hook);
+        }
     }
 
     public static void Uninstall()
     {
-        if (foregroundHook != IntPtr.Zero) Native.UnhookWinEvent(foregroundHook);
-        if (focusHook != IntPtr.Zero) Native.UnhookWinEvent(focusHook);
-        foregroundHook = focusHook = IntPtr.Zero;
+        foreach (var hook in hooks) Native.UnhookWinEvent(hook);
+        hooks.Clear();
         proc = null;
+        Header.Set();
+        List.Set();
     }
 }

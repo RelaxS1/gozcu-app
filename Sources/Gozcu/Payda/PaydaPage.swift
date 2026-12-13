@@ -1,4 +1,5 @@
 import AppKit
+import GozcuCore
 import SwiftUI
 
 /// Gözcü → Payda: giriş, proje, hesap eşlemesi ve canlı durum.
@@ -134,11 +135,12 @@ struct PaydaPage: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Görüşme: “Ne istiyor?” seçenekleri (sırayla, virgülle)").font(.callout)
-                TextField("Cam istiyor, Buluşma, Tek kullanımlık", text: $touchText)
+                TextField(PaydaCategories.defaultTouch.joined(separator: ", "), text: $touchText)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit {
                         let list = touchText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                         bridge.settings.touchCategoryOrder = list.isEmpty ? nil : list
+                        touchText = bridge.settings.touchOrder.joined(separator: ", ")
                     }
             }
             .onAppear {

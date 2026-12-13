@@ -13,6 +13,7 @@ public sealed partial class MainWindow : Window
     readonly PaydaService service;
     readonly RepliesStore replies;
     readonly IShellHost shell;
+    internal VirtualCameraController? VirtualCamera { get; init; }
     readonly ContentControl paydaHost = new(), repliesHost = new(), sentenceHost = new(), generalHost = new();
     /// <summary>Mac'teki gibi solda araç listesi; sağda seçili sayfa.</summary>
     readonly List<(ToolboxTool Tool, Lazy<UIElement> Page, Button Row)> pages = new();
@@ -112,6 +113,7 @@ public sealed partial class MainWindow : Window
         "tasks" => new TasksPage(),
         "translation" => new EkranCeviriPage(),
         "video" => new VideoPage(),
+        "virtualCamera" => VirtualCamera is { } camera ? new VirtualCameraPage(camera, service) : Ui.Caption("Sanal Kamera"),
         "replies" => repliesHost,
         "repeater" => new RepeaterPage(Repeater.Shared),
         "access" => new AccessPage(),

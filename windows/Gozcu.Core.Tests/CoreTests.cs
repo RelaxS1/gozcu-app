@@ -106,8 +106,10 @@ public class DraftTests
     [Fact] public void TouchOptionsMapToRequestCodes()
     {
         var options = PaydaCategories.TouchOptions(PaydaCategories.DefaultTouch);
-        Assert.Equal(new[] { "Cam istiyor", "Buluşma", "Tek kullanımlık" }, options.Select(o => o.Label));
-        Assert.Equal(new[] { "goruntulu", "bulusma", "" }, options.Select(o => o.Code));
+        Assert.Equal(new[] { "Cam istiyor", "Buluşma", "Tek kullanımlık", "Video", "Sexchat" }, options.Select(o => o.Label));
+        Assert.Equal(new[] { "goruntulu", "bulusma", "", "video", "sohbet" }, options.Select(o => o.Code));
+        Assert.Equal("Video · 6 adet", options[3].RequestText("Video · 6 adet"));
+        Assert.Equal("Sexchat · 10 dakika", options[4].RequestText("10 dakika"));
     }
 
     [Fact] public void AccountMatchesFerdiumService()
@@ -296,5 +298,32 @@ public class ReadyReplyTests
         Assert.False(loaded.ExpansionEnabled);
         Assert.Equal("içerik", loaded.Replies.Single().Content);
         Assert.Empty(loaded.ActiveReplies);
+    }
+}
+
+public class ChatReadCadenceTests
+{
+    [Theory]
+    [InlineData(false, false, 0, 1500)]
+    [InlineData(true, false, 40, 350)]
+    [InlineData(true, true, 40, 850)]
+    [InlineData(true, false, 500, 1000)]
+    [InlineData(true, true, 25000, 2000)]
+    public void QuietAndSlowReadsBackOff(bool active, bool unchanged, long elapsed, int expected)
+    {
+        Assert.Equal(expected, ChatReadCadence.NextDelay(active, unchanged, elapsed, 350, 850));
+    }
+}
+
+public class HeaderOcrTests
+{
+    [Fact] public void SuggestOnlyAnUnambiguousInternationalNumber()
+    {
+        Assert.Equal("+41798417953", PaydaPhone.SuggestFromHeader(["+41 79 841 79 53", "çevrimiçi"]));
+        Assert.Null(PaydaPhone.SuggestFromHeader(["+41 79 841 79 53", "079 666 40 13"]));
+        Assert.Null(PaydaPhone.SuggestFromHeader(["Anna +41 79 841 79 53", "14:02"]));
+        Assert.Null(PaydaPhone.SuggestFromHeader(["++41798417953"]));
+        Assert.Null(PaydaPhone.SuggestFromHeader(["5551112233"]));
+        Assert.Null(PaydaPhone.SuggestFromHeader([]));
     }
 }

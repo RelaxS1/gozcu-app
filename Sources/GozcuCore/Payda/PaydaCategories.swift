@@ -16,6 +16,16 @@ public enum PaydaCategories {
         public let id: String
         public let label: String
         public let code: String
+
+        public func requestText(detail: String) -> String {
+            let detail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+            if detail.isEmpty { return label }
+            let prefix = label + " · "
+            guard PaydaCategories.requiredTouch.contains(where: { TextFolding.fold($0) == TextFolding.fold(label) }),
+                  detail.caseInsensitiveCompare(label) != .orderedSame,
+                  !detail.lowercased().hasPrefix(prefix.lowercased()) else { return detail }
+            return prefix + detail
+        }
     }
 
     public static func saleOptions(order: [String], paydaCategories: [String]) -> [SaleOption] {
@@ -28,8 +38,8 @@ public enum PaydaCategories {
         }
     }
 
-    /// Sahibin kararı (2026-11-29): görüşmede sırasıyla yalnız bu üçü; başka seçenek yok.
-    public static let defaultTouch = ["Cam istiyor", "Buluşma", "Tek kullanımlık"]
+    public static let requiredTouch = ["Video", "Sexchat"]
+    public static let defaultTouch = ["Cam istiyor", "Buluşma", "Tek kullanımlık"] + requiredTouch
 
     /// Görüşme seçenekleri; Payda talep koduna karşılığı olan eşlenir ("Cam istiyor" → görüntülü,
     /// "Buluşma" → buluşma), olmayan yalnız metin olarak gider (Payda `want` serbest metni kabul eder).
@@ -52,6 +62,7 @@ public enum PaydaCategories {
         if key.contains("cam") || key.contains("goruntulu") { return "goruntulu" }
         if key.contains("bulusma") { return "bulusma" }
         if key.contains("sesli") { return "sesli" }
+        if key == "sexchat" { return "sohbet" }
         return PaydaRequest.code(forCategory: label) ?? ""
     }
 }

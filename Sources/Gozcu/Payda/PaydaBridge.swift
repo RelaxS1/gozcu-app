@@ -19,6 +19,7 @@ final class PaydaBridge: ObservableObject {
     @Published private(set) var config: PaydaProjectConfig?
     @Published private(set) var riskThreshold = 4
     @Published private(set) var currentChat: ChatIdentity?
+    @Published private(set) var liveCameraChat: ChatIdentity?
     @Published private(set) var customer: CustomerState = .idle
     @Published var busy = false
     @Published var message = ""
@@ -195,6 +196,7 @@ final class PaydaBridge: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.chatRevision += 1
+                self.setLiveCameraChat(nil)
                 self.pollChat()
             }
         }
@@ -226,7 +228,10 @@ final class PaydaBridge: ObservableObject {
     func pollChat() {
         // Sahip: kart, sohbet uygulamasından çıkınca KAYBOLMAZ; son müşteri kartta kalır (yalnız × ile gizlenir).
         // Bu yüzden sohbet okunamayınca (başka uygulama öndeyken, sohbet listesindeyken) eski sohbet silinmez.
-        guard AXIsProcessTrusted(), let app = frontChatApp else { return }
+        guard AXIsProcessTrusted(), let app = frontChatApp else {
+            setLiveCameraChat(nil)
+            return
+        }
         if chatReadInFlight {
             pendingChatRead = true
             return
@@ -243,11 +248,16 @@ final class PaydaBridge: ObservableObject {
                 self.pendingChatRead = false
                 guard self.timer != nil else { return }
                 if self.chatRevision == revision, self.frontChatApp?.processIdentifier == pid {
+                    self.setLiveCameraChat(result)
                     self.applyChatRead(result)
                 }
                 if pending { self.pollChat() }
             }
         }
+    }
+
+    private func setLiveCameraChat(_ identity: ChatIdentity?) {
+        if liveCameraChat != identity { liveCameraChat = identity }
     }
 
     private func applyChatRead(_ result: ChatIdentity?) {
@@ -422,7 +432,7 @@ final class PaydaBridge: ObservableObject {
         PaydaCategories.saleOptions(order: settings.saleOrder, paydaCategories: config?.saleCategories ?? [])
     }
 
-    /// Görüşmedeki "Ne istiyor?" seçenekleri (sahip: Cam istiyor, Buluşma, Tek kullanımlık).
+    /// Görüşmedeki "Ne istiyor?" seçenekleri.
     var touchOptions: [PaydaCategories.TouchOption] { PaydaCategories.touchOptions(order: settings.touchOrder) }
 
     func makeDraft() -> SaleDraft? {

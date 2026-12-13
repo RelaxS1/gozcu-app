@@ -38,6 +38,8 @@ struct ToolHubView: View {
                 ToolboxStyle.border.frame(width: 1)
                 hub.video.makeContentView()
             }
+        case .virtualCamera:
+            VirtualCameraPage(converter: hub.virtualCamera, payda: hub.payda, permissions: hub.permissions)
         case .replies:
             ReadyRepliesView(replies: hub.replies, permissions: hub.permissions,
                              openPermissions: { hub.section = .permissions }, selection: $hub.replySelection)

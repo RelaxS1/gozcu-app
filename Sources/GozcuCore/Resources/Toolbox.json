@@ -50,6 +50,13 @@
       "lines": [[3, 5, 15, 5, 15, 19, 3, 19, 3, 5], [15, 10, 21, 6, 21, 18, 15, 14]]
     },
     {
+      "id": "virtualCamera",
+      "title": "Sanal Kamera",
+      "detail": "SplitCam’i kur ve videolarını dikey kamera profiline dönüştür.",
+      "tint": "#007F86",
+      "lines": [[8, 3, 16, 3, 16, 16, 8, 16, 8, 3], [12, 16, 12, 21], [7, 21, 17, 21], [10, 8, 12, 6, 14, 8, 12, 10, 10, 8]]
+    },
+    {
       "id": "replies",
       "title": "Hazır Yanıtlar",
       "detail": "Kısayol yazınca hazır yanıtı otomatik yerleştir.",
@@ -98,5 +105,79 @@
       "tint": "#646C7A",
       "lines": [[5, 10, 19, 10, 19, 20, 5, 20, 5, 10], [8, 10, 8, 6, 10, 4, 14, 4, 16, 6, 16, 10], [12, 14, 12, 16]]
     }
-  ]
+  ],
+  "virtualCamera": {
+    "summary": "720 × 1280 · Sabit 30 FPS · H.264 MP4",
+    "details": "9:16, kare piksel, H.264 High, CRF 17, yuv420p, BT.709, AAC stereo 48 kHz / 144 kb/sn (kaynakta ses varsa), MP4 Fast Start.",
+    "download": "https://splitcam.com/download",
+    "steps": [
+      {
+        "title": "Kamera sürücüsü",
+        "mac": "macOS kamera uzantısı onayı isterse Sistem Ayarları’ndan SplitCam’e izin ver.",
+        "windows": "Windows yönetici onayı isterse onayla. Yükleyici yeniden başlatma isterse Windows’u yeniden başlat."
+      },
+      {
+        "title": "Dikey sahne",
+        "mac": "Gözcü için ayrı bir dikey sahne aç. Önizlemenin altından 720 × 1280 ve 30 FPS seç. Sanal kamera çözünürlüğü Use Source olmalı.",
+        "windows": "Gözcü için ayrı bir dikey sahne aç. Sahnede 720 × 1280 ve 30 FPS seç. Sanal kamera çıkışını dikey sahneye bağla."
+      },
+      {
+        "title": "Gözcü kaynağı",
+        "mac": "Yalnızca bir Browser kaynağı ekle, aşağıdaki adresi gir ve kaynağı sahneye sığdır. Ses izlemeyi ve yayın sesini kapalı tut. Kamera simgesinden sanal kamerayı aç.",
+        "windows": "Yalnızca bir Web Browser kaynağı ekle, aşağıdaki adresi gir ve kaynağı sahneye sığdır. Ses izlemeyi ve yayın sesini kapalı tut. Dikey sanal kamerayı aç."
+      },
+      {
+        "title": "Görüşme uygulaması",
+        "mac": "Telegram veya WhatsApp’ın kamera seçiminde bir kez SplitCam Virtual Camera (Portrait) seç.",
+        "windows": "Telegram veya WhatsApp’ın kamera seçiminde bir kez SplitCam’in dikey kamerasını seç."
+      }
+    ],
+    "player": "<!doctype html><meta charset=utf-8><style>html,body,video{width:100%;height:100%;margin:0;background:black}video{object-fit:contain}</style>\n<video loop muted autoplay playsinline></video><script>\nconst video = document.querySelector('video');\nlet previous = null;\nfunction setVideo(next) {\n  if (next === previous) return;\n  previous = next;\n  if (next) {\n    video.src = 'video?v=' + encodeURIComponent(next);\n    video.play().catch(() => {});\n  } else {\n    video.removeAttribute('src');\n    video.load();\n  }\n}\nasync function update() {\n  try {\n    const response = await fetch('state', {cache: 'no-store'});\n    setVideo(response.ok ? await response.text() : '');\n  } catch { setVideo(''); }\n  setTimeout(update, 350);\n}\nupdate();\n</script>",
+    "macInstaller": "https://splitcam.com/mac-download/SplitCam.dmg",
+    "windowsInstaller": "https://splitcam.com/win-download/SplitCamSetup_x64.msi",
+    "inputArguments": [
+      "-nostdin",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-protocol_whitelist",
+      "file"
+    ],
+    "outputArguments": [
+      "-map",
+      "0:V:0",
+      "-map",
+      "0:a:0?",
+      "-vf",
+      "fps=30,scale=720:1280:flags=lanczos:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=720:1280:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+      "-fps_mode",
+      "cfr",
+      "-c:v",
+      "libx264",
+      "-profile:v",
+      "high",
+      "-preset",
+      "medium",
+      "-crf",
+      "17",
+      "-color_range",
+      "tv",
+      "-colorspace",
+      "bt709",
+      "-color_trc",
+      "bt709",
+      "-color_primaries",
+      "bt709",
+      "-c:a",
+      "aac",
+      "-ar",
+      "48000",
+      "-ac",
+      "2",
+      "-b:a",
+      "144k",
+      "-movflags",
+      "+faststart"
+    ]
+  }
 }

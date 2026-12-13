@@ -783,8 +783,11 @@ do {
     check(sale.first { $0.name == "Video" }?.definedInPayda == true && sale.first { $0.name == "Dickrating" }?.definedInPayda == false,
           "Payda'da tanımlı olmayan satış kategorisi işaretlenir")
     let touch = PaydaCategories.touchOptions(order: PaydaCategories.defaultTouch)
-    check(touch.map(\.label) == ["Cam istiyor", "Buluşma", "Tek kullanımlık"], "görüşme seçenekleri sırasıyla yalnız üçü")
-    check(touch.map(\.code) == ["goruntulu", "bulusma", ""], "Cam → görüntülü, Buluşma → buluşma, Tek kullanımlık yalnız metin")
+    let expectedDetails = ["Video · 6 adet", "Sexchat · 10 dakika"]
+    let details = zip(touch.suffix(2), ["Video · 6 adet", "10 dakika"]).map { $0.requestText(detail: $1) }
+    check(details == expectedDetails, "Video ve Sexchat açıklama yazılsa da geçmişte görünür; mevcut etiket yinelenmez")
+    check(touch.map(\.label) == ["Cam istiyor", "Buluşma", "Tek kullanımlık", "Video", "Sexchat"], "görüşme seçenekleri sırasıyla")
+    check(touch.map(\.code) == ["goruntulu", "bulusma", "", "video", "sohbet"], "görüşme seçenekleri Payda talep kodlarına eşlenir")
     typealias L = PaydaListStatus
     let refusedTouch = PaydaRisk.Touch(account: "Lara", outcome: "refused", want: "Cam istiyor", atMs: 1)
     check(L.classify(exists: false, count: 0, purchaseCount: 0, touches: [], blocked: false, threshold: 4) == .new, "Payda'da kaydı yok → Yeni")

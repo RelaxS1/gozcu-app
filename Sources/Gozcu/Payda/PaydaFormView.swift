@@ -265,12 +265,12 @@ struct PaydaFormView: View {
                                          currency: currency, category: category, tone: tone, priceList: priceList, note: note)
         } else {
             guard !number.isEmpty else { error = "Görüşme için müşteri numarası gerekli."; return }
-            let text = want.trimmingCharacters(in: .whitespaces)
+            let detail = want.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !bankSeen.isEmpty else { error = "Banka gördü mü? Seç — görmediyse “Görmedi”."; return }
             let option = bridge.touchOptions.first { $0.id == wantCode }
             if camChosen { applyCamRule() }   // sohbetten gelen öneri ezilmiş olsa bile kayıt "hiçbir şey gösterilmedi"
             ok = await bridge.submitTouch(phone: number, account: account, wantCode: option?.code ?? "",
-                                          want: text.isEmpty ? (option?.label ?? Self.unspecifiedWant) : text,
+                                          want: option?.requestText(detail: detail) ?? (detail.isEmpty ? Self.unspecifiedWant : detail),
                                           outcome: outcome, bank: bankSeen, priceList: priceList)
         }
         if ok { close() } else { error = bridge.message }
