@@ -20,6 +20,7 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
     let productivity: Productivity
     let access: AccessController
     let replies = ReadyReplies()
+    let samibot = SamiBotController()
     let payda = PaydaBridge()
     private(set) lazy var paydaPanels = PaydaPanels(bridge: payda, replies: replies)
     private lazy var paydaList = PaydaListOverlay(bridge: payda)

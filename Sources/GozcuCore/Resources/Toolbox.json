@@ -92,6 +92,13 @@
       "lines": [[4, 20, 7, 13, 16, 4, 20, 8, 11, 17, 4, 20], [13, 7, 17, 11], [13, 20, 20, 20]]
     },
     {
+      "id": "samibot",
+      "title": "Sami Bot",
+      "detail": "Hangi cihazların Sami Bot’u çalıştırabileceğini buradan aç/kapa.",
+      "tint": "#059669",
+      "lines": [[5, 8, 19, 8, 19, 19, 5, 19, 5, 8], [12, 8, 12, 5], [10.5, 4, 13.5, 4], [9, 12, 9, 14], [15, 12, 15, 14], [9, 16.5, 15, 16.5]]
+    },
+    {
       "id": "general",
       "title": "Genel",
       "detail": null,

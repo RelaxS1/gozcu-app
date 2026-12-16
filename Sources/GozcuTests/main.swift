@@ -1086,6 +1086,45 @@ do {
     check(CokmeOzeti.ozetle("bozuk") == nil, "bozuk .ips özetlenmez")
 }
 
+do {
+    section("Sami Bot onay — kanonik serileştirme (bot imzayı buna göre doğrular)")
+    func govde(_ b: SamiOnayBelge) -> String { String(decoding: SamiOnay.kanonikGovde(b), as: UTF8.self) }
+
+    // Python: json.dumps(belge, sort_keys=True, separators=(",",":"), ensure_ascii=False)
+    let bos = SamiOnayBelge(surum: 1, cihazlar: [], guncelleme: 1_700_000_000)
+    check(govde(bos) == #"{"cihazlar":[],"guncelleme":1700000000,"surum":1}"#,
+          "boş cihaz listesi kanonik: \(govde(bos))")
+
+    let tek = SamiOnayBelge(surum: 1, cihazlar: [SamiCihaz(id: "ABC-123", isim: "Sami", bitis: 0)],
+                            guncelleme: 1_700_000_000)
+    check(govde(tek) == #"{"cihazlar":[{"bitis":0,"id":"ABC-123","isim":"Sami"}],"guncelleme":1700000000,"surum":1}"#,
+          "tek cihaz kanonik: \(govde(tek))")
+
+    // Türkçe + tırnak + ters eğik çizgi kaçışı (ensure_ascii=False → ham UTF-8)
+    let coklu = SamiOnayBelge(surum: 1, cihazlar: [
+        SamiCihaz(id: "UUID1", isim: "Sami MacBook Pro üğişçö", bitis: 1_800_000_000),
+        SamiCihaz(id: "UUID2", isim: "İş \"Mac\" \\ß", bitis: 0),
+    ], guncelleme: 1_734_300_000)
+    let beklenen = #"{"cihazlar":[{"bitis":1800000000,"id":"UUID1","isim":"Sami MacBook Pro üğişçö"},{"bitis":0,"id":"UUID2","isim":"İş \"Mac\" \\ß"}],"guncelleme":1734300000,"surum":1}"#
+    check(govde(coklu) == beklenen, "çok cihaz + kaçış kanonik: \(govde(coklu))")
+
+    // Yaz → ayrıştır turu aynı değerleri korur (bot yeniden-serileştirip doğrular)
+    if let veri = try? SamiOnay.dosyaVerisi(coklu, imzaB64: "AAAA"),
+       let (geri, imza) = SamiOnay.belgeyiAyristir(veri) {
+        check(imza == "AAAA", "dosya imzası geri okunur")
+        check(govde(geri) == beklenen, "dosya turu kanonik gövdeyi korur")
+    } else {
+        check(false, "dosyaVerisi/belgeyiAyristir turu başarısız")
+    }
+
+    // Kontrol karakteri kaçışı (Python ile birebir: \u001f, \n vb.)
+    let kontrol = SamiOnayBelge(surum: 1,
+                                cihazlar: [SamiCihaz(id: "X", isim: "a\nb\u{1f}c", bitis: 0)],
+                                guncelleme: 0)
+    check(govde(kontrol) == #"{"cihazlar":[{"bitis":0,"id":"X","isim":"a\nb\u001fc"}],"guncelleme":0,"surum":1}"#,
+          "kontrol karakteri kaçışı: \(govde(kontrol))")
+}
+
 try? FileManager.default.removeItem(at: tmpRoot)
 print("\n\(failed == 0 ? "GEÇTİ" : "KALDI"): \(passed) kontrol geçti, \(failed) başarısız")
 exit(failed == 0 ? 0 : 1)

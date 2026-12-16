@@ -59,6 +59,8 @@ struct ToolHubView: View {
                       openVoice: { hub.paydaPanels.openVoice() })
         case .sentence:
             SentenceToolPage()
+        case .samibot:
+            SamiBotView(controller: hub.samibot)
         case .general:
             GeneralToolPage(store: hub.store)
         case .permissions:
