@@ -64,6 +64,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSCameraUsageDescription</key><string>Seçtiğin SplitCam sanal kamera çıkışını Gözcü’de önizlemek için kamera izni gerekir.</string>
   <key>NSAppleEventsUsageDescription</key><string>Seçtiğiniz PDF belgelerini iCloud Notlar hesabınızdaki Gözcü klasörüne eklemek için izin gerekir.</string>
   <key>NSDesktopFolderUsageDescription</key><string>Masaüstünüzdeki dosyaları önizlemek ve seçtiğiniz konuma taşımak için erişim gerekir.</string>
   <key>NSScreenCaptureUsageDescription</key><string>Seçtiğiniz ekran bölgesindeki metni okuyup çeviri katmanında göstermek için ekran kaydı erişimi gerekir.</string>

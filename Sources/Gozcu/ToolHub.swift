@@ -21,6 +21,7 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
     let access: AccessController
     let replies = ReadyReplies()
     let payda = PaydaBridge()
+    let splitCam = SplitCamConverter()
     private(set) lazy var paydaPanels = PaydaPanels(bridge: payda, replies: replies)
     private lazy var paydaList = PaydaListOverlay(bridge: payda)
     @Published var replySelection: ReadyReply.ID?
