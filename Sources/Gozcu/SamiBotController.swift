@@ -12,6 +12,7 @@ import GozcuCore
 @MainActor
 final class SamiBotController: ObservableObject {
     @Published private(set) var cihazlar: [SamiCihaz] = []
+    @Published private(set) var denemeler: [SamiDeneme] = []
     @Published private(set) var buCihazId = ""
     @Published private(set) var guncelleme = 0
     /// Dosyadaki imza gömülü açık anahtarla doğrulanıyor mu? nil = dosya yok.
@@ -39,6 +40,7 @@ final class SamiBotController: ObservableObject {
 
     func yukle() {
         buCihazId = SamiOnay.cihazKimligi()
+        denemeler = SamiOnay.denemeleriOku()
         anahtarVar = gizliAnahtarB64() != nil
         guard let data = try? Data(contentsOf: SamiOnay.icloudURL),
               let (belge, imza) = SamiOnay.belgeyiAyristir(data) else {

@@ -17,6 +17,7 @@ struct SamiBotView: View {
                 if !controller.anahtarVar { anahtarUyarisi }
                 buCihazKarti
                 onayliCihazlarKarti
+                denemelerKarti
                 elleEkleKarti
                 if !controller.mesaj.isEmpty {
                     Text(controller.mesaj).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
@@ -159,6 +160,64 @@ struct SamiBotView: View {
         } else {
             StatusPill(text: "Süresi doldu", kind: .warning)
         }
+    }
+
+    // MARK: - İzinsiz denemeler
+
+    private var denemelerKarti: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("İzinsiz denemeler").font(.headline)
+                if !controller.denemeler.isEmpty {
+                    Text("\(controller.denemeler.count)").font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.15), in: Capsule()).foregroundStyle(.orange)
+                }
+                Spacer()
+                Button { controller.yukle() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.plain).help("Yenile").accessibilityLabel("Denemeleri yenile")
+            }
+            if controller.denemeler.isEmpty {
+                Text("Henüz deneme yok.").foregroundStyle(.secondary).font(.callout).padding(.vertical, 8)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(controller.denemeler.enumerated()), id: \.element.id) { index, deneme in
+                        if index > 0 { Divider().padding(.leading, 30) }
+                        denemeSatiri(deneme)
+                    }
+                }
+                Text("Yalnız aynı iCloud hesabındaki cihazlardan gelen denemeler görünür; tamamen yabancı bir makine Sami’nin iCloud’una yazamaz.")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+        }
+        .card()
+    }
+
+    private func denemeSatiri(_ d: SamiDeneme) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "exclamationmark.shield").foregroundStyle(.orange).font(.body).frame(width: 18)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(d.bilgisayar.isEmpty ? "bilinmeyen cihaz" : d.bilgisayar).font(.callout.weight(.semibold))
+                    if !d.kullanici.isEmpty {
+                        Text(d.kullanici).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if !d.sebep.isEmpty {
+                        Text(d.sebep).font(.caption2.weight(.medium))
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(Color.orange.opacity(0.12), in: Capsule()).foregroundStyle(.orange)
+                    }
+                }
+                let altSatir = [d.zaman, d.ip, d.model, d.surum.isEmpty ? "" : "sürüm \(d.surum)", d.saatDilimi]
+                    .filter { !$0.isEmpty }.joined(separator: "  ·  ")
+                if !altSatir.isEmpty {
+                    Text(altSatir).font(.caption).foregroundStyle(.tertiary)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 9)
     }
 
     // MARK: - Elle cihaz ekle

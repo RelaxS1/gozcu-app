@@ -1123,6 +1123,24 @@ do {
                                 guncelleme: 0)
     check(govde(kontrol) == #"{"cihazlar":[{"bitis":0,"id":"X","isim":"a\nb\u001fc"}],"guncelleme":0,"surum":1}"#,
           "kontrol karakteri kaçışı: \(govde(kontrol))")
+
+    // İzinsiz denemeler (JSONL) okuma
+    check(SamiOnay.denemeleriOku(from: tmpRoot.appendingPathComponent("yok.jsonl")).isEmpty,
+          "deneme dosyası yoksa boş liste")
+    let jsonl = """
+    {"id":"a1","bilgisayar":"Yabancı Mac","kullanici":"biri","ip":"1.2.3.4","model":"MacBookPro","surum":"3.5.0","saat_dilimi":"Europe/Istanbul","zaman":"2026-12-16 14:00","sebep":"cihaz onaylı değil","ts":1766000000}
+
+    bozuk satır atlanır
+    {"id":"a2","bilgisayar":"İş Mac üğ","sebep":"süre doldu","ts":1766000500}
+    """
+    let dosya = tmpRoot.appendingPathComponent("denemeler.jsonl")
+    try? FileManager.default.createDirectory(at: tmpRoot, withIntermediateDirectories: true)
+    try? jsonl.write(to: dosya, atomically: true, encoding: .utf8)
+    let denemeler = SamiOnay.denemeleriOku(from: dosya)
+    check(denemeler.count == 2, "2 geçerli kayıt okunur (bozuk satır atlanır): \(denemeler.count)")
+    check(denemeler.first?.kayitId == "a2", "en yeni (ts) önce sıralanır: \(denemeler.first?.kayitId ?? "-")")
+    check(denemeler.last?.bilgisayar == "Yabancı Mac" && denemeler.last?.ip == "1.2.3.4", "alanlar doğru okunur")
+    check(Set(denemeler.map(\.id)).count == 2, "satır kimlikleri benzersiz")
 }
 
 try? FileManager.default.removeItem(at: tmpRoot)
