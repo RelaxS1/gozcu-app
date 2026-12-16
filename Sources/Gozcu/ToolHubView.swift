@@ -61,6 +61,8 @@ struct ToolHubView: View {
             SentenceToolPage()
         case .general:
             GeneralToolPage(store: hub.store)
+        case .splitCam:
+            SplitCamPage()
         case .permissions:
             VStack(alignment: .leading, spacing: 6) {
                 PageHeader(section: .permissions).padding([.horizontal, .top], Theme.pagePadding)

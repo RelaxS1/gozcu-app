@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 APP="$ROOT/build/Gozcu.app"
-SURUM="$(tr -d " \n" < "$ROOT/VERSION")"
+SURUM="${GOZCU_MAC_VERSION:-$(tr -d " \n" < "$ROOT/VERSION")}"
 
 SHA="$(git rev-parse --short HEAD 2>/dev/null || echo yok)"
 if [ -n "$(git status --porcelain 2>/dev/null)" ]; then SHA="${SHA}+kirli"; fi

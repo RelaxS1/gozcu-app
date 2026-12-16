@@ -17,6 +17,10 @@ public struct ToolboxCatalog: Decodable {
     public let layout: Layout
     public let tools: [Tool]
 
+    public static let macSplitCam = Tool(id: "splitCam", title: "Sanal Kamera",
+        tint: "#7358D8", detail: "SplitCam için video hazırla",
+        lines: [[3, 6, 15, 6, 15, 18, 3, 18, 3, 6], [15, 10, 21, 6, 21, 18, 15, 14]])
+
     public static let shared: ToolboxCatalog = {
         // SwiftPM'in varsayılan yolu geliştirme ikilisi içindir. Dağıtılan .app
         // paketi SwiftPM kaynaklarını Contents/Resources altında taşır.
