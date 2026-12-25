@@ -720,6 +720,38 @@ do {
           "Türk numarası son 10 hane")
     check(PaydaPhone.lookupCandidates("+41791234567") == ["41791234567", "0041791234567"], "0041… ayrı kart olabileceği için o da aranır")
 
+    // Telegram kullanıcı adı: Payda tests/guvenlik.mjs "28b" ve Windows CoreTests ile aynı örnekler.
+    for (raw, normalized, canonical) in [
+        ("@AliVeli", "@AliVeli", "@aliveli"), (" @ali_veli99 ", "@ali_veli99", "@ali_veli99"), ("t.me/AliVeli", "@AliVeli", "@aliveli"),
+        ("https://t.me/AliVeli?text=merhaba", "@AliVeli", "@aliveli"), ("https://telegram.me/AliVeli/", "@AliVeli", "@aliveli"),
+        ("t.me/+41791234567", "+41791234567", "41791234567"), ("@abc", "", ""), ("@ali veli", "", ""), ("@../../users", "", ""),
+        ("@9ali", "", ""), ("aliveli", "", "")] {
+        check(PaydaPhone.normalize(raw) == normalized && PaydaPhone.canonical(raw) == canonical, "müşteri anahtarı “\(raw)” → “\(canonical)”")
+    }
+    check(PaydaPhone.normalizeTyped("AliVeli") == "@AliVeli" && PaydaPhone.normalizeTyped("+41 79 123 45 67") == "+41791234567", "elle yazılan çıplak ad kabul")
+    check(PaydaPhone.normalizeTyped("ali veli").isEmpty && PaydaPhone.normalizeTyped("  ").isEmpty, "OLUMSUZ: boşluklu ad ve boş kutu müşteri değil")
+    check(PaydaPhone.lookupCandidates("@AliVeli") == ["@aliveli"] && PaydaPhone.detect(in: "@AliVeli") == nil, "kullanıcı adı tek kartta aranır, numara sayılmaz")
+    check(PaydaPhone.mask("@AliVeli") == "@…li" && PaydaPhone.mask("+41791234567") == "…4567", "maske: kullanıcı adının tamamı yazılmaz")
+    for (url, username, peer) in [
+        ("https://web.telegram.org/k/#@AliVeli", "@AliVeli", nil), ("https://web.telegram.org/k/#@ali_veli_99", "@ali_veli_99", nil),
+        ("https://web.telegram.org/a/#123456789", nil, "123456789"), ("https://web.telegram.org/a/#-1001234567890_12", nil, "-1001234567890"),
+        ("https://web.telegram.org/k/", nil, nil)] as [(String, String?, String?)] {
+        check(TelegramWeb(url: url) == TelegramWeb(username: username, peerID: peer), "Telegram Web adresi: \(url)")
+    }
+    check(TelegramWeb(url: "https://web.telegram.org.example.com/k/#@AliVeli") == nil && TelegramWeb(url: "http://web.telegram.org/k/#@AliVeli") == nil
+          && TelegramWeb(url: "https://web.whatsapp.com/") == nil && TelegramWeb(url: nil) == nil, "OLUMSUZ: başka site Telegram sayılmaz")
+    check(TelegramWeb.username(label: "Username", value: "@AliVeli") == "@AliVeli" && TelegramWeb.username(label: "Kullanıcı Adı", value: "AliVeli") == "@AliVeli",
+          "profil satırından kullanıcı adı")
+    check(TelegramWeb.username(label: "Bio", value: "@AliVeli") == nil, "OLUMSUZ: başka satırdaki @ad alınmaz")
+    typealias M = ChatMemory
+    check(M.resolve(known: "@anna", read: nil) == ("@anna", true) && M.resolve(known: "", read: nil) == (nil, false), "hatırlanan ad; belirsiz ad hatırlanmaz")
+    check(M.resolve(known: "+41791234567", read: "@anna") == ("+41791234567", true), "numarayla kayıtlı kişinin kartı profil açılınca değişmez")
+    check(M.resolve(known: "@eski", read: "@yeni") == ("@yeni", false), "sohbette okunan kullanıcı adı hatırlanandan üstün")
+    check(M.learn(known: "@anna_one", value: "@anna_two", unique: false, typed: true) == "", "aynı görünen adlı ikinci kişi → ad kimseye bağlanmaz")
+    check(M.learn(known: "", value: "@anna", unique: false, typed: true) == "" && M.learn(known: nil, value: "@anna", unique: false, typed: true) == "@anna", "belirsiz ad belirsiz kalır")
+    check(M.learn(known: "@yanlis", value: "@dogru", unique: true, typed: true) == "@dogru", "kişi kimliğinde düzeltme geçer")
+    check(M.learn(known: "+41791234567", value: "@anna", unique: true, typed: false) == "+41791234567", "profilden okunan ad yazılmış numarayı ezmez")
+
     check(PaydaPhone.detect(in: ChatHeader.subject("\u{200E}+41 79 123 45 67\u{200E}, çevrimiçi")) == "+41791234567",
           "WhatsApp başlığı “+41 79 …, çevrimiçi” → numara")
     check(ChatHeader.subject("Ayşe Yılmaz\u{200E}, son görülme bugün 14:02") == "Ayşe Yılmaz", "kayıtlı kişi başlığı → ad (durum atılır)")
@@ -905,6 +937,21 @@ do {
           "fiyat sorulunca fiyat listesi önerilir")
     check(PaydaSnippetMatcher.suggestions(snippets, typed: "wie geht es dir", banks: banks).isEmpty, "ilgisiz yazıda öneri yok")
     check(ReadyReplyShortcut.suggest(for: "Ziraat IBAN", existing: []) == "/ziraat", "kısayol önerisi: ilk kelime")
+
+    // Payda'da değişen metin kısayolda da yenilenir; kullanıcının kendi düzenlemesi ezilmez.
+    func bank(_ body: String, _ title: String = "Almancı Revolut") -> [PaydaSnippet] { [PaydaSnippet(category: "Banka Bilgileri", title: title, body: body)] }
+    var synced = ReadyReplyLibrary(replies: [ReadyReply(label: "Almancı Revolut", abbreviation: "/alm", content: "eski IBAN"),
+                                             ReadyReply(label: "Almancı Revolut", abbreviation: "/kendi", content: "kendi metnim")])
+    check(synced.syncWithPayda(bank("eski IBAN")).isEmpty && synced.replies[0].paydaTitle == "Almancı Revolut", "aynı metin Payda'ya bağlanır")
+    check(synced.syncWithPayda(bank("yeni IBAN")).count == 1 && synced.replies[0].content == "yeni IBAN" && synced.replies[0].abbreviation == "/alm", "Payda'da değişen metin kısayolda yenilendi")
+    _ = synced.syncWithPayda(bank("yeni IBAN", "Revolut"))
+    check(synced.syncWithPayda(bank("üçüncü IBAN", "Revolut")).count == 1 && synced.replies[0].label == "Revolut", "başlık değişse de izlenir")
+    check(synced.syncWithPayda([]).isEmpty && synced.replies[0].content == "üçüncü IBAN", "OLUMSUZ: boş liste yanıtı silmez")
+    synced.replies[0].content = "üçüncü IBAN + notum"
+    check(synced.syncWithPayda(bank("dördüncü", "Revolut")).isEmpty && synced.replies[0].content == "üçüncü IBAN + notum", "OLUMSUZ: kullanıcının düzenlemesi ezilmez")
+    check(synced.replies[1].content == "kendi metnim" && synced.replies[1].paydaTitle == nil, "OLUMSUZ: yalnız başlığı benzeyen yanıta dokunulmaz")
+    let oldReply = #"{"id":"6F0C6D0E-2D7B-4C39-9F62-0F6A0C1B2D3E","label":"a","abbreviation":"/a","content":"b","enabled":true,"useCount":0,"createdAt":0,"modifiedAt":0}"#
+    check((try? JSONDecoder().decode(ReadyReply.self, from: Data(oldReply.utf8)))?.paydaBody == nil, "eski yanıt dosyası okunur")
     check(ReadyReplyShortcut.suggest(for: "Ziraat IBAN", existing: ["/ziraat"]) == "/ziraatiban", "çakışırsa iki kelime")
     check(ReadyReplyShortcut.suggest(for: "Ziraat IBAN", existing: ["/ziraat", "/ziraatiban"]) == "/ziraat2", "o da doluysa numara")
     check(ReadyReplyShortcut.suggest(for: "Şükran İş Bankası", existing: []) == "/sukran", "Türkçe harfler sadeleşir")

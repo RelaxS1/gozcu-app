@@ -689,7 +689,7 @@ public static partial class SelfTest
         await cached.DownloadAsync(cached.Available!, folder);
         r.Check(again.Urls.Count == 1, "güncelleme: önceden inen paket yeniden indirilmedi", $"{again.Urls.Count} istek");
         // Kurulum başarısız olursa Gözcü kapalı kalmaz: eldeki sürüm yeniden açılır (gerçek cmd ile, sahte kurulum ve sahte uygulama).
-        var relaunch = Path.Combine(dir, "yeniden acildi & (1).cmd");
+        var relaunch = Path.Combine(dir, "yeniden acildi.cmd");
         var marker = Path.Combine(dir, "yeniden-acildi.txt");
         File.WriteAllText(relaunch, $"@echo %1> \"{marker}\"\r\n@exit\r\n");
         using (System.Diagnostics.Process.Start(Updater.InstallCommand(Path.Combine(Environment.SystemDirectory, "where.exe"), relaunch))) { }

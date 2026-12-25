@@ -13,7 +13,7 @@ public static partial class ChatReader
 {
     [ThreadStatic] static TelegramWeb? lastTelegram;
     static readonly object telegramLock = new();
-    /// <summary>Sayfa kimliği → Telegram Web mi. Hesabın sayfası başka siteye dönmediği için her okumada yeniden sorulmaz.</summary>
+    /// <summary>Sayfa kimliği → Telegram Web mi. Telegram olmayan sayfaya en çok 5 sn'de bir sorulur.</summary>
     static readonly Dictionary<string, (bool Telegram, long At)> telegramPages = new();
     /// <summary>Profil satırı araması pahalıdır: aynı kişi için en çok 2 sn'de bir.</summary>
     static (string Peer, long At, string? Username) profileScan;
@@ -35,7 +35,7 @@ public static partial class ChatReader
     {
         var id = IdOf(scope.Doc);
         lock (telegramLock)
-            if (id.Length > 0 && telegramPages.TryGetValue(id, out var known) && !known.Telegram && Environment.TickCount64 - known.At < 60_000) return null;
+            if (id.Length > 0 && telegramPages.TryGetValue(id, out var known) && !known.Telegram && Environment.TickCount64 - known.At < 5_000) return null;
         var web = TelegramWeb.FromUrl(Address(scope.Doc));
         lock (telegramLock)
         {

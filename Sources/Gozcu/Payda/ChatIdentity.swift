@@ -10,9 +10,21 @@ struct ChatIdentity: Equatable, Sendable {
     let phone: String?
     /// Başlıktaki kişi adı (rehberde kayıtlı kişide WhatsApp numara yerine adı gösterir).
     let chatName: String?
+    /// Telegram Web'in kişi kimliği (sayfa adresinden). Telegram'da görünen ad benzersiz değildir; varsa hafıza buna bağlanır.
+    var peerID: String?
+    /// Sohbet Telegram'da mı (Telegram uygulaması ya da Ferdium'da Telegram Web)?
+    var isTelegram = false
+    /// Numara/kullanıcı adı bu sohbetten okunmadı, daha önce yazılandan hatırlandı.
+    var fromMemory = false
 
-    /// Kayıtlı kişi için hatırlanan numaranın anahtarı.
-    var nameKey: String? { chatName.map { "\(bundleID)|\($0)" } }
+    /// Kayıtlı kişi için hatırlanan numaranın/kullanıcı adının anahtarı.
+    var nameKey: String? {
+        if let peerID { return "\(bundleID)|\(accountKey)|tg#\(peerID)" }
+        return chatName.map { "\(bundleID)|\($0)" }
+    }
+
+    /// Kartta ve formda "okunamadı" yazısı.
+    var unreadTitle: String { isTelegram ? "Kullanıcı adı okunamadı" : "Numara okunamadı" }
 
     /// Sohbet ipuçlarının bağlandığı anahtar: numara, yoksa kişi adı, yoksa pencere.
     var conversationKey: String { phone ?? nameKey ?? "\(bundleID)|\(windowTitle)" }
@@ -28,8 +40,9 @@ struct ChatIdentity: Equatable, Sendable {
         return ""
     }
 
-    func with(phone: String) -> ChatIdentity {
-        ChatIdentity(bundleID: bundleID, appName: appName, windowTitle: windowTitle, phone: phone, chatName: chatName)
+    func with(phone: String, fromMemory: Bool = false) -> ChatIdentity {
+        ChatIdentity(bundleID: bundleID, appName: appName, windowTitle: windowTitle, phone: phone, chatName: chatName,
+                     peerID: peerID, isTelegram: isTelegram, fromMemory: fromMemory)
     }
 }
 
@@ -68,6 +81,8 @@ enum ChatIdentityReader {
         var ambiguous = false
         var trace = ""
         var milliseconds = 0
+        /// Yalnız bellekte: Telegram profilinde görünen kısa metinler (profilin hangi sohbete ait olduğunu anlamak için). Rapora yazılmaz.
+        var names: Set<String> = []
     }
 
     static func readWithNote(_ app: NSRunningApplication) -> (identity: ChatIdentity?, note: ReadNote) {
@@ -78,6 +93,24 @@ enum ChatIdentityReader {
             return (nil, note)
         }
         let title = string(window, kAXTitleAttribute) ?? ""
+        if bundleID == TelegramReader.bundleID {
+            let start = ContinuousClock.now
+            let read = TelegramReader.readNative(window)
+            note.chatOpen = read.chatOpen
+            note.names = read.names
+            note.milliseconds = Int((ContinuousClock.now - start) / .milliseconds(1))
+            note.trace = "Telegram uygulaması · \(read.trace) · \(note.milliseconds) ms"
+            return (ChatIdentity(bundleID: bundleID, appName: app.localizedName ?? bundleID, windowTitle: title,
+                                 phone: read.phone, chatName: read.phone == nil || PaydaPhone.isUsername(read.phone) ? read.name : nil,
+                                 isTelegram: true), note)
+        }
+        if let windowFrame = self.frame(window), let web = activeWebArea(root, windowFrame: windowFrame),
+           let telegram = TelegramReader.readWeb(web) {
+            note.chatOpen = telegram.username != nil || telegram.peerID != nil
+            note.trace = "Telegram Web · kullanıcı adı \(telegram.username == nil ? "yok" : "var") · kimlik \(telegram.peerID == nil ? "yok" : "var")"
+            return (ChatIdentity(bundleID: bundleID, appName: app.localizedName ?? bundleID, windowTitle: title,
+                                 phone: telegram.username, chatName: nil, peerID: telegram.peerID, isTelegram: true), note)
+        }
         var header: HeaderRead?
         if let windowFrame = self.frame(window) {
             let read = self.header(in: window, root: root, windowFrame: windowFrame)
@@ -243,20 +276,20 @@ enum ChatIdentityReader {
         return (windowFrame, rows)
     }
 
-    private static func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
+    static func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(node, key as CFString, &value) == .success, let value,
               CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
     }
 
-    private static func array(_ node: AXUIElement, _ key: String) -> [AXUIElement] {
+    static func array(_ node: AXUIElement, _ key: String) -> [AXUIElement] {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(node, key as CFString, &value) == .success else { return [] }
         return value as? [AXUIElement] ?? []
     }
 
-    private static func string(_ node: AXUIElement, _ key: String) -> String? {
+    static func string(_ node: AXUIElement, _ key: String) -> String? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(node, key as CFString, &value) == .success else { return nil }
         return value as? String
@@ -280,7 +313,7 @@ enum ChatIdentityReader {
         return keys.compactMap { string(node, $0) }
     }
 
-    private static func frame(_ node: AXUIElement) -> CGRect? {
+    static func frame(_ node: AXUIElement) -> CGRect? {
         if let values = attributes(node, [kAXPositionAttribute, kAXSizeAttribute]), values.count == 2 {
             return frame(position: values[0] as CFTypeRef, size: values[1] as CFTypeRef)
         }

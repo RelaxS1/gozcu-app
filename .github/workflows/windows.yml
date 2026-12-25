@@ -75,7 +75,7 @@ jobs:
           Rename-Item (Join-Path $hedef 'electron.exe') 'Ferdium.exe'
           $app = Join-Path $hedef 'resources\app'
           New-Item -ItemType Directory -Force $app | Out-Null
-          Copy-Item windows/sinama/ferdium/main.js, windows/sinama/ferdium/index.html, windows/sinama/ferdium/package.json $app
+          Copy-Item windows/sinama/ferdium/main.js, windows/sinama/ferdium/index.html, windows/sinama/ferdium/telegram.html, windows/sinama/ferdium/package.json $app
           Get-Item (Join-Path $hedef 'Ferdium.exe') | Select-Object Name, Length
 
       - name: WhatsApp masaüstü (Store paketi, yalnız sınama)

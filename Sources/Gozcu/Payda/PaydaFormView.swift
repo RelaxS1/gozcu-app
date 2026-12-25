@@ -116,15 +116,16 @@ struct PaydaFormView: View {
         .frame(width: 680)
         .onAppear(perform: fill)
         .onChange(of: isSale) { keepKindValid() }
-        .task { await bridge.refreshRates() }
+        .task { bridge.refreshFromPayda(); await bridge.refreshRates() }
     }
 
     // MARK: - Sol: görüşme / satış alanları
 
     @ViewBuilder private func leftColumn(_ config: PaydaProjectConfig) -> some View {
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
-            row("Müşteri", source: draft?.phone?.source) {
-                TextField("+41 79 …", text: $phone).textFieldStyle(.roundedBorder).font(.body.monospacedDigit())
+            row("Müşteri", source: customerSource) {
+                TextField("+41 79 … veya @kullanıcıadı", text: $phone).textFieldStyle(.roundedBorder).font(.body.monospacedDigit())
+                    .accessibilityLabel("Müşteri numarası veya Telegram kullanıcı adı")
             }
             row("Hesap", source: bridge.accountSource(for: bridge.currentChat) ?? draft?.account?.source) { picker($account, config.accounts) }
             if isSale {
@@ -273,9 +274,18 @@ struct PaydaFormView: View {
         applyCamRule()
     }
 
+    private var customerSource: String {
+        guard let read = draft?.phone?.source else { return "Numara ya da Telegram kullanıcı adı (@ad)" }
+        return bridge.currentChat?.fromMemory == true ? "Bu kişi için daha önce yazdığın; yanlışsa düzelt" : read
+    }
+
     private func submit() async {
         error = ""
-        let number = PaydaPhone.normalize(phone)
+        let number = PaydaPhone.normalizeTyped(phone)
+        guard !number.isEmpty || phone.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            error = "Müşteri: geçerli numara ya da Telegram kullanıcı adı yaz (ör. @aliveli — en az 4 karakter; harf, rakam, alt çizgi)."
+            return
+        }
         guard !account.isEmpty else { error = "Hesap seç."; return }
         let ok: Bool
         if let amount {
@@ -287,7 +297,7 @@ struct PaydaFormView: View {
                                          bank: bank.isEmpty ? (bridge.config?.banks.first ?? "") : bank, amount: amount,
                                          currency: currency, category: kind, tone: tone, priceList: priceList, note: note)
         } else {
-            guard !number.isEmpty else { error = "Görüşme için müşteri numarası gerekli."; return }
+            guard !number.isEmpty else { error = "Görüşme için müşteri numarası ya da kullanıcı adı gerekli."; return }
             let text = want.trimmingCharacters(in: .whitespaces)
             guard !bankSeen.isEmpty else { error = "Banka gördü mü? Seç — görmediyse “Görmedi”."; return }
             let option = chosenTouch

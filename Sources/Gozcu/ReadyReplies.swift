@@ -18,6 +18,7 @@ final class ReadyReplies: ObservableObject {
     var onExpanded: ((String, String) -> Void)?
 
     private let url: URL
+    private var snippets: [PaydaSnippet] = []
     private var matcher = ReplyMatcher()
     private var saveWork: DispatchWorkItem?
     /// Genişletme sürerken kullanıcının yeni tuşları bekletilir ve sonra sırayla geri gönderilir;
@@ -100,8 +101,26 @@ final class ReadyReplies: ObservableObject {
         }
         guard issues.allSatisfy({ $0 == nil }), !added.isEmpty else { return issues }
         library.replies.insert(contentsOf: added, at: 0)
+        _ = library.syncWithPayda(snippets)
         changed()
         return issues
+    }
+
+    /// Payda metinleri değişince aktarılmış yanıtlar da güncellenir. Metni değişecekse dosyanın önceki hâli yanına saklanır.
+    @discardableResult
+    func syncPayda(_ fresh: [PaydaSnippet]) -> Int {
+        snippets = fresh
+        guard loadError == nil else { return 0 }
+        var next = library
+        let updated = next.syncWithPayda(fresh)
+        guard next != library else { return 0 }
+        if !updated.isEmpty, let previous = try? Data(contentsOf: url) {
+            try? previous.write(to: url.appendingPathExtension("onceki"), options: [.atomic])
+        }
+        library = next
+        changed()
+        if !updated.isEmpty { Self.log("Payda'da değişen \(updated.count) yanıt güncellendi") }
+        return updated.count
     }
 
     func update(_ reply: ReadyReply) {

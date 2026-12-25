@@ -38,7 +38,13 @@ final class PaydaBridge: ObservableObject {
     var customerCursor: String?
     var lastReminderFetch = Date.distantPast
     var lastSnippetFetch = Date.distantPast
+    var lastConfigFetch = Date.distantPast
+    var lastOnDemand = Date.distantPast
     var syncing = false
+    var syncAgain = false
+    var syncAgainFull = false
+    /// Payda'daki ortak hazır metinler değişti (ya da ilk kez geldi).
+    var onSnippetsChanged: (([PaydaSnippet]) -> Void)?
     var syncTimer: Timer?
     var suggestionWork: DispatchWorkItem?
     let notifier = PaydaNotifier()
@@ -102,7 +108,7 @@ final class PaydaBridge: ObservableObject {
         } else { try? data.write(to: logURL) }
     }
 
-    static func mask(_ phone: String?) -> String { phone.map { "…" + $0.suffix(2) } ?? "yok" }
+    static func mask(_ phone: String?) -> String { phone.map { PaydaPhone.mask($0, digits: 2) } ?? "yok" }
 
     // MARK: - Oturum ve proje
 
@@ -173,6 +179,7 @@ final class PaydaBridge: ObservableObject {
             let loaded = try await client.project(pid)
             config = loaded.config
             riskThreshold = loaded.riskThreshold
+            lastConfigFetch = Date()
             Self.log("proje yüklendi: \(loaded.config.accounts.count) hesap, \(loaded.config.banks.count) banka, \(loaded.config.saleCategories.count) kategori")
             // Sohbet, proje bilgisinden önce tanınmış olabilir: kartı ve müşteri bilgisini şimdi tazele.
             loadCustomer(force: true)
@@ -190,10 +197,16 @@ final class PaydaBridge: ObservableObject {
     func refreshConfig() async {
         guard signedInEmail != nil, let pid = settings.projectID else { return }
         do {
+            let revision = projectRevision
             let loaded = try await client.project(pid)
+            guard revision == projectRevision else { return }
+            lastConfigFetch = Date()
+            // Boş yanıt (belge okunamadı/yok) eldeki çalışan ayarı silmesin.
+            if loaded.config.accounts.isEmpty, loaded.config.banks.isEmpty, config?.accounts.isEmpty == false { return }
             if loaded.config != config || loaded.riskThreshold != riskThreshold {
                 config = loaded.config
                 riskThreshold = loaded.riskThreshold
+                updateSuggestions()
                 Self.log("config yenilendi: \(loaded.config.accounts.count) hesap, \(loaded.config.banks.count) banka")
             }
         } catch {
@@ -259,7 +272,7 @@ final class PaydaBridge: ObservableObject {
                 self.pendingChatRead = false
                 guard self.timer != nil else { return }
                 if self.chatRevision == revision, self.frontChatApp?.processIdentifier == pid {
-                    self.applyChatRead(result)
+                    self.applyChatRead(result, profileNames: note.names)
                     self.reportRead(result, note: note, app: app)
                 }
                 if pending { self.pollChat() }
@@ -275,10 +288,25 @@ final class PaydaBridge: ObservableObject {
         Raporlayici.shared.paydaOkuma(event, iz: note.trace)
     }
 
-    private func applyChatRead(_ result: ChatIdentity?) {
+    func applyChatRead(_ result: ChatIdentity?, profileNames: Set<String> = []) {
         var identity = result
-        if let read = identity, read.phone == nil, let key = read.nameKey, let known = settings.knownNumbers[key] {
-            identity = read.with(phone: known)
+        if let read = identity {
+            if let username = read.phone, PaydaPhone.isUsername(username) {
+                // Profil açıkken okunan kullanıcı adı kişiye bağlanır: profil kapalıyken de bilinir.
+                if let key = read.nameKey {
+                    learn(key, phone: username, unique: read.peerID != nil, typed: false)
+                } else if let previous = currentChat, previous.isTelegram, previous.peerID == nil, previous.bundleID == read.bundleID,
+                          let name = previous.chatName, profileNames.contains(name) {
+                    // Profil sohbetin yerine açıldıysa başlık görünmez; az önceki sohbetin adı profilde yazıyorsa aynı kişidir.
+                    identity = ChatIdentity(bundleID: read.bundleID, appName: read.appName, windowTitle: read.windowTitle,
+                                            phone: username, chatName: name, isTelegram: true)
+                    if let key = identity?.nameKey { learn(key, phone: username, unique: false, typed: false) }
+                }
+            }
+            if let current = identity {
+                let found = ChatMemory.resolve(known: current.nameKey.flatMap { settings.knownNumbers[$0] }, read: current.phone)
+                if let value = found.value, found.fromMemory { identity = current.with(phone: value, fromMemory: true) }
+            }
         }
         guard let identity, identity != currentChat else { return }
         currentChat = identity
@@ -471,10 +499,16 @@ final class PaydaBridge: ObservableObject {
 
     /// Kayıtlı kişide numara formda yazıldıysa ada bağla; bir dahaki sefere kart kendiliğinden açılır.
     private func remember(phone: String) {
-        guard let chat = currentChat, chat.phone == nil, let key = chat.nameKey, !PaydaPhone.canonical(phone).isEmpty else { return }
-        settings.knownNumbers[key] = phone
-        currentChat = chat.with(phone: phone)
+        guard let chat = currentChat, chat.phone == nil || chat.fromMemory, let key = chat.nameKey,
+              !PaydaPhone.canonical(phone).isEmpty else { return }
+        learn(key, phone: phone, unique: !chat.isTelegram || chat.peerID != nil, typed: true)
+        currentChat = chat.with(phone: phone, fromMemory: settings.knownNumbers[key]?.isEmpty == false)
         onChatChanged?()
+    }
+
+    private func learn(_ key: String, phone: String, unique: Bool, typed: Bool) {
+        let next = ChatMemory.learn(known: settings.knownNumbers[key], value: phone, unique: unique, typed: typed)
+        if settings.knownNumbers[key] != next { settings.knownNumbers[key] = next }
     }
 
     /// Kuru tazeler (30 dakikadan eskiyse). Payda web istemcisiyle aynı kaynaklar.
@@ -556,7 +590,7 @@ final class PaydaBridge: ObservableObject {
 
     /// Payda web'deki aynı düğmelerle aynı kayıt: talep kodu, "ne istiyor" metni, banka Görmedi, liste Göstermedim, Almadı.
     private func quickTouch(code: String, fallback: String) async -> Bool {
-        guard let phone = currentChat?.phone else { message = "Bu sohbette numara okunamadı."; return false }
+        guard let phone = currentChat?.phone else { message = "Bu sohbette numara ya da kullanıcı adı okunamadı."; return false }
         guard let account = account(for: currentChat) else { message = "Hesap eşlenmedi — formdan hesabı seç."; return false }
         let ok = await submitTouch(phone: PaydaPhone.normalize(phone), account: account, wantCode: code,
                                    want: PaydaCategories.quickWant(code: code), outcome: "refused", bank: "yok",
@@ -584,7 +618,7 @@ final class PaydaBridge: ObservableObject {
                 : "Engel kaldırıldı."
             // Eski Payda sürümü `fraud` alanını tanımaz, yalnız engeller: bunu sessiz geçme.
             if block, fraud, let card = try? await client.customer(pid, phone: phone), !card.fraud {
-                message = "Bu numara zaten engelliydi; Payda’nın şu anki sürümü engelin üstüne “Dolandırıcı” yazamıyor. Yönetici engeli kaldırıp yeniden işaretlesin ya da Payda güncellensin."
+                message = "Bu müşteri zaten engelliydi; Payda’nın şu anki sürümü engelin üstüne “Dolandırıcı” yazamıyor. Yönetici engeli kaldırıp yeniden işaretlesin ya da Payda güncellensin."
                 loadCustomer(force: true)
                 return false
             }

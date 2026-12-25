@@ -84,6 +84,19 @@ public class PhoneTests
     [InlineData(null)]
     public void OtherPagesAreNotTelegram(string? url) => Assert.Null(TelegramWeb.FromUrl(url));
 
+    [Fact] public void ChatMemoryRules()
+    {
+        Assert.Equal(("@anna", true), ChatMemory.Resolve("@anna", null));
+        Assert.Equal((null, false), ChatMemory.Resolve("", null));
+        Assert.Equal(("+41791234567", true), ChatMemory.Resolve("+41791234567", "@anna"));
+        Assert.Equal(("@yeni", false), ChatMemory.Resolve("@eski", "@yeni"));
+        Assert.Equal("", ChatMemory.Learn("@anna_one", "@anna_two", unique: false, typed: true));
+        Assert.Equal("", ChatMemory.Learn("", "@anna", unique: false, typed: true));
+        Assert.Equal("@anna", ChatMemory.Learn(null, "@anna", unique: false, typed: true));
+        Assert.Equal("@dogru", ChatMemory.Learn("@yanlis", "@dogru", unique: true, typed: true));
+        Assert.Equal("+41791234567", ChatMemory.Learn("+41791234567", "@anna", unique: true, typed: false));
+    }
+
     [Fact] public void ProfileRowNeedsItsLabel()
     {
         Assert.Equal("@AliVeli", TelegramWeb.FromProfileRow("@AliVeli Username"));

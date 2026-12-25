@@ -5,6 +5,8 @@ import GozcuCore
 /// "bugün doldurulmadı" sayacı ve seslendirme. Hiçbiri kendiliğinden Payda'ya YAZMAZ; yazmalar düğmeyle olur.
 extension PaydaBridge {
     static let syncInterval: TimeInterval = 20
+    /// Payda'daki metin, banka, hesap ve liste değişiklikleri en geç yaklaşık bu kadar sürede ekrana gelir.
+    static let paydaRefresh: TimeInterval = 60
 
     func startSync() {
         notifier.onReminderDone = { [weak self] id in
@@ -23,6 +25,7 @@ extension PaydaBridge {
         customerCursor = nil
         lastReminderFetch = .distantPast
         lastSnippetFetch = .distantPast
+        lastConfigFetch = .distantPast
         voiceAliases = nil
         voiceStatus = ""
         resetCustomerReads()
@@ -30,17 +33,37 @@ extension PaydaBridge {
 
     /// Tek eşitleme turu. `full`: proje yeni yüklendi; metin ve hatırlatmaları beklemeden çek.
     func syncNow(full: Bool = false) {
-        guard isReady, let pid = settings.projectID, !syncing else { return }
+        guard isReady, let pid = settings.projectID else { return }
+        // Süren tur varken gelen istek kaybolmaz: tur bitince bir kez daha döner.
+        if syncing { syncAgain = true; syncAgainFull = syncAgainFull || full; return }
         syncing = true
         Task {
-            defer { syncing = false }
-            if full || Date().timeIntervalSince(lastSnippetFetch) > 300 { await refreshSnippets(pid) }
+            defer {
+                syncing = false
+                if syncAgain {
+                    let again = syncAgainFull
+                    syncAgain = false
+                    syncAgainFull = false
+                    syncNow(full: again)
+                }
+            }
+            if Date().timeIntervalSince(lastConfigFetch) > Self.paydaRefresh { await refreshConfig() }
+            if full || Date().timeIntervalSince(lastSnippetFetch) > Self.paydaRefresh { await refreshSnippets(pid) }
             if full || Date().timeIntervalSince(lastReminderFetch) > 60 { await refreshReminders(pid) }
             // Canlı yenileme yalnız sohbet uygulaması öndeyken (kart/liste görünürken); imleç kaldığı yerden devam eder.
             if settings.liveRefreshOn, currentChat != nil || customerCursor == nil { await refreshChangedCustomers(pid) }
             notifyDueReminders()
             updateUnfilled()
         }
+    }
+
+    /// Kullanıcı formu ya da metin aktarmayı açtı: bekleme süresi dolmasa da Payda'ya hemen sorulur (en çok 5 sn'de bir).
+    func refreshFromPayda() {
+        guard isReady, persists, Date().timeIntervalSince(lastOnDemand) > 5 else { return }
+        lastOnDemand = Date()
+        lastConfigFetch = .distantPast
+        lastSnippetFetch = .distantPast
+        syncNow()
     }
 
     // MARK: - Canlı yenileme (7)
@@ -70,10 +93,13 @@ extension PaydaBridge {
     func refreshSnippets(_ pid: String) async {
         do {
             let loaded = try await client.snippets(pid)
-            snippetsAllowed = loaded != nil
-            snippets = loaded ?? []
+            guard pid == settings.projectID else { return }
             lastSnippetFetch = Date()
+            snippetsAllowed = loaded != nil
+            guard (loaded ?? []) != snippets else { return }
+            snippets = loaded ?? []
             updateSuggestions()
+            onSnippetsChanged?(snippets)
         } catch {
             Self.log("hazır metinler okunamadı: \(error.localizedDescription)")
         }
@@ -121,7 +147,7 @@ extension PaydaBridge {
         guard !due.isEmpty else { return }
         for reminder in due {
             let detail = [reminder.account.isEmpty ? nil : reminder.account,
-                          reminder.phone.isEmpty ? nil : "…" + reminder.phone.suffix(4)].compactMap { $0 }.joined(separator: " · ")
+                          reminder.phone.isEmpty ? nil : PaydaPhone.mask(reminder.phone)].compactMap { $0 }.joined(separator: " · ")
             notifier.post(id: "payda-hatirlatma-\(reminder.id)", title: "Payda hatırlatması",
                           body: reminder.note + (detail.isEmpty ? "" : "\n\(detail)"), reminderID: reminder.id)
             notifiedReminders.insert(reminder.id)
@@ -190,7 +216,7 @@ extension PaydaBridge {
         guard !open.isEmpty else { return }
         notifier.post(id: "payda-gun-sonu-\(unfilled.day)",
                       title: "Bugün \(open.count) sohbet Payda’ya girilmedi",
-                      body: open.map { "…" + $0.suffix(4) }.joined(separator: ", "))
+                      body: open.map { PaydaPhone.mask($0) }.joined(separator: ", "))
     }
 
     // MARK: - Seslendirme (8) — Payda `sesDurum` / `sesUret` (ElevenLabs; anahtar Payda sunucusunda)

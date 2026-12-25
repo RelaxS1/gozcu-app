@@ -102,7 +102,7 @@ struct CustomerCardView: View {
         HStack(alignment: .top, spacing: 8) {
             ToolIcon(symbol: "person.crop.rectangle.stack.fill", tint: .purple, size: 22)
             VStack(alignment: .leading, spacing: 1) {
-                Text(bridge.currentChat?.phone ?? bridge.currentChat?.chatName ?? "Numara okunamadı").font(.callout.weight(.semibold).monospacedDigit())
+                Text(bridge.currentChat?.phone ?? bridge.currentChat?.chatName ?? bridge.currentChat?.unreadTitle ?? "Numara okunamadı").font(.callout.weight(.semibold).monospacedDigit())
                     .foregroundStyle(isFraud ? Color.red : Color.primary)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Text([bridge.currentChat?.appName, bridge.account(for: bridge.currentChat).map { "Hesap: \($0)" } ?? "Hesap eşlenmedi"]
@@ -116,7 +116,7 @@ struct CustomerCardView: View {
                 if bridge.currentChat?.phone != nil, !isFraud, !confirmFraud {
                     Button { confirmFraud = true } label: { Label("Dolandırıcı", systemImage: "exclamationmark.shield") }
                         .buttonStyle(CardButtonStyle(color: .red, filled: false, compact: true)).fixedSize()
-                        .help("Dolandırıcı olarak işaretle: numara tüm hesaplarda engellenir, kart kırmızı yanar")
+                        .help("Dolandırıcı olarak işaretle: müşteri tüm hesaplarda engellenir, kart kırmızı yanar")
                 }
                 if !bridge.unfilledPhones.isEmpty {
                     Label("\(bridge.unfilledPhones.count)", systemImage: "pencil.line")
@@ -134,7 +134,7 @@ struct CustomerCardView: View {
     @ViewBuilder private var fraudConfirm: some View {
         if confirmFraud, bridge.currentChat?.phone != nil, !isFraud {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Dolandırıcı olarak işaretlensin mi? Numara TÜM hesaplarda engellenir; kaldırmayı yalnız yönetici/ortak yapabilir.")
+                Text("Dolandırıcı olarak işaretlensin mi? Müşteri TÜM hesaplarda engellenir; kaldırmayı yalnız yönetici/ortak yapabilir.")
                     .font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
                     Button {
@@ -158,7 +158,9 @@ struct CustomerCardView: View {
 
     @ViewBuilder private var content: some View {
         if bridge.currentChat?.phone == nil {
-            Text(bridge.currentChat?.chatName != nil
+            Text(bridge.currentChat?.isTelegram == true
+                 ? "Telegram numarayı göstermiyor. Kişinin profilini aç, Gözcü kullanıcı adını okur; ya da Kaydet formuna bir kez yaz (@ad)."
+                 : bridge.currentChat?.chatName != nil
                  ? "Rehberde kayıtlı kişi; WhatsApp numarasını göstermiyor. Formda numarayı bir kez yaz, Gözcü bu kişiyle hatırlar."
                  : "Bu sohbette numara okunamadı. Formda numarayı elle yazabilirsin.")
                 .font(.caption).foregroundStyle(.secondary)

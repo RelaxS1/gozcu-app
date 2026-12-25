@@ -89,6 +89,34 @@ public struct ReadyReplyLibrary: Codable, Equatable, Sendable {
         return added
     }
 
+    // MARK: - Payda eşitlemesi
+
+    /// Payda'dan aktarılmış yanıtları Payda'daki güncel metne çeker (banka/IBAN ya da fiyat değişince kısayol eskisini yapıştırmasın).
+    /// Kullanıcının burada kendi değiştirdiği yanıta dokunulmaz; Payda'da silinen metnin yanıtı kalır. Bağı olmayan yanıt yalnız
+    /// metni Payda'dakiyle aynıysa bağlanır (eski SnipKey yanıtları başlık benzerliğiyle ezilmesin). Dönüş: metni değişen yanıtlar.
+    public mutating func syncWithPayda(_ snippets: [PaydaSnippet]) -> [ReadyReply] {
+        func trim(_ text: String?) -> String { (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        var updated: [ReadyReply] = []
+        for index in replies.indices {
+            var reply = replies[index]
+            let named = snippets.filter { $0.category == reply.paydaCategory && $0.displayTitle == reply.paydaTitle }
+            let known = trim(reply.paydaBody ?? reply.content)
+            // Başlık/kategori değiştiyse ya da aynı başlıktan iki tane varsa: metni aynı olan.
+            guard let target = named.count == 1 ? named[0] : snippets.first(where: { trim($0.body) == known }) else { continue }
+            let untouched = trim(reply.content) == known
+            if let old = reply.paydaTitle, reply.label == old { reply.label = target.displayTitle }
+            reply.paydaCategory = target.category
+            reply.paydaTitle = target.displayTitle
+            reply.paydaBody = target.body
+            if untouched, trim(reply.content) != trim(target.body) {
+                reply.content = target.body
+                updated.append(reply)
+            }
+            replies[index] = reply
+        }
+        return updated
+    }
+
     // MARK: - Doğrulama
 
     public func issue(for reply: ReadyReply) -> ReadyReplyIssue? {

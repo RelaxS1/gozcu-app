@@ -10,6 +10,10 @@ public struct ReadyReply: Codable, Equatable, Identifiable, Sendable {
     public var useCount: Int
     public var createdAt: Date
     public var modifiedAt: Date
+    /// Payda'dan aktarıldıysa kaynağı: kategori, başlık ve en son eşitlenen metin. Elle eklenen yanıtta boş.
+    public var paydaCategory: String?
+    public var paydaTitle: String?
+    public var paydaBody: String?
 
     public init(id: UUID = UUID(), label: String, abbreviation: String, content: String,
                 enabled: Bool = true, useCount: Int = 0, createdAt: Date = Date(), modifiedAt: Date = Date()) {

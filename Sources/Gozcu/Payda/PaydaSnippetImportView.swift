@@ -49,7 +49,7 @@ struct PaydaSnippetImportView: View {
             }
             if !result.isEmpty { Text(result).font(.caption).foregroundStyle(.secondary) }
         }
-        .onAppear(perform: suggestAll)
+        .onAppear { suggestAll(); bridge.refreshFromPayda() }
         .onChange(of: bridge.snippets) { suggestAll() }
     }
 

@@ -3,10 +3,23 @@ import Foundation
 /// Payda'nın müşteri anahtarı: `functions/lib/core.js` → `normPhone(v) = str(v, 30).replace(/[^\d+]/g, "").slice(0, 20)`.
 /// Müşteri kartı `projects/{pid}/customers/{normPhone(numara)}` belgesidir.
 public enum PaydaPhone {
+    /// Sohbet başlığından ya da kayıttan gelen değer: "@AliVeli" (Telegram) ya da numara. Geçersiz kullanıcı adı "" döner.
     public static func normalize(_ raw: String) -> String {
+        if let name = TelegramName.parse(raw) { return name }
         let limited = String(raw.prefix(30))
         let kept = limited.unicodeScalars.filter { ("0"..."9").contains($0) || $0 == "+" }
         return String(String.UnicodeScalarView(kept).prefix(20))
+    }
+
+    /// Formda ELLE yazılan müşteri: numara, "@ad", "t.me/ad" ya da yalnız "ad". Ne numara ne geçerli ad ise "".
+    public static func normalizeTyped(_ raw: String) -> String { TelegramName.parse(raw, bare: true) ?? normalize(raw) }
+
+    /// Bu müşteri Telegram kullanıcı adıyla mı kayıtlı?
+    public static func isUsername(_ value: String?) -> Bool { value.flatMap { TelegramName.parse($0) }?.isEmpty == false }
+
+    /// Ekranda kısa, günlükte kişisel veri taşımayan yazım: "…33" ya da "@…li".
+    public static func mask(_ phone: String, digits: Int = 4) -> String {
+        isUsername(phone) ? "@…" + phone.suffix(2) : "…" + phone.suffix(digits)
     }
 
     /// Ekranda görünen metin bir telefon numarası mı (sohbet başlığı için)? Normalize edilmiş hâlini döndürür.
@@ -24,6 +37,8 @@ public enum PaydaPhone {
     /// yalnız rakamlar; "90" ile başlayan 12 hane ve "0" ile başlayan 11 hane → son 10 hane.
     /// (Emülatörde doğrulandı: `+41791234567` kartı `41791234567` belgesidir.)
     public static func canonical(_ raw: String) -> String {
+        // Kullanıcı adı: "@aliveli" — Telegram büyük/küçük harf ayırmaz, "@" anahtarda kalır (numarayla çakışmaz).
+        if let name = TelegramName.parse(raw) { return name.lowercased() }
         let digits = String(String(raw.prefix(30)).filter(\.isNumber).prefix(20))
         if digits.count == 12, digits.hasPrefix("90") { return String(digits.suffix(10)) }
         if digits.count == 11, digits.hasPrefix("0") { return String(digits.suffix(10)) }
@@ -35,6 +50,7 @@ public enum PaydaPhone {
         let canonical = canonical(raw)
         guard !canonical.isEmpty else { return [] }
         var result = [canonical]
+        if canonical.hasPrefix("@") { return result }
         if canonical.hasPrefix("00") { result.append(String(canonical.dropFirst(2))) } else if canonical.count > 10 { result.append("00" + canonical) }
         return result
     }

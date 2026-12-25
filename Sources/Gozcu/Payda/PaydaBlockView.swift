@@ -28,15 +28,15 @@ struct PaydaBlockView: View {
                          tint: mode == .unblock ? .blue : .red, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.title3.weight(.semibold))
-                    Text(phone ?? "Numara okunamadı").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(phone ?? bridge.currentChat?.unreadTitle ?? "Numara okunamadı").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
             switch mode {
             case .fraud:
-                Text("Bu numara Payda’da DOLANDIRICI olarak işaretlenir ve TÜM hesaplarda engellenir. Ekipten kim bu numarayla yazışırsa kartında kırmızı “DOLANDIRICI” görür.")
+                Text("Bu müşteri Payda’da DOLANDIRICI olarak işaretlenir ve TÜM hesaplarda engellenir. Ekipten kim bu müşteriyle yazışırsa kartında kırmızı “DOLANDIRICI” görür.")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             case .block:
-                Text("Bu numara TÜM hesaplarda engellenir; başka hesaptan yazarsa da kartta ENGELLİ görünür.")
+                Text("Bu müşteri TÜM hesaplarda engellenir; başka hesaptan yazarsa da kartta ENGELLİ görünür.")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             case .unblock:
                 Text("Engel (ve varsa Dolandırıcı işareti) kaldırılır. Payda bunu yalnız yönetici ve ortağa izin verir.")

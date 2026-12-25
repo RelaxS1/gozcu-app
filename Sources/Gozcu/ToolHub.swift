@@ -57,6 +57,7 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
         repeater.start(hostAccessibility: false)
         replies.onExpanded = { [weak self] title, content in self?.payda.recordReply(title: title, content: content) }
         _ = paydaPanels
+        payda.onSnippetsChanged = { [weak self] snippets in self?.replies.syncPayda(snippets) }
         payda.start()
         paydaList.start()
         permissions.onAccessibilityRefresh = { [weak self] granted in

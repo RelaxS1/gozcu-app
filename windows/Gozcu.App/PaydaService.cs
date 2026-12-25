@@ -310,13 +310,16 @@ public sealed class PaydaService
 
     public void OnChat(ChatIdentity? chat)
     {
-        if (chat is { Phone: { } read, PeerId: not null, NameKey: { } peerKey } && Settings.NameToPhone.GetValueOrDefault(peerKey) != read)
+        if (chat is { PeerId: not null, NameKey: { } peerKey, Phone: { } read })
         {
             // Telegram Web profili açıkken okunan kullanıcı adı kişi kimliğine bağlanır: profil kapalıyken de bilinir.
-            Settings.NameToPhone[peerKey] = read;
-            Save();
+            var known = Settings.NameToPhone.GetValueOrDefault(peerKey);
+            var next = ChatMemory.Learn(known, read, unique: true, typed: false);
+            if (next != known) { Settings.NameToPhone[peerKey] = next; Save(); }
+            var (value, fromMemory) = ChatMemory.Resolve(next, read);
+            chat = chat with { Phone = value, FromMemory = fromMemory };
         }
-        if (chat is not null && chat.Phone is null && RememberedPhone(Settings.NameToPhone, chat) is { } remembered)
+        else if (chat is not null && chat.Phone is null && RememberedPhone(Settings.NameToPhone, chat) is { } remembered)
             chat = chat with { Phone = remembered, FromMemory = true };
         if (chat?.SameChat(CurrentChat) == true || (chat is null && CurrentChat is null)) return;
         var phoneChanged = chat?.Phone != CurrentChat?.Phone;
@@ -709,23 +712,12 @@ public sealed class PaydaService
 
     void Remember(string phone)
     {
-        if (phone.Length == 0) return;
-        // Telegram'da aynı görünen adlı iki kişi olabilir ("Anna"). Addan hatırlanan yanlış çıktıysa ad artık kimseye bağlanmaz ("").
-        if (CurrentChat is { FromMemory: true, IsTelegram: true, PeerId: null, NameKey: { } shared, Phone: { } guessed }
-            && PaydaPhone.Canonical(guessed) != PaydaPhone.Canonical(phone))
-        {
-            Settings.NameToPhone[shared] = "";
-            Save();
-            CurrentChat = CurrentChat with { Phone = phone, FromMemory = false };
-            return;
-        }
-        if (CurrentChat is { Phone: null, NameKey: { } nameKey } && (CurrentChat.PeerId is not null || CurrentChat.ChatName is { } chatName && !ChatHeader.NotAName(chatName)))
-        {
-            if (Settings.NameToPhone.TryGetValue(nameKey, out var marked) && marked.Length == 0) { CurrentChat = CurrentChat with { Phone = phone }; return; }
-            Settings.NameToPhone[nameKey] = phone;
-            Save();
-            CurrentChat = CurrentChat with { Phone = phone };
-        }
+        if (phone.Length == 0 || CurrentChat is not { NameKey: { } key } chat || !(chat.Phone is null || chat.FromMemory)) return;
+        // Yalnız görünen ada bağlanacaksa ad gerçekten ad olmalı (gün/düğme yazısı değil).
+        if (chat.PeerId is null && (chat.ChatName is not { } name || ChatHeader.NotAName(name))) return;
+        var next = ChatMemory.Learn(Settings.NameToPhone.GetValueOrDefault(key), phone, unique: !chat.IsTelegram || chat.PeerId is not null, typed: true);
+        if (Settings.NameToPhone.GetValueOrDefault(key) != next) { Settings.NameToPhone[key] = next; Save(); }
+        CurrentChat = chat with { Phone = phone, FromMemory = next.Length > 0 };
     }
 
     void Invalidate(string phone)

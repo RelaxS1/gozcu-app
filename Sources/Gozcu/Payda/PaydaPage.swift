@@ -21,7 +21,7 @@ struct PaydaPage: View {
                 if bridge.signedInEmail != nil { projectCard }
                 if bridge.config != nil { mappingCard; liveCard; snippetsCard; remindersCard; voiceCard }
                 if !bridge.message.isEmpty { Text(bridge.message).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
-                Text("Gözcü yalnız sohbet başlığındaki numarayı ve SENİN yazdıklarını (banka adı, fiyat, kullandığın hazır yanıt) okur; müşterinin mesajlarını okumaz. İpuçları yalnız bellekte durur, kayıttan sonra ya da 6 saat sonra silinir. Payda’ya yazma yalnız formdaki Kaydet ile, Payda’nın kendi yetki ve kurallarından geçerek olur.")
+                Text("Gözcü yalnız sohbet başlığındaki numarayı (Telegram’da kullanıcı adını) ve SENİN yazdıklarını (banka adı, fiyat, kullandığın hazır yanıt) okur; müşterinin mesajlarını okumaz. İpuçları yalnız bellekte durur, kayıttan sonra ya da 6 saat sonra silinir. Payda’ya yazma yalnız formdaki Kaydet ile, Payda’nın kendi yetki ve kurallarından geçerek olur.")
                     .font(.caption).foregroundStyle(.tertiary)
             }
             .padding(Theme.pagePadding)
@@ -180,7 +180,7 @@ struct PaydaPage: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Şu an").font(.headline)
             if let chat = bridge.currentChat {
-                Text("\(chat.appName)\(chat.accountKey.isEmpty ? "" : " · \(chat.accountKey)") · \(chat.phone ?? chat.chatName ?? "numara okunamadı") · hesap: \(bridge.account(for: chat) ?? "eşlenmedi")")
+                Text("\(chat.appName)\(chat.accountKey.isEmpty ? "" : " · \(chat.accountKey)") · \(chat.phone ?? chat.chatName ?? chat.unreadTitle) · hesap: \(bridge.account(for: chat) ?? "eşlenmedi")")
                     .font(.callout)
                 HStack {
                     Text("Bu sohbet penceresini eşle:").font(.caption).foregroundStyle(.secondary)
@@ -238,7 +238,7 @@ struct PaydaPage: View {
             }
             Text(bridge.unfilledPhones.isEmpty
                  ? "Bugün yazıştığın sohbetlerin hepsi Payda’da."
-                 : "Bugün Payda’ya girilmemiş: \(bridge.unfilledPhones.map { "…" + $0.suffix(4) }.joined(separator: ", "))")
+                 : "Bugün Payda’ya girilmemiş: \(bridge.unfilledPhones.map { PaydaPhone.mask($0) }.joined(separator: ", "))")
                 .font(.caption).foregroundStyle(bridge.unfilledPhones.isEmpty ? Color.secondary : Color.purple)
             Text("Sayaç yalnız bu Mac’te, yalnız senin yazıştığın sohbetleri sayar; ortaklara ya da ekibe bir şey gitmez. Günde en çok bir bildirim.")
                 .font(.caption2).foregroundStyle(.tertiary)
@@ -253,7 +253,7 @@ struct PaydaPage: View {
                             .foregroundStyle(reminder.dueDate <= Date() ? .red : .orange)
                         Text(reminder.note).font(.callout)
                         Text([reminder.account.isEmpty ? nil : reminder.account,
-                              reminder.phone.isEmpty ? nil : "…" + reminder.phone.suffix(4)].compactMap { $0 }.joined(separator: " · "))
+                              reminder.phone.isEmpty ? nil : PaydaPhone.mask(reminder.phone)].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Text(reminder.dueDate.formatted(date: .abbreviated, time: .shortened)).font(.caption.monospacedDigit())

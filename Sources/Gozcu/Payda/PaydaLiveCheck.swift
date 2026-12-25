@@ -86,6 +86,24 @@ enum PaydaLiveCheck {
             check(touched?.touches.first?.account == "Lara" && touched?.touches.first?.want == "Video · 50 CHF", "görüşme kartta: Lara · “Video · 50 CHF”")
             do { _ = try await client.call("logTouch", data: ["pid": pid, "phone": touchPhone, "acc": "Lara", "want": "", "fiyatListesi": "Göstermedim"]); check(false, "isteksiz görüşme reddedilmeli") }
             catch { check(error.localizedDescription.contains("ne istediğini"), "OLUMSUZ: istek boş → “\(error.localizedDescription)”") }
+
+            print("• Telegram müşterisi (numarasız, kullanıcı adıyla)")
+            let telegram = PaydaPhone.normalizeTyped("https://t.me/GozcuSinama_1")
+            check(try await client.customer(pid, phone: telegram) == nil, "kartı olmayan kullanıcı adı → yeni müşteri")
+            _ = try await client.call("logTouch", data: ["pid": pid, "phone": telegram, "acc": "Lara", "want": "Video", "outcome": "refused",
+                                                         "bankSeen": false, "bank": "", "fiyatListesi": "Göstermedim"])
+            var telegramSale = sale
+            telegramSale["customerPhone"] = telegram
+            _ = try await client.call("addTxn", data: ["pid": pid, "type": "sale", "clientTxnId": UUID().uuidString, "data": telegramSale])
+            let telegramCard = try await client.customer(pid, phone: "@gozcusinama_1")
+            check(telegramCard?.count == 1 && telegramCard?.touches.count == 1, "görüşme ve satış aynı @kullanıcı kartında (büyük/küçük harf fark etmez)")
+            _ = try await client.call("blockCustomer", data: ["pid": pid, "phone": telegram, "op": "block", "fraud": true, "note": PaydaFraud.note("sınama")])
+            check(try await client.customer(pid, phone: telegram)?.fraud == true, "kullanıcı adı Dolandırıcı olarak işaretlendi")
+            do {
+                _ = try await client.call("logTouch", data: ["pid": pid, "phone": "@a!", "acc": "Lara", "want": "Video", "outcome": "refused",
+                                                             "bankSeen": false, "bank": "", "fiyatListesi": "Göstermedim"])
+                check(false, "geçersiz kullanıcı adı reddedilmeli")
+            } catch { check(true, "OLUMSUZ: geçersiz kullanıcı adı → “\(error.localizedDescription)”") }
             await integrations(client: client, pid: pid, check: check)
         } catch {
             check(false, "beklenmeyen hata: \(error.localizedDescription)")
@@ -109,6 +127,40 @@ enum PaydaLiveCheck {
         await bridge.refreshSnippets(pid)
         check(bridge.snippetsAllowed && bridge.snippets.map(\.title).sorted() == ["Akbank IBAN", "Fiyat listesi 2026", "Ziraat IBAN"],
               "Payda metinleri okundu: \(bridge.snippets.map(\.title).sorted().joined(separator: ", "))")
+        print("• Payda'da yapılan değişiklik yeniden başlatmadan gelir")
+        var changes = 0
+        bridge.onSnippetsChanged = { _ in changes += 1 }
+        bridge.snippets = [PaydaSnippet(category: "Banka Bilgileri", title: "Ziraat IBAN", body: "eski")]
+        bridge.loadPreview(config: PaydaProjectConfig(id: config.id, name: config.name, accounts: ["Lara"], banks: ["Eski banka"], saleCategories: [],
+                                                      tones: [], priceListTitles: []),
+                           chat: ChatIdentity(bundleID: "x", appName: "x", windowTitle: "", phone: nil, chatName: nil), typed: "", reply: ("", ""))
+        bridge.lastConfigFetch = .distantPast
+        bridge.lastSnippetFetch = .distantPast
+        bridge.syncNow()
+        for _ in 0..<50 where bridge.config != config || changes == 0 { try? await Task.sleep(for: .milliseconds(100)) }
+        check(bridge.config == config && bridge.snippets.count == 3 && changes == 1, "eski hesap/banka/metin yerine Payda'daki güncel hâli geldi")
+
+        print("• Telegram kişi hafızası")
+        let web = ChatIdentity(bundleID: "org.ferdium.ferdium-app", appName: "Ferdium", windowTitle: "Ferdium - Telegram - x", phone: "@AliVeli",
+                               chatName: nil, peerID: "42", isTelegram: true)
+        bridge.applyChatRead(web)
+        func unread(_ peer: String?, name: String?) -> ChatIdentity {
+            ChatIdentity(bundleID: peer == nil ? TelegramReader.bundleID : web.bundleID, appName: "x", windowTitle: web.windowTitle, phone: nil,
+                         chatName: name, peerID: peer, isTelegram: true)
+        }
+        bridge.applyChatRead(unread("42", name: nil))
+        check(bridge.currentChat?.phone == "@AliVeli" && bridge.currentChat?.fromMemory == true, "profil kapanınca kullanıcı adı kişi kimliğinden hatırlandı")
+        bridge.applyChatRead(unread("43", name: nil))
+        check(bridge.currentChat?.phone == nil, "OLUMSUZ: başka kişiye yapışmadı")
+        bridge.applyChatRead(unread(nil, name: "Anna"))
+        bridge.applyChatRead(ChatIdentity(bundleID: TelegramReader.bundleID, appName: "x", windowTitle: "", phone: "@anna_one", chatName: nil, isTelegram: true),
+                             profileNames: ["Anna", "çevrimiçi"])
+        bridge.applyChatRead(unread(nil, name: "Anna"))
+        check(bridge.currentChat?.phone == "@anna_one", "Telegram uygulamasında profilden okunan ad sohbete bağlandı")
+        bridge.applyChatRead(ChatIdentity(bundleID: TelegramReader.bundleID, appName: "x", windowTitle: "", phone: "@anna_two", chatName: "Anna", isTelegram: true))
+        bridge.applyChatRead(unread(nil, name: "Anna"))
+        check(bridge.currentChat?.phone == nil, "aynı görünen adlı ikinci kişi çıkınca ad kimseye bağlanmadı")
+
         let chatPhone = "+41790000003"
         let chat = ChatIdentity(bundleID: "org.ferdium.ferdium-app", appName: "Ferdium", windowTitle: "Ferdium - Mia - WhatsApp",
                                 phone: chatPhone, chatName: nil)
@@ -237,7 +289,7 @@ enum PaydaLiveCheck {
         let meetCard = try? await client.customer(pid, phone: camPhone)
         let meetTouch = meetCard?.touches.max { $0.atMs < $1.atMs }
         check(meetOK && (meetCard?.touches.count ?? 0) == camBefore + 2 && meetTouch?.outcome == "refused" && meetTouch?.bankSeen == false
-              && meetTouch?.want == "Buluşma" && meetTouch?.account == bridge.account(for: bridge.currentChat),
+              && meetTouch?.want == PaydaCategories.quickWant(code: "bulusma") && meetTouch?.account == bridge.account(for: bridge.currentChat),
               "Buluşma istiyor tek dokunuşla Payda'ya geçti (Görmedi · Almadı · \(meetTouch?.account ?? "-")) — istek “\(meetTouch?.want ?? "-")”")
 
         print("• seslendirme (Payda sesUret → sahte sağlayıcı 127.0.0.1:5099)")
