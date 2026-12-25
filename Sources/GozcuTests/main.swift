@@ -743,6 +743,8 @@ do {
     check(TelegramWeb.username(label: "Username", value: "@AliVeli") == "@AliVeli" && TelegramWeb.username(label: "Kullanıcı Adı", value: "AliVeli") == "@AliVeli",
           "profil satırından kullanıcı adı")
     check(TelegramWeb.username(label: "Bio", value: "@AliVeli") == nil, "OLUMSUZ: başka satırdaki @ad alınmaz")
+    check(TelegramWeb.sameProfileRow(label: CGRect(x: 1000, y: 322, width: 60, height: 18), name: CGRect(x: 1000, y: 300, width: 80, height: 20)), "etiketin hemen üstündeki ad aynı satır")
+    check(!TelegramWeb.sameProfileRow(label: CGRect(x: 1000, y: 322, width: 60, height: 18), name: CGRect(x: 700, y: 320, width: 80, height: 20)), "OLUMSUZ: mesajdaki @ad başka hizada")
     typealias M = ChatMemory
     check(M.resolve(known: "@anna", read: nil) == ("@anna", true) && M.resolve(known: "", read: nil) == (nil, false), "hatırlanan ad; belirsiz ad hatırlanmaz")
     check(M.resolve(known: "+41791234567", read: "@anna") == ("+41791234567", true), "numarayla kayıtlı kişinin kartı profil açılınca değişmez")

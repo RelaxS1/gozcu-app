@@ -101,38 +101,27 @@ enum TelegramReader {
         return (value as? URL)?.absoluteString ?? value as? String
     }
 
-    /// Profil sağ sütundadır: yalnız sayfanın sağ yarısındaki "Kullanıcı adı" etiketi ve en çok üç kat yukarısı.
+    /// Profil sağ sütundadır: yalnız sayfanın sağ yarısı. Satırın kendisi (rolsüz div) ağaçta görünmeyebilir; ad, "Kullanıcı adı"
+    /// etiketiyle aynı hizada ve hemen üstünde/altında olandır. Mesajlardaki "@ad" bu hizada değildir.
     private static func profileUsername(_ area: AXUIElement) -> String? {
         guard let page = ChatIdentityReader.frame(area) else { return nil }
         var queue = [(area, 0)]
         var visited = 0
+        var label: CGRect?
+        var names: [(name: String, frame: CGRect)] = []
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(200))
         while visited < queue.count, visited < 4_000, ContinuousClock.now < deadline {
             let (node, depth) = queue[visited]
             visited += 1
-            if let frame = ChatIdentityReader.frame(node), frame.width > 0, frame.maxX < page.midX { continue }
-            if text(node, kAXRoleAttribute) == kAXStaticTextRole, TelegramWeb.isUsernameLabel(text(node, kAXValueAttribute)) {
-                return around(node)
+            let frame = ChatIdentityReader.frame(node)
+            if let frame, frame.width > 0, frame.maxX < page.midX { continue }
+            if let frame, text(node, kAXRoleAttribute) == kAXStaticTextRole {
+                let value = text(node, kAXValueAttribute).trimmingCharacters(in: .whitespacesAndNewlines)
+                if TelegramWeb.isUsernameLabel(value) { label = frame }
+                else if value.hasPrefix("@"), let name = TelegramName.parse(value), !name.isEmpty { names.append((name, frame)) }
             }
+            if let label, let hit = names.first(where: { TelegramWeb.sameProfileRow(label: label, name: $0.frame) }) { return hit.name }
             if depth < 40 { queue += ChatIdentityReader.array(node, kAXChildrenAttribute).map { ($0, depth + 1) } }
-        }
-        return nil
-    }
-
-    private static func around(_ label: AXUIElement) -> String? {
-        var node = label
-        for _ in 0..<4 {
-            guard let parent = ChatIdentityReader.element(node, kAXParentAttribute),
-                  (ChatIdentityReader.frame(parent)?.height ?? 999) <= 160 else { return nil }
-            node = parent
-            var stack = [node]
-            var seen = 0
-            while let next = stack.popLast(), seen < 60 {
-                seen += 1
-                let value = text(next, kAXValueAttribute).trimmingCharacters(in: .whitespacesAndNewlines)
-                if value.hasPrefix("@"), let name = TelegramName.parse(value), !name.isEmpty { return name }
-                stack += ChatIdentityReader.array(next, kAXChildrenAttribute)
-            }
         }
         return nil
     }

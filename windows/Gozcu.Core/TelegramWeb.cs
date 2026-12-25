@@ -36,6 +36,10 @@ public sealed record TelegramWeb(string? Username, string? PeerId)
         return new TelegramWeb(null, peer.Success ? peer.Value : null);
     }
 
+    /// <summary>Ad ile "Username" etiketi aynı profil satırında mı: aynı sol hiza, biri ötekinin hemen altında.</summary>
+    public static bool SameProfileRow(double labelX, double labelY, double labelHeight, double nameX, double nameY) =>
+        Math.Abs(labelX - nameX) <= labelHeight && Math.Abs(labelY - nameY) <= labelHeight * 2.5;
+
     /// <summary>
     /// Açık profildeki satır: düğmenin tüm adı "@ad Username" biçimindedir. Etiket şart: mesajda geçen başka bir "@ad" alınmaz.
     /// </summary>

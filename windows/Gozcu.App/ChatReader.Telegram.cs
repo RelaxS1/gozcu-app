@@ -72,7 +72,7 @@ public static partial class ChatReader
         {
             AutomationElement? label;
             using (Cache().Activate()) label = scope.Doc.FindFirst(TreeScope.Descendants, new AndCondition(NotOffscreen, UsernameLabel));
-            if (label is not null) return AroundLabel(label);
+            if (label is not null) return AroundLabel(scope.Doc, label);
             AutomationElementCollection rows;
             using (Cache().Activate()) rows = scope.Doc.FindAll(TreeScope.Descendants, new AndCondition(NotOffscreen, UsernameRows));
             foreach (AutomationElement row in rows)
@@ -82,18 +82,23 @@ public static partial class ChatReader
         return null;
     }
 
-    /// <summary>"Username" etiketinin satırı: en çok üç kat yukarıda, etiketle aynı satırdaki "@ad".</summary>
-    static string? AroundLabel(AutomationElement label)
+    /// <summary>
+    /// "Username" etiketinin satırındaki "@ad". Satırın kendisi (rolsüz div) UI Automation ağacında görünmez, bu yüzden satır
+    /// KONUMDAN bulunur: etiketle aynı sol hizada, hemen üstünde ya da altında. Mesajlardaki "@ad" bu hizada değildir.
+    /// </summary>
+    static string? AroundLabel(AutomationElement document, AutomationElement label)
     {
-        var walker = TreeWalker.ControlViewWalker;
-        var node = label;
-        for (var i = 0; i < 3; i++)
+        var at = label.Current.BoundingRectangle;
+        if (at.IsEmpty) return null;
+        AutomationElementCollection texts;
+        using (Cache().Activate()) texts = document.FindAll(TreeScope.Descendants, new AndCondition(NotOffscreen, Texts));
+        foreach (AutomationElement text in texts)
         {
-            node = walker.GetParent(node);
-            if (node is null || node.Current.BoundingRectangle.Height > 160) return null;
-            if (TelegramWeb.FromProfileRow(node.Current.Name ?? "") is { } whole) return whole;
-            foreach (AutomationElement text in node.FindAll(TreeScope.Descendants, Texts))
-                if ((text.Current.Name ?? "").Trim() is { Length: > 4 } name && name[0] == '@' && TelegramName.Parse(name) is { Length: > 0 } username) return username;
+            var name = (text.Cached.Name ?? "").Trim();
+            if (name.Length is < 5 or > 33 || name[0] != '@') continue;
+            var box = text.Cached.BoundingRectangle;
+            if (box.IsEmpty || !TelegramWeb.SameProfileRow(at.X, at.Y, at.Height, box.X, box.Y)) continue;
+            if (TelegramName.Parse(name) is { Length: > 0 } username) return username;
         }
         return null;
     }

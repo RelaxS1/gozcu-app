@@ -41,6 +41,11 @@ public struct TelegramWeb: Equatable, Sendable {
         labels.contains(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
     }
 
+    /// Ad ile "Username" etiketi aynı profil satırında mı: aynı sol hiza, biri ötekinin hemen altında.
+    public static func sameProfileRow(label: CGRect, name: CGRect) -> Bool {
+        abs(label.minX - name.minX) <= label.height && abs(label.minY - name.minY) <= label.height * 2.5
+    }
+
     /// Açık profildeki satır: etiket şart, mesajda geçen başka bir "@ad" alınmaz.
     public static func username(label: String, value: String) -> String? {
         guard isUsernameLabel(label), let name = TelegramName.parse(value, bare: true), !name.isEmpty else { return nil }
