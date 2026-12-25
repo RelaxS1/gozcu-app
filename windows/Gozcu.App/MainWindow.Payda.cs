@@ -111,6 +111,7 @@ public sealed partial class MainWindow
                 Ui.Check("Sohbet listesinde işaretler", s.ShowListBadges, service.SetListBadgesEnabled),
                 Ui.Caption("Yeşil Müşteri · N (alımı var) · Turuncu Boş yapıyor (görüşüldü, almadı) · Kırmızı ENGELLE / Engelli · Mavi Yeni (Payda’da kaydı yok) · Mor ✎ bugün yazıştın ama Payda’ya girilmedi.", wrap: true),
                 Ui.Check("Yazdıklarımdan ipucu topla (banka → IBAN, fiyat → liste, tutar)", s.CollectHints, v => { s.CollectHints = v; s.Save(); }),
+                Ui.Check("Telegram’da Bilgi sütununu bir kez aç (kullanıcı adı oradan okunur)", s.TelegramInfo, v => { s.TelegramInfo = v; s.TelegramInfoOpened = false; s.Save(); }),
                 Ui.Check("Canlı yenileme (ekip kayıt girince kart 20 sn içinde tazelenir)", s.LiveRefresh, v => { s.LiveRefresh = v; s.Save(); }),
                 Ui.Row(8, Ui.Check("Gün sonu “doldurulmadı” hatırlatması", s.EndOfDay, v => { s.EndOfDay = v; s.Save(); }), minutes),
                 Ui.Caption(service.UnfilledPhones.Count == 0 ? "Bugün Payda’ya girilmemiş sohbet yok." : $"Bugün Payda’ya girilmemiş {service.UnfilledPhones.Count} sohbet var.")));

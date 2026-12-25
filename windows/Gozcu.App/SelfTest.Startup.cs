@@ -40,6 +40,26 @@ public static partial class SelfTest
         }
         finally { auto.Close(); }
 
+        // Sessiz açılış (--tray: oturum açılışı ve güncellemeden sonra): kurulum başlar, pencere görünmez; yalnız kurulamazsa görünür.
+        var quietFeed = new FakeGitHub(package, new string('0', 64));
+        var quietSeen = false;
+        var quietGate = new StartupGate(new Updater(quietFeed), OpenTools, () => [ready], NoExit, _ => { quietSeen = false; return true; }, quiet: true);
+        quietGate.IsVisibleChanged += (_, _) => quietSeen |= !quietFeed.Urls.Any(u => u.EndsWith(".exe"));
+        await quietGate.VerifyAsync();
+        report.Check(!quietSeen && quietGate.IsVisible && quietFeed.Urls.Count(u => u.EndsWith(".exe")) == 1,
+            "sessiz açılış: güncelleme pencere göstermeden başladı; kurulamayınca pencere ve düğme çıktı");
+        quietGate.Close();
+
+        // Sessiz açılışta internet henüz yok: pencere açılmaz, kendiliğinden yeniden dener.
+        var lateFeed = new FakeGitHub(package, digest, Updater.CurrentVersion, online: false);
+        var lateLaunches = 0;
+        var late = new StartupGate(new Updater(lateFeed), () => lateLaunches++, () => [ready], NoExit, quiet: true, quietRetry: TimeSpan.FromMilliseconds(200));
+        await late.VerifyAsync();
+        var hidden = !late.IsVisible && lateLaunches == 0;
+        lateFeed.Online = true;
+        await WaitFor(() => lateLaunches > 0, TimeSpan.FromSeconds(5));
+        report.Check(hidden && lateLaunches == 1, "sessiz açılış: internet geç gelince pencere açmadan bekledi, sonra kendiliğinden açıldı");
+
         var currentFeed = new FakeGitHub(package, digest, Updater.CurrentVersion, includesPackage: false);
         var granted = false;
         var permissions = new StartupGate(new Updater(currentFeed), OpenTools, () => [granted ? ready : denied, autostart], NoExit);

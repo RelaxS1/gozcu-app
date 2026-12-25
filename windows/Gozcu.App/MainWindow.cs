@@ -219,7 +219,7 @@ public sealed partial class MainWindow : Window
     Border? UpdateBanner()
     {
         var updater = shell.Updater;
-        if (updater.Available is not { } update) return null;
+        if (updater.Available is not { } update || !(shell.UpdateNeedsClick || updater.Busy)) return null;
         var text = Ui.Text($"Gözcü {update.Version} hazır — kurulu sürüm {Updater.CurrentVersion}", 13, FontWeights.SemiBold, Brushes.White);
         var button = Ui.Button(Ui.Text(updater.Busy ? "Güncelleniyor…" : "Güncelle", 13, FontWeights.Bold, Ui.Orange), () => shell.InstallUpdate(), small: true);
         button.Background = Brushes.White;

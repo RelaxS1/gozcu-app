@@ -180,6 +180,7 @@ public static partial class SelfTest
 
         // 8) Ferdium'da 5 WhatsApp hesabı (sahibin kurulumu): Electron ile birebir yapı kopyası
         NameMemoryTest(r);
+        await TelegramDesktopTest(r, dir);
         await FerdiumTest(r, dir);
         await RaporTest(r, dir);
         await KaynakTest(r);
@@ -646,13 +647,14 @@ public static partial class SelfTest
     sealed class FakeGitHub(byte[] package, string digest, string version = "99.0.0", bool online = true, bool includesPackage = true) : HttpMessageHandler
     {
         public readonly List<string> Urls = [];
+        public bool Online { get; set; } = online;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var url = request.RequestUri!.ToString();
             Urls.Add(url);
             if (url == ReleaseUpdate.LatestUrl.ToString())
             {
-                if (!online) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+                if (!Online) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
                 var json = System.Text.Json.JsonSerializer.Serialize(new
                 {
                     tag_name = $"v{version}",

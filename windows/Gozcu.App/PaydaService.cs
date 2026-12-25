@@ -369,6 +369,13 @@ public sealed class PaydaService
             var next = ChatMemory.Learn(known, read, unique: true, typed: false);
             if (next != known) { Settings.NameToPhone[peerKey] = next; Save(); }
             var (value, fromMemory) = ChatMemory.Resolve(next, read);
+            // Telegram uygulaması: bilgi sütunu kapanınca kişi yalnız görünen adıyla bilinir; ad benzersizse aynı kişiye götürür.
+            if (chat.ChatName is { } shown && !ChatHeader.NotAName(shown) && value is not null && (chat with { PeerId = null }).NameKey is { } nameKey)
+            {
+                var before = Settings.NameToPhone.GetValueOrDefault(nameKey);
+                var after = ChatMemory.Learn(before, value, unique: false, typed: false);
+                if (after != before) { Settings.NameToPhone[nameKey] = after; Save(); }
+            }
             chat = chat with { Phone = value, FromMemory = fromMemory };
         }
         else if (chat is not null && chat.Phone is null && RememberedPhone(Settings.NameToPhone, chat) is { } remembered)

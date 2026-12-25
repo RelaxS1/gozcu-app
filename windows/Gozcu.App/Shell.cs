@@ -102,7 +102,8 @@ public sealed class Shell : IDisposable, IShellHost
             Placement = Settings.CardPlacement ?? CardPlacement.Standard,
             PlacementChanged = placement => { Settings.CardPlacement = placement; Settings.Save(); },
             HideRequested = HideCard,
-            UpdateAvailable = () => Updater.Available is { } u ? (u.Version, Updater.Busy) : null,
+            // Güncelleme sessizdir: düğme yalnız kendiliğinden kurulum olmadıysa görünür.
+            UpdateAvailable = () => UpdateNeedsClick && Updater.Available is { } u ? (u.Version, Updater.Busy) : null,
             InstallUpdate = InstallUpdate,
             MissingRequirements = () => Requirements.Missing().Count,
             OpenPermissions = () => { ShowMain(); main?.ShowPage("İzinler"); },
@@ -133,6 +134,8 @@ public sealed class Shell : IDisposable, IShellHost
         CreateTray();
         Service.Start();
         ChatSignals.Install();
+        ChatReader.MayOpenTelegramInfo = () => Settings.TelegramInfo && !Settings.TelegramInfoOpened;
+        ChatReader.TelegramInfoOpened = () => ui.BeginInvoke(() => { Settings.TelegramInfoOpened = true; Settings.Save(); });
         overlay = new ListOverlay(Service, () => Settings.ShowListBadges);
         overlay.Start();
         StartWatcher();
@@ -145,8 +148,6 @@ public sealed class Shell : IDisposable, IShellHost
         }
         else if (!startHidden || Settings.OpenAfterUpdate) ShowMain();
         if (Settings.OpenAfterUpdate) { Settings.OpenAfterUpdate = false; Settings.Save(); }
-        if (Settings.LastRunVersion is { } last && ReleaseUpdate.IsNewer(Updater.CurrentVersion, last))
-            Balloon("Gözcü güncellendi", $"Sürüm {Updater.CurrentVersion} çalışıyor.");
         if (Settings.LastRunVersion != Updater.CurrentVersion) { Settings.LastRunVersion = Updater.CurrentVersion; Settings.Save(); }
         StartUpdateChecks();
         MigrateEkranCeviri();
@@ -180,17 +181,18 @@ public sealed class Shell : IDisposable, IShellHost
 
     void StartUpdateChecks()
     {
-        // Sahip: yeni sürüm gelince kartta ve ana pencerede turuncu "Güncelle" düğmesi görünür (balon kaybolup gidiyordu).
+        // Sahip (2026-12-25): "arkaplanda sessiz kurulum, her seferinde güncellemek zorunda olmak sıkıcı". Yeni sürüm iner ve boş anda
+        // kurulur; balon ve "Güncelle" düğmesi yalnız kendiliğinden kurulamadıysa çıkar.
         Updater.Changed += () => ui.BeginInvoke(() => { main?.RenderGeneral(); main?.RenderUpdate(); card.Render(); });
         async void Check()
         {
             if (updateReadyAt is null) await Updater.CheckAsync();
             if (stopping || Updater.Available is not { } u) return;
-            if (Settings.NotifiedUpdate != u.Version)
+            if (UpdateNeedsClick && Settings.NotifiedUpdate != u.Version)
             {
                 Settings.NotifiedUpdate = u.Version;
                 Settings.Save();
-                Balloon($"Gözcü {u.Version} hazır", "Bilgisayarı kullanmadığın ilk anda kendiliğinden kurulup yeniden açılacak. Hemen kurmak için tıkla.", update: true);
+                Balloon($"Gözcü {u.Version} kendiliğinden kurulamadı", "Kurmak için bu bildirime tıkla.", update: true);
             }
             if (updateReadyAt is null && await Updater.PrepareAsync() && !stopping)
             {
@@ -205,6 +207,9 @@ public sealed class Shell : IDisposable, IShellHost
         updateTimer.Tick += (_, _) => Check();
         updateTimer.Start();
     }
+
+    /// <summary>Bu sürümün sessiz kurulumu denendi, olmadı: artık kullanıcıya gösterilir.</summary>
+    public bool UpdateNeedsClick => Updater.Available is { } u && Settings.UpdateAttemptVersion == u.Version && !Updater.Busy;
 
     long? updateReadyAt;
     DispatcherTimer? installTimer;
@@ -517,7 +522,7 @@ public static class Program
                         MessageBoxButton.OK, MessageBoxImage.Error);
                     app.Shutdown(1);
                 }
-            }, autoInstall: version => AppSettings.Load().BeginUpdateAttempt(version, openAfter: !startHidden));
+            }, autoInstall: version => AppSettings.Load().BeginUpdateAttempt(version, openAfter: !startHidden), quiet: startHidden);
             listener = new Thread(() =>
             {
                 WaitHandle[] signals = [stopListener, showSignal];

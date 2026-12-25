@@ -8,6 +8,8 @@ public interface IShellHost
     Dictionary<string, string> SeenWindows { get; }
     bool Exiting { get; }
     Updater Updater { get; }
+    /// <summary>Sessiz kurulum olmadı: "Güncelle" düğmesi gösterilir.</summary>
+    bool UpdateNeedsClick { get; }
     void UpdateCard();
     void ResetCardPlace();
     void OpenVoice();
@@ -22,6 +24,7 @@ public sealed class PreviewHost : IShellHost
     public Dictionary<string, string> SeenWindows { get; } = new();
     public bool Exiting => false;
     public Updater Updater { get; } = new();
+    public bool UpdateNeedsClick => true;
     public void UpdateCard() { }
     public void ResetCardPlace() { }
     public void OpenVoice() { }

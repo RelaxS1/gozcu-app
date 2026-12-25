@@ -119,6 +119,7 @@ public static partial class ChatReader
     {
         var app = ChatApp(hwnd);
         if (app is null) return null;
+        if (app.Value.App == "Telegram") return ReadTelegramDesktop(hwnd, app.Value.Process, app.Value.App);
         var title = Native.WindowTitle(hwnd);
         (string? Phone, string? Name) header = (null, null);
         lastTelegram = null;
@@ -378,6 +379,11 @@ public static partial class ChatReader
     /// </summary>
     public static bool HeaderLikelyChanged(IntPtr hwnd)
     {
+        // Telegram uygulaması: açık kişi değişince pencere başlığı değişir (başlığı sormak ağaca hiç dokunmaz).
+        if (ChatApp(hwnd)?.App == "Telegram")
+        {
+            lock (desktopLock) return lastDesktop.Hwnd != hwnd || lastDesktop.Title != Native.WindowTitle(hwnd);
+        }
         var current = Volatile.Read(ref probe);
         if (current is null || current.Hwnd != hwnd) return true;
         try { return (current.Element.Current.Name ?? "") != current.Text; }

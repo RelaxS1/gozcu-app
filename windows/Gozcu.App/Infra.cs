@@ -54,6 +54,9 @@ public sealed class AppSettings
     /// <summary>Sohbet listesinde Müşteri / Yeni / Boş yapıyor işaretleri (Mac ile aynı; varsayılan açık).</summary>
     public bool ShowListBadges { get; set; } = true;
     public bool CollectHints { get; set; } = true;
+    /// <summary>Telegram uygulamasında kullanıcı adı yalnız "Bilgi" sütununda yazar: kapalıysa Gözcü bir kez açar.</summary>
+    public bool TelegramInfo { get; set; } = true;
+    public bool TelegramInfoOpened { get; set; }
     public bool LiveRefresh { get; set; } = true;
     public bool EndOfDay { get; set; } = true;
     public int EndOfDayMinutes { get; set; } = 23 * 60 + 30;

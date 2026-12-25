@@ -12,6 +12,11 @@ sealed class StartupGate : Window
     readonly Action exitApp;
     readonly Func<IReadOnlyList<Requirement>> readRequirements;
     readonly Func<string, bool>? autoInstall;
+    /// <summary>Oturum açılışında ya da güncellemeden sonra (--tray) açıldı: kullanıcıya iş düşmedikçe pencere görünmez.</summary>
+    readonly bool quiet;
+    /// <summary>Sessiz açılışta internet henüz gelmemiş olabilir: pencere açmadan önce bu aralıkla yeniden denenir.</summary>
+    readonly TimeSpan quietRetry;
+    int quietTries;
     readonly CancellationTokenSource lifetime = new();
     readonly TextBlock releaseStatus = Ui.Caption("Sürüm denetleniyor…", wrap: true);
     readonly TextBlock updateError = Ui.Caption("", wrap: true);
@@ -23,8 +28,11 @@ sealed class StartupGate : Window
     bool finished;
 
     public StartupGate(Updater updater, Action openTools,
-        Func<IReadOnlyList<Requirement>>? readRequirements = null, Action? exitApp = null, Func<string, bool>? autoInstall = null)
+        Func<IReadOnlyList<Requirement>>? readRequirements = null, Action? exitApp = null, Func<string, bool>? autoInstall = null,
+        bool quiet = false, TimeSpan? quietRetry = null)
     {
+        this.quiet = quiet;
+        this.quietRetry = quietRetry ?? TimeSpan.FromSeconds(20);
         this.autoInstall = autoInstall;
         this.updater = updater;
         this.openTools = openTools;
@@ -102,12 +110,18 @@ sealed class StartupGate : Window
                 ? $"Gözcü’yü açmak için {required.Version} sürümüne güncelle."
                 : await version;
             RenderPermissions(requirements);
+            if (quiet && !IsVisible && !updater.VersionVerified && requirements.All(r => r.Ok) && quietTries++ < 15)
+            {
+                _ = RetryQuietlyAsync(token);
+                return;
+            }
             // Güncelleme zorunlu: düğmeye basılması beklenmez. Aynı sürüm kurulamadıysa düğme kalır.
             if (updater.Available is { } next && autoInstall?.Invoke(next.Version) == true)
             {
                 releaseStatus.Text = $"Gözcü {next.Version} sürümüne kendiliğinden güncelleniyor. Birazdan yeniden açılacak.";
-                Present();
+                if (!quiet) Present();
                 await InstallAsync();
+                if (updateError.Text.Length > 0) Present();   // kurulamadı: düğme kalır
                 return;
             }
             Present();
@@ -126,8 +140,19 @@ sealed class StartupGate : Window
         }
     }
 
+    async Task RetryQuietlyAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(quietRetry, token);
+            await VerifyAsync();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
     async Task PresentIfSlowAsync(CancellationToken token)
     {
+        if (quiet) return;
         try
         {
             await Task.Delay(TimeSpan.FromMilliseconds(650), token);

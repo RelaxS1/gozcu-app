@@ -432,7 +432,7 @@ public sealed class CardWindow : Window
             return Ui.Caption(chat?.IsTelegram == true
                 ? (chat.PeerId is not null
                     ? "Telegram numarayı göstermiyor. Kişinin profilini aç, Gözcü kullanıcı adını okur; ya da Kaydet formuna bir kez yaz (@ad)."
-                    : "Telegram numarayı göstermiyor. Kaydet formuna kullanıcı adını bir kez yaz (@ad), Gözcü bu kişiyle hatırlar.")
+                    : "Kullanıcı adı görünmüyor. Telegram’da sağ üstteki Bilgi sütunu açık kalsın, Gözcü oradan kendisi okur. Kişinin kullanıcı adı yoksa Kaydet formuna numarasını bir kez yaz.")
                 : chat?.ChatName is not null
                 ? "Rehberde kayıtlı kişi; WhatsApp numarasını göstermiyor. Kaydet formunda numarayı bir kez yaz, Gözcü bu kişiyle hatırlar."
                 : "Bu sohbette numara okunamadı. Kaydet formunda numarayı elle yazabilirsin.", wrap: true);

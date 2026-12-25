@@ -117,5 +117,18 @@ public static partial class SelfTest
         service.OnChat(desktop);
         r.Check(sent.Contains("@anna_one") && remembered == "@anna_one" && service.CurrentChat is { Phone: null },
             "Telegram uygulamasında ad hatırlandı; aynı adlı ikinci kişi çıkınca ad kimseye bağlanmadı", $"{PaydaPhone.Mask(remembered)} → {service.CurrentChat?.Phone ?? "yok"}");
+
+        // Telegram uygulamasında bilgi sütunundan okunan ad: sütun kapanınca da bilinir, aynı adlı ikinci kişide bırakılır.
+        var read = desktop with { Phone = "@Lara_K", ChatName = "Lara", PeerId = "@lara_k", WindowTitle = "Lara" };
+        service.OnChat(read);
+        service.OnChat(null);
+        service.OnChat(read with { Phone = null, PeerId = null });
+        var kept = service.CurrentChat;
+        service.OnChat(read with { Phone = "@lara_iki", PeerId = "@lara_iki" });
+        var second = service.CurrentChat?.Phone;
+        service.OnChat(null);
+        service.OnChat(read with { Phone = null, PeerId = null });
+        r.Check(kept is { Phone: "@Lara_K", FromMemory: true } && second == "@lara_iki" && service.CurrentChat is { Phone: null },
+            "Telegram uygulaması: sütunda okunan ad sütun kapanınca hatırlandı; aynı adlı ikinci kişi karışmadı", $"{PaydaPhone.Mask(kept?.Phone)} · {PaydaPhone.Mask(second)}");
     }
 }
