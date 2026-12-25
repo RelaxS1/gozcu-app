@@ -260,5 +260,34 @@ enum PaydaLiveCheck {
         check(wrong == nil && !bridge.voiceStatus.isEmpty, "OLUMSUZ: tanımsız ses → “\(bridge.voiceStatus)”")
         try? FileManager.default.removeItem(at: folder)
         PaydaBridge.voiceFolderOverride = nil
+
+        print("• Payda'daki yenilik düğmesiz gelir (eşitleme turu)")
+        await bridge.refreshConfig()
+        await bridge.refreshSnippets(pid)
+        bridge.message = ""
+        do {
+            // Payda web'den yapılmış gibi: köprü dışından.
+            _ = try await client.call("setShared", data: ["pid": pid, "op": "addAccount", "payload": ["name": "Shirin"]])
+            _ = try await client.call("setFinance", data: ["pid": pid, "op": "bankerAdd", "payload": ["name": "Papara", "pct": 2]])
+            let notes = ["Bankalar": [["title": "Ziraat IBAN", "body": "Ziraat Bankası · TR99"], ["title": "Papara", "body": "Papara no 123"]]]
+            _ = try await client.call("setShared", data: ["pid": pid, "op": "setSnippets", "payload": ["snippets": notes]])
+        } catch { check(false, "Payda değişikliği yazılamadı: \(error.localizedDescription)") }
+        bridge.syncNow()
+        for _ in 0..<20 where bridge.syncing { try? await Task.sleep(for: .milliseconds(100)) }
+        check(bridge.config?.accounts.contains("Shirin") == false, "OLUMSUZ: süresi dolmadan yeniden okunmadı (boşuna istek yok)")
+        let old = Date().addingTimeInterval(-130)
+        bridge.lastConfigFetch = old
+        bridge.syncNow()
+        for _ in 0..<50 where bridge.syncing { try? await Task.sleep(for: .milliseconds(100)) }
+        check(bridge.config?.accounts.contains("Shirin") == true && bridge.config?.banks.contains("Papara") == true,
+              "yeni hesap ve banka geldi: \(bridge.config?.accounts ?? []) · \(bridge.config?.banks ?? [])")
+        check(bridge.message == "Payda’dan geldi: yeni hesap Shirin · yeni banka Papara", "ne değiştiği yazıldı: “\(bridge.message)”")
+        let shirin = ChatIdentity(bundleID: "org.ferdium.ferdium-app", appName: "Ferdium", windowTitle: "Ferdium - Shirin - WhatsApp", phone: nil, chatName: nil)
+        check(bridge.account(for: shirin) == "Shirin", "Ferdium’daki Shirin sohbeti yeni hesapla kendiliğinden eşleşti")
+        bridge.lastSnippetFetch = old
+        bridge.syncNow()
+        for _ in 0..<50 where bridge.syncing { try? await Task.sleep(for: .milliseconds(100)) }
+        check(bridge.snippets.first { $0.title == "Ziraat IBAN" }?.body.hasSuffix("TR99") == true && bridge.snippets.contains { $0.title == "Papara" },
+              "değişen IBAN ve yeni not geldi: “\(bridge.message)”")
     }
 }

@@ -798,6 +798,22 @@ do {
           "karttaki tek dokunuşlar Payda web'deki aynı düğmelerin metnini yazar")
     check(PaydaProjectConfig.defaultSaleCategories == ["Sohbet", "Video", "Resim"] && PaydaProjectConfig.defaultTones == ["Samimi", "Resmi", "Arkadaşça"],
           "alan hiç yoksa Payda'nın varsayılanları (sunucu VARSAYILAN_SALE_CATS / VARSAYILAN_TONES)")
+    // Payda'daki yenilik düğmesiz gelir ve ne değiştiği yazılır (sahip 2026-12-25)
+    func cfg(_ accounts: [String], _ banks: [String]) -> PaydaProjectConfig {
+        PaydaProjectConfig(id: "p", name: "Demo", accounts: accounts, banks: banks, saleCategories: ["Video"], tones: ["Samimi"], priceListTitles: [])
+    }
+    check(PaydaChanges.message(PaydaChanges.describe(cfg(["Lara"], ["Ziraat", "Akbank"]), cfg(["Lara", "Shirin"], ["Ziraat"])))
+          == "Payda’dan geldi: yeni hesap Shirin · silinen banka Akbank", "yeni hesap ve silinen banka adıyla yazılır")
+    check(PaydaChanges.message(PaydaChanges.describe(cfg(["Lara", "Mia"], []), cfg(["Mia", "Lara"], []))) == nil, "OLUMSUZ: yalnız sıra değişince haber yok")
+    let oldNotes = [PaydaSnippet(category: "Bankalar", title: "Ziraat IBAN", body: "TR00"), PaydaSnippet(category: "Fiyat", title: "Liste", body: "50.-")]
+    let newNotes = [PaydaSnippet(category: "Bankalar", title: "Ziraat IBAN", body: "TR11"), PaydaSnippet(category: "Bankalar", title: "Papara", body: "123")]
+    check(PaydaChanges.describe(oldNotes, newNotes) == ["yeni hazır not Papara", "silinen hazır not Liste", "güncellenen hazır not Ziraat IBAN"],
+          "IBAN'ı değişen not “güncellenen” yazılır, yeni/silinen ayrı")
+    check(PaydaChanges.describe(oldNotes, oldNotes).isEmpty, "OLUMSUZ: aynı notlar haber üretmez")
+    let anchor = Date(timeIntervalSince1970: 1_000_000)
+    check(PaydaChanges.isDue(last: anchor, now: anchor + 18, inUse: true) && !PaydaChanges.isDue(last: anchor, now: anchor + 14, inUse: true)
+          && !PaydaChanges.isDue(last: anchor, now: anchor + 100, inUse: false) && PaydaChanges.isDue(last: anchor, now: anchor + 118, inUse: false),
+          "sohbet açıkken 20 sn, boştayken 2 dk")
     typealias L = PaydaListStatus
     let refusedTouch = PaydaRisk.Touch(account: "Lara", outcome: "refused", want: "Cam istiyor", atMs: 1)
     check(L.classify(exists: false, count: 0, purchaseCount: 0, touches: [], blocked: false, threshold: 4) == .new, "Payda'da kaydı yok → Yeni")

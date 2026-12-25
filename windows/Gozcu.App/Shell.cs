@@ -108,6 +108,7 @@ public sealed class Shell : IDisposable, IShellHost
             OpenPermissions = () => { ShowMain(); main?.ShowPage("İzinler"); },
         };
         Service.ChatChanged += UpdateCard;
+        Service.InUse = () => chatInFront || main?.IsActive == true;
         Service.Changed += () => ui.BeginInvoke(UpdateCard);
         Service.Notify = (title, body, _) => ui.BeginInvoke(() => Balloon(title, body));
 
@@ -285,6 +286,9 @@ public sealed class Shell : IDisposable, IShellHost
 
     // ---------- Sohbet izleyici ----------
 
+    /// <summary>Öndeki pencere sohbet uygulaması mı (Payda'ya bakma sıklığı buna göre).</summary>
+    volatile bool chatInFront;
+
     void StartWatcher()
     {
         ChatIdentity? lastRead = null, delivered = null;
@@ -295,6 +299,7 @@ public sealed class Shell : IDisposable, IShellHost
             var chat = ChatReader.Read(foreground, refreshHeader: refresh);
             var unchanged = !refresh && chat?.SameChat(lastRead) == true;
             lastRead = chat;
+            chatInFront = chat is not null;
             Raporlayici.PaydaOkuma(chat, foreground);
             // Titremesizlik: aynı pencerede numara okunmuşken TEK okumalık boşluk (WhatsApp'ın anlık yeniden çizimi)
             // kartı "numara okunamadı"ya düşürmez; boşluk art arda 3 okuma (~0,5 sn) sürerse kabul edilir.

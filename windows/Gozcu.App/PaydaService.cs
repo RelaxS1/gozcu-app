@@ -29,6 +29,10 @@ public sealed class PaydaService
     DispatcherTimer? suggestionTimer;
     string? customerCursor;
     DateTime lastReminderFetch = DateTime.MinValue, lastSnippetFetch = DateTime.MinValue;
+    DateTime lastConfigFetch = DateTime.MinValue, lastProjectsFetch = DateTime.MinValue;
+    string lastConfigError = "";
+    /// <summary>Sohbet uygulaması ya da Gözcü önde mi (Shell verir): öndeyken Payda'ya 20 sn'de bir, değilken 2 dk'da bir bakılır.</summary>
+    public Func<bool> InUse { get; set; } = () => true;
     bool syncing;
 
     public event Action? Changed;
@@ -228,6 +232,7 @@ public sealed class PaydaService
             var projects = await client.ProjectsAsync();
             if (Client != client || !IsSignedIn) return;
             Projects = projects;
+            lastProjectsFetch = DateTime.Now;
             var selectedId = Settings.ProjectId;
             if (selectedId is null || Projects.All(p => p.Id != selectedId))
                 selectedId = Projects.Count == 1 ? Projects[0].Id : null;
@@ -265,6 +270,7 @@ public sealed class PaydaService
             if (revision != projectRevision || client != Client) return;
             Config = config;
             RiskThreshold = threshold;
+            lastConfigFetch = DateTime.Now;
             Message = "";
             Log.Write("Payda projesi yüklendi");
             if (!offline) { _ = Client.WarmUpAsync(); _ = RefreshRatesAsync(); }
@@ -297,7 +303,55 @@ public sealed class PaydaService
         customerCursor = null;
         Customer = null;
         CustomerState = CustomerState.Idle;
-        lastReminderFetch = lastSnippetFetch = DateTime.MinValue;
+        lastReminderFetch = lastSnippetFetch = lastConfigFetch = DateTime.MinValue;
+    }
+
+    /// <summary>
+    /// Payda'da SONRADAN eklenen hesap/banka/tür/fiyat listesi düğmeye basmadan gelir (Mac'teki refreshConfig). Müşteri
+    /// kartını sıfırlamaz; ne değiştiyse ekranda yazar.
+    /// </summary>
+    public async Task RefreshConfigAsync()
+    {
+        if (Settings.ProjectId is not { } pid) return;
+        var client = Client;
+        var revision = projectRevision;
+        try
+        {
+            var (config, threshold) = await client.ProjectAsync(pid);
+            if (revision != projectRevision || client != Client) return;
+            lastConfigFetch = DateTime.Now;
+            lastConfigError = "";
+            if (Config is { } old && PaydaChanges.Same(old, config) && threshold == RiskThreshold) return;
+            if (Config is { } before && PaydaChanges.Message(PaydaChanges.Describe(before, config)) is { } text) Message = text;
+            // İşaretler yeni eşikle yeniden hesaplansın.
+            if (threshold != RiskThreshold) { listEntries.Clear(); ListChanged?.Invoke(); }
+            Config = config;
+            RiskThreshold = threshold;
+            Log.Write($"Payda ayarları yenilendi: {config.Accounts.Count} hesap, {config.Banks.Count} banka");
+            UpdateSuggestions();
+            Raise();
+        }
+        catch (Exception e)
+        {
+            // 20 sn'de bir denenir: aynı hata günlüğe bir kez yazılır.
+            if (e.Message == lastConfigError) return;
+            lastConfigError = e.Message;
+            Log.Write("Payda ayarları yenilenemedi: " + e.Message);
+        }
+    }
+
+    /// <summary>Yeni katılınan / adı değişen projeler (seçili projeye dokunmaz).</summary>
+    async Task RefreshProjectsAsync()
+    {
+        var client = Client;
+        try
+        {
+            var projects = await client.ProjectsAsync();
+            if (Client != client || !IsSignedIn) return;
+            lastProjectsFetch = DateTime.Now;
+            Projects = projects;
+        }
+        catch (Exception e) { Log.Write("projeler yenilenemedi: " + e.Message); lastProjectsFetch = DateTime.Now; }
     }
 
     // ---------- Sohbet ve müşteri kartı ----------
@@ -473,7 +527,11 @@ public sealed class PaydaService
         syncing = true;
         try
         {
-            if (full || DateTime.Now - lastSnippetFetch > TimeSpan.FromMinutes(5)) await RefreshSnippetsAsync(pid);
+            // Payda'daki yenilik (hesap, banka, tür, hazır not) düğmeye basmadan gelsin.
+            var active = InUse();
+            if (PaydaChanges.IsDue(lastConfigFetch, DateTime.Now, active)) await RefreshConfigAsync();
+            if (full || PaydaChanges.IsDue(lastSnippetFetch, DateTime.Now, active)) await RefreshSnippetsAsync(pid);
+            if (PaydaChanges.IsDue(lastProjectsFetch, DateTime.Now, false)) await RefreshProjectsAsync();
             if (full || DateTime.Now - lastReminderFetch > TimeSpan.FromSeconds(60)) await RefreshRemindersAsync(pid);
             if (Settings.LiveRefresh && (CurrentChat is not null || customerCursor is null)) await RefreshChangedCustomersAsync(pid);
             NotifyDueReminders();
@@ -486,10 +544,14 @@ public sealed class PaydaService
     {
         try
         {
+            var revision = projectRevision;
             var list = await Client.SnippetsAsync(pid);
-            SnippetsAllowed = list is not null;
-            Snippets = list ?? [];
+            if (revision != projectRevision) return;   // beklerken proje değiştirildi
+            var first = lastSnippetFetch == DateTime.MinValue;
             lastSnippetFetch = DateTime.Now;
+            SnippetsAllowed = list is not null;
+            if (!first && PaydaChanges.Message(PaydaChanges.Describe(Snippets, list ?? [])) is { } text) Message = text;
+            Snippets = list ?? [];
             UpdateSuggestions();
         }
         catch (Exception e) { Log.Write("hazır metinler okunamadı: " + e.Message); }

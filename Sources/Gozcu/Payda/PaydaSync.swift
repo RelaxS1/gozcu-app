@@ -23,6 +23,7 @@ extension PaydaBridge {
         customerCursor = nil
         lastReminderFetch = .distantPast
         lastSnippetFetch = .distantPast
+        lastConfigFetch = .distantPast
         voiceAliases = nil
         voiceStatus = ""
         resetCustomerReads()
@@ -34,7 +35,11 @@ extension PaydaBridge {
         syncing = true
         Task {
             defer { syncing = false }
-            if full || Date().timeIntervalSince(lastSnippetFetch) > 300 { await refreshSnippets(pid) }
+            // Payda'daki yenilik (hesap, banka, tür, hazır not) düğmeye basmadan gelsin.
+            let active = inUse
+            if PaydaChanges.isDue(last: lastConfigFetch, now: Date(), inUse: active) { await refreshConfig() }
+            if full || PaydaChanges.isDue(last: lastSnippetFetch, now: Date(), inUse: active) { await refreshSnippets(pid) }
+            if PaydaChanges.isDue(last: lastProjectsFetch, now: Date(), inUse: false) { await refreshProjects() }
             if full || Date().timeIntervalSince(lastReminderFetch) > 60 { await refreshReminders(pid) }
             // Canlı yenileme yalnız sohbet uygulaması öndeyken (kart/liste görünürken); imleç kaldığı yerden devam eder.
             if settings.liveRefreshOn, currentChat != nil || customerCursor == nil { await refreshChangedCustomers(pid) }
@@ -70,9 +75,17 @@ extension PaydaBridge {
     func refreshSnippets(_ pid: String) async {
         do {
             let loaded = try await client.snippets(pid)
-            snippetsAllowed = loaded != nil
-            snippets = loaded ?? []
+            guard settings.projectID == pid else { return }   // beklerken proje değiştirildi
+            let first = lastSnippetFetch == .distantPast
             lastSnippetFetch = Date()
+            let next = loaded ?? []
+            if snippetsAllowed != (loaded != nil) { snippetsAllowed = loaded != nil }
+            guard first || next != snippets else { return }
+            if !first, let text = PaydaChanges.message(PaydaChanges.describe(snippets, next)) {
+                message = text
+                Self.log("hazır notlar yenilendi: \(next.count)")
+            }
+            snippets = next
             updateSuggestions()
         } catch {
             Self.log("hazır metinler okunamadı: \(error.localizedDescription)")
