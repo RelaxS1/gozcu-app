@@ -116,12 +116,23 @@ public static class ChatHeader
 /// </summary>
 public static class PaydaPhone
 {
+    /// <summary>Sohbet başlığından ya da kayıttan gelen değer: "@AliVeli" (Telegram) ya da numara. Geçersiz kullanıcı adı "" döner.</summary>
     public static string Normalize(string raw)
     {
+        if (TelegramName.Parse(raw) is { } name) return name;
         var limited = (raw ?? "").Length > 30 ? raw![..30] : raw ?? "";
         var kept = new string(limited.Where(c => c is >= '0' and <= '9' or '+').ToArray());
         return kept.Length > 20 ? kept[..20] : kept;
     }
+
+    /// <summary>
+    /// Formda ELLE yazılan müşteri: numara, "@ad", "t.me/ad" ya da yalnız "ad". Ne numara ne geçerli ad ise "" (Payda'nın
+    /// kendi formuyla aynı kural); boş kutu da "" döner.
+    /// </summary>
+    public static string NormalizeTyped(string raw) => TelegramName.Parse(raw, bare: true) ?? Normalize(raw);
+
+    /// <summary>Bu müşteri Telegram kullanıcı adıyla mı kayıtlı?</summary>
+    public static bool IsUsername(string? value) => !string.IsNullOrEmpty(value) && TelegramName.Parse(value) is { Length: > 0 };
 
     const string Allowed = " +-(). ‪‬‎‏";
 
@@ -150,6 +161,8 @@ public static class PaydaPhone
     /// <summary>Müşteri kartı belge kimliği — Payda canonPhone: yalnız rakamlar; 90…(12) ve 0…(11) → son 10 hane.</summary>
     public static string Canonical(string raw)
     {
+        // Kullanıcı adı: "@aliveli" — Telegram büyük/küçük harf ayırmaz, "@" anahtarda kalır (numarayla çakışmaz).
+        if (TelegramName.Parse(raw) is { } name) return name.ToLowerInvariant();
         var src = raw ?? "";
         if (src.Length > 30) src = src[..30];
         var digits = new string(src.Where(char.IsDigit).ToArray());
@@ -165,6 +178,7 @@ public static class PaydaPhone
         var canonical = Canonical(raw);
         if (canonical.Length == 0) return [];
         var result = new List<string> { canonical };
+        if (canonical[0] == '@') return result;
         if (canonical.StartsWith("00")) result.Add(canonical[2..]);
         else if (canonical.Length > 10) result.Add("00" + canonical);
         return result;
@@ -174,6 +188,7 @@ public static class PaydaPhone
     public static string Mask(string? phone)
     {
         if (string.IsNullOrEmpty(phone)) return "-";
+        if (IsUsername(phone)) return "@…" + phone[^2..];
         var digits = new string(phone.Where(char.IsDigit).ToArray());
         return digits.Length <= 4 ? "…" + digits : "…" + digits[^4..];
     }

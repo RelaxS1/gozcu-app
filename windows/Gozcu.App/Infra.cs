@@ -76,6 +76,25 @@ public sealed class AppSettings
     public string? NotifiedUpdate { get; set; }
     /// <summary>Son çalışan sürüm: güncellemeden sonra "güncellendi" balonu için.</summary>
     public string? LastRunVersion { get; set; }
+    /// <summary>Kendiliğinden kurulumu denenen son sürüm, kaç kez ve ne zaman (kurulamayan pakette döngü olmasın).</summary>
+    public string? UpdateAttemptVersion { get; set; }
+    public int UpdateAttempts { get; set; }
+    public DateTimeOffset UpdateAttemptAt { get; set; }
+    /// <summary>Güncelleme sırasında ana pencere açıktı: yeni sürüm de açık başlasın.</summary>
+    public bool OpenAfterUpdate { get; set; }
+
+    /// <summary>Kendiliğinden kurulum denemesini sayar ve kaydeder. false: bu sürüm yeterince denendi, düğmeyle kurulur.</summary>
+    public bool BeginUpdateAttempt(string version, bool openAfter)
+    {
+        var now = DateTimeOffset.Now;
+        if (!AutoUpdate.AttemptAllowed(version, UpdateAttemptVersion, UpdateAttempts, UpdateAttemptAt, now)) return false;
+        UpdateAttempts = version == UpdateAttemptVersion && UpdateAttempts < AutoUpdate.MaxAttempts ? UpdateAttempts + 1 : 1;
+        UpdateAttemptVersion = version;
+        UpdateAttemptAt = now;
+        OpenAfterUpdate = openAfter;
+        Save();
+        return true;
+    }
     /// <summary>Noktalama düzeltici: açık mı, kısayol ("Ctrl+Alt+N").</summary>
     public bool SentenceFixEnabled { get; set; } = true;
     public string SentenceFixShortcut { get; set; } = Shortcut.Default.ToString();

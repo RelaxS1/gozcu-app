@@ -397,7 +397,7 @@ public sealed class CardWindow : Window
         grid.Children.Add(badge);
         var account = service.AccountFor(chat);
         var titles = Ui.Column(0,
-            Ui.Text(chat?.Phone ?? chat?.ChatName ?? "Numara okunamadı", 14, FontWeights.SemiBold, IsFraud ? Ui.Red : null),
+            Ui.Text(chat?.Phone ?? chat?.ChatName ?? (chat?.IsTelegram == true ? "Kullanıcı adı okunamadı" : "Numara okunamadı"), 14, FontWeights.SemiBold, IsFraud ? Ui.Red : null),
             Ui.Caption(string.Join(" · ", new[] { chat?.AppName, account is null ? "Hesap eşlenmedi" : "Hesap: " + account }.Where(s => s is not null))));
         titles.Margin = new Thickness(9, 0, 6, 0);
         Grid.SetColumn(titles, 1);
@@ -429,7 +429,11 @@ public sealed class CardWindow : Window
     {
         var chat = service.CurrentChat;
         if (chat?.Phone is null)
-            return Ui.Caption(chat?.ChatName is not null
+            return Ui.Caption(chat?.IsTelegram == true
+                ? (chat.PeerId is not null
+                    ? "Telegram numarayı göstermiyor. Kişinin profilini aç, Gözcü kullanıcı adını okur; ya da Kaydet formuna bir kez yaz (@ad)."
+                    : "Telegram numarayı göstermiyor. Kaydet formuna kullanıcı adını bir kez yaz (@ad), Gözcü bu kişiyle hatırlar.")
+                : chat?.ChatName is not null
                 ? "Rehberde kayıtlı kişi; WhatsApp numarasını göstermiyor. Kaydet formunda numarayı bir kez yaz, Gözcü bu kişiyle hatırlar."
                 : "Bu sohbette numara okunamadı. Kaydet formunda numarayı elle yazabilirsin.", wrap: true);
         return service.CustomerState switch
@@ -578,6 +582,7 @@ public sealed class CardWindow : Window
         var button = Ui.Button(content, () =>
         {
             open = open == panel ? Drawer.None : panel;
+            if (open == Drawer.Snippets) service.RefreshFromPayda();
             Render();
         }, tip: tip, small: true);
         return button;

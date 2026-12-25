@@ -54,5 +54,52 @@ public static partial class SelfTest
         service.Changed -= Watch;
         r.Check(saved && !states.Contains(CustomerState.Loading) && service.CustomerState == CustomerState.Found,
             "kayıttan sonra kart boşalmadı (yükleniyor'a düşmeden tazelendi)", string.Join(",", states.Distinct()));
+
+        // 4) Payda'daki değişiklik yeniden başlatmadan gelir: hesap, banka, liste ve ortak metin; açık müşteri kartı sıfırlanmaz.
+        static string Names(params string[] items) => """{"arrayValue":{"values":[""" + string.Join(",", items.Select(i => $$"""{"stringValue":"{{i}}"}""")) + "]}}";
+        static string Project(string account, string bank, string list) => $$"""{"fields":{"name":{"stringValue":"Demo"},"accounts":{{Names("Mia", account)}},"banks":{{Names("Akbank", bank)}},"fiyatListeBasliklari":{{Names(list)}} }}""";
+        static string Content(string body) => $$$"""{"fields":{"snippets":{"mapValue":{"fields":{"Banka Bilgileri":{"arrayValue":{"values":[{"mapValue":{"fields":{"title":{"stringValue":"Almancı Revolut"},"body":{"stringValue":"{{{body}}}"}}}}]}}}}}}}""";
+        fake.ProjectBody = Project("Lara", "Ziraat", "Liste 1");
+        fake.ContentBody = Content("eski IBAN");
+        var changes = 0;
+        service.SnippetsChanged += () => changes++;
+        await service.SyncNowAsync(true);
+        var replies = new RepliesStore(Path.Combine(Path.GetTempPath(), "gozcu-yanit-" + Guid.NewGuid() + ".json"), persists: false);
+        replies.SyncPayda(service.Snippets);
+        replies.Import([("Almancı Revolut", "/alm", "eski IBAN")]);
+        fake.ProjectBody = Project("Shirin", "Twint", "Liste 2");
+        fake.ContentBody = Content("yeni IBAN");
+        var card = service.Customer;
+        service.RefreshFromPayda();
+        for (var i = 0; i < 40 && (changes < 2 || service.Config?.Accounts.Contains("Shirin") != true); i++) await Task.Delay(50);
+        var synced = replies.SyncPayda(service.Snippets);
+        r.Check(service.Config is { } fresh && fresh.Accounts.Contains("Shirin") && fresh.Banks.Contains("Twint") && fresh.PriceListTitles.SequenceEqual(["Liste 2"]),
+            "Payda'da eklenen hesap, banka ve liste yeniden başlatmadan geldi", string.Join(",", service.Config?.Accounts ?? []));
+        r.Check(service.Snippets.Single().Body == "yeni IBAN" && synced == 1 && replies.Library.Replies.Single().Content == "yeni IBAN",
+            "Payda'da değişen metin kartta ve kısayolda yenilendi", $"{service.Snippets.FirstOrDefault()?.Body} · {synced}");
+        r.Check(ReferenceEquals(card, service.Customer) && service.CustomerState == CustomerState.Found, "yenilemede açık müşteri kartı sıfırlanmadı");
+
+        // 5) Telegram: kullanıcı adıyla kart, formdan kayıt, kişiye bağlı hafıza ve aynı adlı iki kişi.
+        var tg = new ChatIdentity("Ferdium", "Ferdium", "Ferdium - Telegram - Telegram Web", IntPtr.Zero, "@AliVeli", null) { IsTelegram = true, PeerId = "42" };
+        service.OnChat(tg);
+        for (var i = 0; i < 30 && service.CustomerState != CustomerState.Found; i++) await Task.Delay(100);
+        r.Check(service.CustomerState == CustomerState.Found && fake.Calls.Any(c => Uri.UnescapeDataString(c.Url).EndsWith("/customers/@aliveli")),
+            "Telegram kullanıcı adıyla müşteri kartı açıldı", fake.Calls.Last().Url);
+        service.OnChat(tg with { Phone = null, ChatName = "Anna", WindowTitle = "Ferdium - Telegram - 2" });
+        r.Check(service.CurrentChat is { Phone: "@AliVeli", FromMemory: true }, "profil kapalıyken kullanıcı adı kişi kimliğinden hatırlandı");
+        service.OnChat(tg with { Phone = null, ChatName = "Anna", PeerId = "43" });
+        r.Check(service.CurrentChat is { Phone: null }, "aynı görünen adlı başka kişiye kullanıcı adı yapışmadı");
+        var desktop = new ChatIdentity("Telegram", "Telegram", "Telegram", IntPtr.Zero, null, "Anna") { IsTelegram = true };
+        service.OnChat(desktop);
+        await service.SubmitTouchAsync("@anna_one", "Mia", "", "Belirtmedi", "refused", "yok", PaydaProjectConfig.NotShown);
+        var sent = fake.Calls.Last(c => c.Url.EndsWith("/logTouch")).Body;
+        service.OnChat(null);
+        service.OnChat(desktop);
+        var remembered = service.CurrentChat?.Phone;
+        await service.SubmitTouchAsync("@anna_two", "Mia", "", "Belirtmedi", "refused", "yok", PaydaProjectConfig.NotShown);
+        service.OnChat(null);
+        service.OnChat(desktop);
+        r.Check(sent.Contains("@anna_one") && remembered == "@anna_one" && service.CurrentChat is { Phone: null },
+            "Telegram uygulamasında ad hatırlandı; aynı adlı ikinci kişi çıkınca ad kimseye bağlanmadı", $"{PaydaPhone.Mask(remembered)} → {service.CurrentChat?.Phone ?? "yok"}");
     }
 }

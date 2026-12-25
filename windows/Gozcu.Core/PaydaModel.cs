@@ -117,6 +117,11 @@ public sealed record PaydaProjectConfig(string Id, string Name, List<string> Acc
     public static readonly string[] DefaultSaleCategories = ["Sohbet", "Video", "Resim"];
     public static readonly string[] DefaultTones = ["Samimi", "Resmi", "Arkadaşça"];
 
+    /// <summary>İçerik aynı mı (listeler sırasıyla)? Arka plan yenilemesi yalnız gerçekten değişince ekranı tazeler.</summary>
+    public bool SameAs(PaydaProjectConfig? other) => other is not null && Id == other.Id && Name == other.Name
+        && Accounts.SequenceEqual(other.Accounts) && Banks.SequenceEqual(other.Banks) && SaleCategories.SequenceEqual(other.SaleCategories)
+        && Tones.SequenceEqual(other.Tones) && PriceListTitles.SequenceEqual(other.PriceListTitles);
+
     /// <summary>Payda'nın "fiyat listesi gösterilmedi" cevabı.</summary>
     public const string NotShown = "Göstermedim";
 }

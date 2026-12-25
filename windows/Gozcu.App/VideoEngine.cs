@@ -207,6 +207,8 @@ public static class VideoProcess
     static readonly object Gate = new();
     static readonly HashSet<Process> Running = [];
 
+    public static bool AnyRunning { get { lock (Gate) return Running.Count > 0; } }
+
     public sealed record Result(int ExitCode, byte[] Output, string Error)
     {
         public string Text => Encoding.UTF8.GetString(Output);

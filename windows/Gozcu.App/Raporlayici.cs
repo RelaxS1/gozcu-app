@@ -199,7 +199,7 @@ public static class Raporlayici
     internal static void OkumaIsle(string hesap, string? numara, string? ad, string iz, DateTime simdi, IntPtr hwnd)
     {
         var belirsiz = iz.Contains("kesin değil", StringComparison.Ordinal);
-        var durumAdi = belirsiz ? "açık hesap belirsiz" : numara is not null ? "numara …" + new string(numara.Where(char.IsDigit).TakeLast(2).ToArray())
+        var durumAdi = belirsiz ? "açık hesap belirsiz" : numara is not null ? (PaydaPhone.IsUsername(numara) ? "kullanıcı adı" : "numara …" + new string(numara.Where(char.IsDigit).TakeLast(2).ToArray()))
             : ad is not null ? "ad var" : "okunamadı";
         var sure = SureDeseni.Match(iz) is { Success: true } m ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : -1;
         var nasil = SayfaDeseni.Match(iz) is { Success: true } s ? s.Groups[1].Value.Trim() : "";
@@ -489,7 +489,7 @@ public static class Raporlayici
             var bicim = new string(ad.Take(40).Select(c => char.IsLetter(c) ? 'x' : char.IsDigit(c) ? '9' : c).ToArray());
             var hesap = bol.Length >= 3 ? bol[1] : "(hesapsız)";
             var ayni = a.NameToPhone.Values.Count(v => v == numara);
-            liste.Add($"{bol[0]} · {hesap} · {bicim} → …{new string(numara.Where(char.IsDigit).TakeLast(2).ToArray())}"
+            liste.Add($"{bol[0]} · {hesap} · {bicim} → {(numara.Length == 0 ? "aynı adlı birden çok kişi" : PaydaPhone.IsUsername(numara) ? "kullanıcı adı" : "…" + new string(numara.Where(char.IsDigit).TakeLast(2).ToArray()))}"
                 + $"{(ayni > 1 ? $" ({ayni} ada bağlı)" : "")}{(Gozcu.Core.ChatHeader.NotAName(ad) ? " · GÜN/DÜĞME YAZISI" : "")}");
         }
         return liste;

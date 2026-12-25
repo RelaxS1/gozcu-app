@@ -308,6 +308,32 @@ public static partial class SelfTest
 
             // 9) Kaynak (Alpin'in makinesi, 10 Ara 2026: fan): kullanıcı dokunmazken sayfaya sorulmuyor; dokununca hemen okunuyor.
             await IdleCostTest(r, hwnd, Command);
+
+            // 10) Telegram servisi: açık kişi sayfanın adresinden (K) ya da açık profil satırından (A) okunur; mesajlardaki "@ad" alınmaz.
+            await Click(hwnd, "sekme 1");
+            await WaitTitle(hwnd, "Ferdium - Mia");
+            var tgSent = await Command("telegram 1 k @AliVeli");
+            var (tgK, _) = await ReadUntil(hwnd, c => c?.Phone == "@AliVeli", 40);
+            r.Check(tgSent && tgK is { Phone: "@AliVeli", IsTelegram: true }, "Telegram Web (K): açık kişinin kullanıcı adı adresten okundu",
+                $"{PaydaPhone.Mask(tgK?.Phone)} · {ChatReader.LastTrace}");
+            await Command("tgkisi 1 @bora_99");
+            var (tgNext, _) = await ReadUntil(hwnd, c => c?.Phone == "@bora_99", 20);
+            r.Check(tgNext?.Phone == "@bora_99", "Telegram Web: başka sohbete geçince kullanıcı adı değişti", PaydaPhone.Mask(tgNext?.Phone));
+            await Command("telegram 1 a 123456789");
+            var (tgA, _) = await ReadUntil(hwnd, c => c?.PeerId == "123456789", 40);
+            r.Check(tgA is { Phone: null, PeerId: "123456789" }, "Telegram Web (A): profil kapalıyken kişi kimliği okundu, mesajdaki \"@ad\" kişi sanılmadı",
+                $"{PaydaPhone.Mask(tgA?.Phone)} · {ChatReader.LastTrace}");
+            await Command("tgkisi 1 123456789 AliVeli");
+            var (tgProfile, _) = await ReadUntil(hwnd, c => c?.Phone is not null, 40);
+            r.Check(tgProfile is { Phone: "@AliVeli", PeerId: "123456789" }, "Telegram Web (A): açık profildeki satırdan kullanıcı adı okundu",
+                $"{PaydaPhone.Mask(tgProfile?.Phone)} · {ChatReader.LastTrace}");
+            await Command("tgkisi 1 555666777 gecis");
+            var (tgSwitch, tgSeen) = await ReadUntil(hwnd, _ => false, 12);
+            r.Check(tgSwitch is { Phone: null, PeerId: "555666777" } && tgSeen.All(p => p.Length == 0),
+                "Telegram Web (A): sohbet değişirken önceki kişinin kullanıcı adı yenisine yapışmadı", string.Join(",", tgSeen.Select(p => PaydaPhone.Mask(p))));
+            await Command("tgkisi 1 -1001234567890");
+            var (tgGroup, _) = await ReadUntil(hwnd, c => c is { PeerId: null, ChatName: null, Phone: null }, 20);
+            r.Check(tgGroup is { PeerId: null, ChatName: null, Phone: null }, "Telegram Web: grup/kanal müşteri sayılmadı");
         }
         catch (Exception e) { r.Check(false, "Ferdium 5 hesap sınaması durdu", e.GetType().Name + ": " + e.Message); }
         finally

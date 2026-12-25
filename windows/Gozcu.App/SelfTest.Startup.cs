@@ -26,6 +26,20 @@ public static partial class SelfTest
         }
         finally { outdated.Close(); }
 
+        // Zorunlu güncelleme: düğmeye basmadan iner ve kurulur; deneme hakkı bittiyse düğme kalır, döngü olmaz.
+        var autoFeed = new FakeGitHub(package, new string('0', 64));   // özet tutmaz: indirilir ama hiçbir zaman çalıştırılmaz
+        var asked = new List<string>();
+        var auto = new StartupGate(new Updater(autoFeed), OpenTools, () => [ready], NoExit, version => { asked.Add(version); return asked.Count == 1; });
+        await auto.VerifyAsync();
+        var downloads = autoFeed.Urls.Count(u => u.EndsWith(".exe"));
+        await auto.VerifyAsync();
+        try
+        {
+            report.Check(downloads == 1 && autoFeed.Urls.Count(u => u.EndsWith(".exe")) == 1 && asked.SequenceEqual(["99.0.0", "99.0.0"]) && launches == 0 && auto.IsVisible,
+                "açılış denetimi: zorunlu güncelleme tıklamadan başladı; ikinci kez hak yokken kendiliğinden denenmedi", $"{downloads} indirme · {string.Join(",", asked)}");
+        }
+        finally { auto.Close(); }
+
         var currentFeed = new FakeGitHub(package, digest, Updater.CurrentVersion, includesPackage: false);
         var granted = false;
         var permissions = new StartupGate(new Updater(currentFeed), OpenTools, () => [granted ? ready : denied, autostart], NoExit);

@@ -33,7 +33,25 @@ public sealed class RepliesStore
     public List<ReadyReplyIssue?> Import(IReadOnlyList<(string, string, string)> items)
     {
         var issues = Library.Import(items);
-        if (issues.All(i => i is null)) Save();
+        if (issues.All(i => i is null)) { Library.SyncWithPayda(snippets, out _); Save(); }
         return issues;
+    }
+
+    IReadOnlyList<PaydaSnippet> snippets = [];
+
+    /// <summary>
+    /// Payda metinleri değişince aktarılmış yanıtlar da güncellenir. Metni değişecekse dosyanın önceki hâli yanına saklanır
+    /// (HazirYanitlar.json.onceki). Dönüş: metni yenilenen yanıt sayısı.
+    /// </summary>
+    public int SyncPayda(IReadOnlyList<PaydaSnippet> fresh)
+    {
+        snippets = fresh;
+        if (LoadError.Length > 0) return 0;
+        var updated = Library.SyncWithPayda(fresh, out var linked);
+        if (updated.Count == 0 && !linked) return 0;
+        if (updated.Count > 0 && persists && File.Exists(path))
+            try { File.Copy(path, path + ".onceki", overwrite: true); } catch (Exception e) { Log.Write("hazır yanıt yedeği: " + e.GetType().Name); }
+        Save();
+        return updated.Count;
     }
 }

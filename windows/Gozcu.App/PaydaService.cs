@@ -28,11 +28,16 @@ public sealed class PaydaService
     DispatcherTimer? syncTimer;
     DispatcherTimer? suggestionTimer;
     string? customerCursor;
-    DateTime lastReminderFetch = DateTime.MinValue, lastSnippetFetch = DateTime.MinValue;
-    bool syncing;
+    DateTime lastReminderFetch = DateTime.MinValue, lastSnippetFetch = DateTime.MinValue, lastConfigFetch = DateTime.MinValue;
+    DateTime lastOnDemand = DateTime.MinValue;
+    bool syncing, syncAgain, syncAgainFull;
+    /// <summary>Payda'daki metin, banka, hesap ve liste değişiklikleri en geç bu kadar sürede ekrana gelir.</summary>
+    static readonly TimeSpan PaydaRefresh = TimeSpan.FromSeconds(60);
 
     public event Action? Changed;
     public event Action? ChatChanged;
+    /// <summary>Payda'daki ortak hazır metinler değişti (ya da ilk kez geldi).</summary>
+    public event Action? SnippetsChanged;
     /// <summary>Liste işaretlerinden biri değişti (yeni durum geldi).</summary>
     public event Action? ListChanged;
 
@@ -265,6 +270,7 @@ public sealed class PaydaService
             if (revision != projectRevision || client != Client) return;
             Config = config;
             RiskThreshold = threshold;
+            lastConfigFetch = DateTime.Now;
             Message = "";
             Log.Write("Payda projesi yüklendi");
             if (!offline) { _ = Client.WarmUpAsync(); _ = RefreshRatesAsync(); }
@@ -297,15 +303,21 @@ public sealed class PaydaService
         customerCursor = null;
         Customer = null;
         CustomerState = CustomerState.Idle;
-        lastReminderFetch = lastSnippetFetch = DateTime.MinValue;
+        lastReminderFetch = lastSnippetFetch = lastConfigFetch = DateTime.MinValue;
     }
 
     // ---------- Sohbet ve müşteri kartı ----------
 
     public void OnChat(ChatIdentity? chat)
     {
+        if (chat is { Phone: { } read, PeerId: not null, NameKey: { } peerKey } && Settings.NameToPhone.GetValueOrDefault(peerKey) != read)
+        {
+            // Telegram Web profili açıkken okunan kullanıcı adı kişi kimliğine bağlanır: profil kapalıyken de bilinir.
+            Settings.NameToPhone[peerKey] = read;
+            Save();
+        }
         if (chat is not null && chat.Phone is null && RememberedPhone(Settings.NameToPhone, chat) is { } remembered)
-            chat = chat with { Phone = remembered };
+            chat = chat with { Phone = remembered, FromMemory = true };
         if (chat?.SameChat(CurrentChat) == true || (chat is null && CurrentChat is null)) return;
         var phoneChanged = chat?.Phone != CurrentChat?.Phone;
         // Yeni mesajla pencere başlığı değişir ("(1) WhatsApp"): bu başka sohbet DEĞİL — açık ses metni, onay vb. korunur.
@@ -469,28 +481,78 @@ public sealed class PaydaService
 
     public async Task SyncNowAsync(bool full)
     {
-        if (syncing || !IsReady || Settings.ProjectId is not { } pid) return;
+        if (!IsReady || Settings.ProjectId is not { } pid) return;
+        // Süren tur varken gelen istek kaybolmaz: tur bitince bir kez daha döner.
+        if (syncing) { syncAgain = true; syncAgainFull |= full; return; }
         syncing = true;
         try
         {
-            if (full || DateTime.Now - lastSnippetFetch > TimeSpan.FromMinutes(5)) await RefreshSnippetsAsync(pid);
+            if (DateTime.Now - lastConfigFetch > PaydaRefresh) await RefreshConfigAsync(pid);
+            if (full || DateTime.Now - lastSnippetFetch > PaydaRefresh) await RefreshSnippetsAsync(pid);
             if (full || DateTime.Now - lastReminderFetch > TimeSpan.FromSeconds(60)) await RefreshRemindersAsync(pid);
             if (Settings.LiveRefresh && (CurrentChat is not null || customerCursor is null)) await RefreshChangedCustomersAsync(pid);
             NotifyDueReminders();
             UpdateUnfilled();
         }
         finally { syncing = false; Raise(); }
+        if (!syncAgain) return;
+        var again = syncAgainFull;
+        syncAgain = syncAgainFull = false;
+        await SyncNowAsync(again);
+    }
+
+    /// <summary>
+    /// Kullanıcı metinleri, formu ya da Payda sayfasını açtı: bekleme süresi dolmasa da Payda'ya hemen sorulur (en çok 5 sn'de bir).
+    /// Eldeki içerik ekranda kalır, yenisi gelince yerine geçer.
+    /// </summary>
+    public void RefreshFromPayda()
+    {
+        if (offline || !IsReady || DateTime.Now - lastOnDemand < TimeSpan.FromSeconds(5)) return;
+        lastOnDemand = DateTime.Now;
+        lastSnippetFetch = lastConfigFetch = DateTime.MinValue;
+        _ = SyncNowAsync(false);
+    }
+
+    /// <summary>
+    /// Hesaplar, bankalar, satış türleri, üsluplar, fiyat listeleri ve uyarı eşiği. Eskiden yalnız açılışta okunuyordu: Payda'daki
+    /// değişiklik Gözcü yeniden başlatılana dek görünmüyordu. Açık müşteri kartı ve form sıfırlanmaz.
+    /// </summary>
+    async Task RefreshConfigAsync(string pid)
+    {
+        var client = Client;
+        var revision = projectRevision;
+        try
+        {
+            var (config, threshold) = await client.ProjectAsync(pid);
+            if (revision != projectRevision || client != Client) return;
+            lastConfigFetch = DateTime.Now;
+            if (config.SameAs(Config) && threshold == RiskThreshold) return;
+            // Boş yanıt (belge okunamadı/yok) eldeki çalışan ayarı silmesin.
+            if (config.Accounts.Count == 0 && config.Banks.Count == 0 && Config is { Accounts.Count: > 0 }) return;
+            Config = config;
+            RiskThreshold = threshold;
+            UpdateSuggestions();
+            Log.Write("Payda ayarları değişti, yenilendi");
+            Raise();
+        }
+        catch (Exception e) { Log.Write("Payda ayarları okunamadı: " + e.Message); }
     }
 
     async Task RefreshSnippetsAsync(string pid)
     {
+        var client = Client;
+        var revision = projectRevision;
         try
         {
-            var list = await Client.SnippetsAsync(pid);
-            SnippetsAllowed = list is not null;
-            Snippets = list ?? [];
+            var list = await client.SnippetsAsync(pid);
+            if (revision != projectRevision || client != Client) return;
             lastSnippetFetch = DateTime.Now;
+            SnippetsAllowed = list is not null;
+            var fresh = list ?? [];
+            if (fresh.SequenceEqual(Snippets)) return;
+            Snippets = fresh;
             UpdateSuggestions();
+            SnippetsChanged?.Invoke();
         }
         catch (Exception e) { Log.Write("hazır metinler okunamadı: " + e.Message); }
     }
@@ -641,14 +703,25 @@ public sealed class PaydaService
     /// </summary>
     internal static string? RememberedPhone(IReadOnlyDictionary<string, string> map, ChatIdentity chat)
     {
-        if (chat.ChatName is not { } name || ChatHeader.NotAName(name)) return null;
-        return chat.NameKey is { } key && map.TryGetValue(key, out var phone) ? phone : null;
+        if (chat.PeerId is null && (chat.ChatName is not { } name || ChatHeader.NotAName(name))) return null;
+        return chat.NameKey is { } key && map.TryGetValue(key, out var phone) && phone.Length > 0 ? phone : null;
     }
 
     void Remember(string phone)
     {
-        if (CurrentChat?.NameKey is { } nameKey && CurrentChat.Phone is null && CurrentChat.ChatName is { } chatName && !ChatHeader.NotAName(chatName))
+        if (phone.Length == 0) return;
+        // Telegram'da aynı görünen adlı iki kişi olabilir ("Anna"). Addan hatırlanan yanlış çıktıysa ad artık kimseye bağlanmaz ("").
+        if (CurrentChat is { FromMemory: true, IsTelegram: true, PeerId: null, NameKey: { } shared, Phone: { } guessed }
+            && PaydaPhone.Canonical(guessed) != PaydaPhone.Canonical(phone))
         {
+            Settings.NameToPhone[shared] = "";
+            Save();
+            CurrentChat = CurrentChat with { Phone = phone, FromMemory = false };
+            return;
+        }
+        if (CurrentChat is { Phone: null, NameKey: { } nameKey } && (CurrentChat.PeerId is not null || CurrentChat.ChatName is { } chatName && !ChatHeader.NotAName(chatName)))
+        {
+            if (Settings.NameToPhone.TryGetValue(nameKey, out var marked) && marked.Length == 0) { CurrentChat = CurrentChat with { Phone = phone }; return; }
             Settings.NameToPhone[nameKey] = phone;
             Save();
             CurrentChat = CurrentChat with { Phone = phone };
@@ -748,7 +821,7 @@ public sealed class PaydaService
     /// <summary>Payda web'deki aynı düğmelerle aynı kayıt: talep kodu, "ne istiyor" metni, banka Görmedi, liste Göstermedim, Almadı.</summary>
     async Task<bool> QuickTouchAsync(string code, string title)
     {
-        if (CurrentChat?.Phone is not { } phone) { Message = "Bu sohbette numara okunamadı."; Raise(); return false; }
+        if (CurrentChat?.Phone is not { } phone) { Message = "Bu sohbette numara ya da kullanıcı adı okunamadı."; Raise(); return false; }
         if (AccountFor(CurrentChat) is not { } account) { Message = "Hesap eşlenmedi — formdan hesabı seç."; Raise(); return false; }
         var ok = await SubmitTouchAsync(PaydaPhone.Normalize(phone), account, code, PaydaCategories.QuickWant(code), "refused", "yok",
             PaydaProjectConfig.NotShown);
@@ -771,7 +844,7 @@ public sealed class PaydaService
             Message = block ? (fraud ? "Dolandırıcı olarak işaretlendi — tüm hesaplarda geçerli." : "Engellendi — tüm hesaplarda geçerli.") : "Engel kaldırıldı.";
             if (block && fraud && await Client.CustomerAsync(pid, phone) is { Fraud: false })
             {
-                Message = "Bu numara zaten engelliydi; Payda’nın şu anki sürümü engelin üstüne “Dolandırıcı” yazamıyor. Yönetici engeli kaldırıp yeniden işaretlesin ya da Payda güncellensin.";
+                Message = "Bu müşteri zaten engelliydi; Payda’nın şu anki sürümü engelin üstüne “Dolandırıcı” yazamıyor. Yönetici engeli kaldırıp yeniden işaretlesin ya da Payda güncellensin.";
                 LoadCustomer(true, keepShown: true);
                 return false;
             }

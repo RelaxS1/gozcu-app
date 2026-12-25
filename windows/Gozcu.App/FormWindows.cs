@@ -189,7 +189,9 @@ public sealed class FormContent : UserControl
     {
         if (service.Config is not { } config) return;
         var grid = new Ui.FormGrid(128);
-        var phoneBox = new TextBox { Text = phone, Width = 240, HorizontalAlignment = HorizontalAlignment.Left };
+        var phoneBox = new TextBox { Text = phone, Width = 240, HorizontalAlignment = HorizontalAlignment.Left,
+            ToolTip = "Numara (+41 79 …) ya da Telegram kullanıcı adı (@aliveli)" };
+        System.Windows.Automation.AutomationProperties.SetName(phoneBox, "Müşteri numarası veya Telegram kullanıcı adı");
         phoneBox.TextChanged += (_, _) => phone = phoneBox.Text;
         var numberEntry = Ui.Column(4, phoneBox);
         if (ocrSuggestion is { } candidate)
@@ -205,7 +207,8 @@ public sealed class FormContent : UserControl
             numberEntry.Children.Add(useNumber);
             phoneBox.TextChanged += (_, _) => useNumber.IsEnabled = string.IsNullOrWhiteSpace(phoneBox.Text);
         }
-        grid.AddRow("Müşteri", numberEntry, draft?.Phone?.Source);
+        grid.AddRow("Müşteri", numberEntry, draft?.Phone is null ? "Numara ya da Telegram kullanıcı adı (@ad)"
+            : service.CurrentChat?.FromMemory == true ? "Bu kişi için daha önce yazdığın; yanlışsa düzelt" : draft.Phone.Source);
         grid.AddRow("Hesap", Pick(config.Accounts, account, v => { account = v; Refresh(); }), accountSource ?? draft?.Account?.Source);
         if (IsSale)
         {
@@ -308,7 +311,12 @@ public sealed class FormContent : UserControl
             error.Text = "Payda projesi değişti. Kaydı doğru projede yeniden aç.";
             return false;
         }
-        var number = PaydaPhone.Normalize(phone);
+        var number = PaydaPhone.NormalizeTyped(phone);
+        if (number.Length == 0 && !string.IsNullOrWhiteSpace(phone))
+        {
+            error.Text = "Müşteri: geçerli numara ya da Telegram kullanıcı adı yaz (ör. @aliveli — en az 4 karakter; harf, rakam, alt çizgi).";
+            return false;
+        }
         if (account.Length == 0) { error.Text = "Hesap seç."; return false; }
         bool ok;
         submit.IsEnabled = false;
@@ -326,7 +334,7 @@ public sealed class FormContent : UserControl
             }
             else
             {
-                if (number.Length == 0) { error.Text = "Görüşme için müşteri numarası gerekli."; return false; }
+                if (number.Length == 0) { error.Text = "Görüşme için müşteri numarası ya da kullanıcı adı gerekli."; return false; }
                 var option = ChosenTouch;
                 if (CamChosen) ApplyCamRule();   // sohbetten gelen öneri ezilse bile kayıt "hiçbir şey gösterilmedi"
                 var text = want.Trim();
@@ -359,8 +367,8 @@ public static class BlockContent
         var title = mode switch { BlockMode.Fraud => "Dolandırıcı olarak işaretle", BlockMode.Block => "Engelle", _ => "Engeli kaldır" };
         var explain = mode switch
         {
-            BlockMode.Fraud => "Bu numara Payda’da DOLANDIRICI olarak işaretlenir ve TÜM hesaplarda engellenir. Ekipten kim bu numarayla yazışırsa kartında kırmızı “DOLANDIRICI” görür.",
-            BlockMode.Block => "Bu numara TÜM hesaplarda engellenir; başka hesaptan yazarsa da kartta ENGELLİ görünür.",
+            BlockMode.Fraud => "Bu müşteri Payda’da DOLANDIRICI olarak işaretlenir ve TÜM hesaplarda engellenir. Ekipten kim bu numarayla yazışırsa kartında kırmızı “DOLANDIRICI” görür.",
+            BlockMode.Block => "Bu müşteri TÜM hesaplarda engellenir; başka hesaptan yazarsa da kartta ENGELLİ görünür.",
             _ => "Engel (ve varsa Dolandırıcı işareti) kaldırılır. Payda bunu yalnız yönetici ve ortağa izin verir.",
         };
         var noteBox = new TextBox { Width = 400, HorizontalAlignment = HorizontalAlignment.Left };

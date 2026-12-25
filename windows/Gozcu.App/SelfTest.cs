@@ -520,12 +520,16 @@ public static partial class SelfTest
     sealed class FakePayda : HttpMessageHandler
     {
         public readonly List<(string Url, string Body)> Calls = [];
+        /// <summary>Proje belgesi ve ortak metinler (sınama Payda'da değişiklik yapılmış gibi değiştirir).</summary>
+        public string? ProjectBody, ContentBody;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
             var url = request.RequestUri!.ToString();
             Calls.Add((url, body));
             var text = url.EndsWith("/blockCustomer") || url.EndsWith("/logTouch") ? """{"result":{"ok":true}}"""
+                : ProjectBody is not null && url.EndsWith("/projects/pid") ? ProjectBody
+                : ContentBody is not null && url.EndsWith("/shared/content") ? ContentBody
                 : url.Contains("/customers/") ? """{"fields":{"blocked":{"booleanValue":true},"fraud":{"booleanValue":true}}}"""
                 : "{}";
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(text, Encoding.UTF8, "application/json") };
@@ -678,6 +682,20 @@ public static partial class SelfTest
         catch (InvalidDataException) { rejected = true; }
         r.Check(rejected && !File.Exists(Path.Combine(dir, "guncelleme-bozuk", "Gozcu-Kurulum-99.0.0.exe")), "güncelleme: SHA-256 tutmayan paket silindi, kurulmadı");
         r.Check(Updater.InstallerArguments.Contains("/VERYSILENT") && Updater.InstallerArguments.Contains("/RELAUNCH=1"), "güncelleme: sessiz kurulum + yeniden açma bağımsız değişkenleri");
+        // Paket önceden indiyse yeniden indirilmez.
+        var again = new FakeGitHub(package, good);
+        var cached = new Updater(again);
+        await cached.CheckAsync();
+        await cached.DownloadAsync(cached.Available!, folder);
+        r.Check(again.Urls.Count == 1, "güncelleme: önceden inen paket yeniden indirilmedi", $"{again.Urls.Count} istek");
+        // Kurulum başarısız olursa Gözcü kapalı kalmaz: eldeki sürüm yeniden açılır (gerçek cmd ile, sahte kurulum ve sahte uygulama).
+        var relaunch = Path.Combine(dir, "yeniden acildi & (1).cmd");
+        var marker = Path.Combine(dir, "yeniden-acildi.txt");
+        File.WriteAllText(relaunch, $"@echo %1> \"{marker}\"\r\n@exit\r\n");
+        using (System.Diagnostics.Process.Start(Updater.InstallCommand(Path.Combine(Environment.SystemDirectory, "where.exe"), relaunch))) { }
+        for (var i = 0; i < 50 && !File.Exists(marker); i++) await Task.Delay(100);
+        await Task.Delay(100);
+        r.Check(File.Exists(marker) && File.ReadAllText(marker).Contains("--tray"), "güncelleme: kurulum başarısız olunca eldeki sürüm yeniden açıldı");
         await StartupGateTest(r, dir, package, good);
         Directory.Delete(folder, true);
     }

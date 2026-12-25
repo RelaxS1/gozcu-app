@@ -13,6 +13,10 @@ public sealed class ReadyReply
     public bool Enabled { get; set; } = true;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;
     public DateTimeOffset ModifiedAt { get; set; } = DateTimeOffset.Now;
+    /// <summary>Payda'dan aktarıldıysa kaynağı: kategori, başlık ve en son eşitlenen metin. Elle eklenen yanıtta boş.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? PaydaCategory { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? PaydaTitle { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? PaydaBody { get; set; }
 
     [JsonIgnore]
     public string DisplayTitle => Label.Trim().Length > 0 ? Label.Trim()
@@ -72,6 +76,53 @@ public sealed class ReadyReplyLibrary
     public List<ReadyReply> ActiveReplies => ExpansionEnabled ? Replies.Where(r => r.Enabled && Issue(r) is null).ToList() : [];
 
     public ReadyReply? Existing(string content) => Replies.FirstOrDefault(r => r.Content.Trim() == content.Trim());
+
+    /// <summary>
+    /// Payda'dan aktarılmış yanıtları Payda'daki güncel metne çeker (banka/IBAN ya da fiyat Payda'da değişince kısayol eskisini
+    /// yapıştırmasın). Kullanıcının burada kendi değiştirdiği yanıta dokunulmaz; Payda'da silinen metnin yanıtı kalır.
+    /// Bağı olmayan eski aktarımlar: metni aynıysa bağlanır; aktarıldığından beri hiç düzenlenmemişse ve başlığı Payda'da tek bir
+    /// metninkiyle aynıysa o metnin eski kopyasıdır. Dönüş: metni değişen yanıtlar; <paramref name="linked"/>: yalnız bağ yazıldı.
+    /// </summary>
+    public List<ReadyReply> SyncWithPayda(IReadOnlyList<PaydaSnippet> snippets, out bool linked)
+    {
+        linked = false;
+        var updated = new List<ReadyReply>();
+        if (snippets.Count == 0) return updated;
+        foreach (var reply in Replies)
+        {
+            var target = Source(reply, snippets);
+            if (target is null) continue;
+            var previousLabel = reply.PaydaTitle;
+            var firstLink = reply.PaydaBody is null;
+            var untouched = firstLink || Same(reply.Content, reply.PaydaBody!);
+            if (firstLink || reply.PaydaCategory != target.Category || reply.PaydaTitle != target.DisplayTitle) linked = true;
+            reply.PaydaCategory = target.Category;
+            reply.PaydaTitle = target.DisplayTitle;
+            if (previousLabel is not null && reply.Label == previousLabel) reply.Label = target.DisplayTitle;
+            if (!Same(reply.PaydaBody ?? "", target.Body)) { reply.PaydaBody = target.Body; linked = true; }
+            if (!untouched || Same(reply.Content, target.Body)) continue;
+            reply.Content = target.Body;
+            updated.Add(reply);
+        }
+        return updated;
+    }
+
+    static bool Same(string a, string b) => a.Trim() == b.Trim();
+
+    PaydaSnippet? Source(ReadyReply reply, IReadOnlyList<PaydaSnippet> snippets)
+    {
+        if (reply.PaydaTitle is { } title)
+        {
+            var named = snippets.Where(s => s.Category == reply.PaydaCategory && s.DisplayTitle == title).ToList();
+            if (named.Count == 1) return named[0];
+            // Başlık/kategori değişti ya da aynı başlıktan iki tane var: metni aynı olan.
+            return snippets.FirstOrDefault(s => Same(s.Body, reply.PaydaBody ?? reply.Content));
+        }
+        if (snippets.FirstOrDefault(s => Same(s.Body, reply.Content)) is { } same) return same;
+        if ((reply.ModifiedAt - reply.CreatedAt).Duration() > TimeSpan.FromSeconds(2)) return null;
+        var titled = snippets.Where(s => s.DisplayTitle == reply.Label.Trim()).ToList();
+        return titled.Count == 1 && Existing(titled[0].Body) is null ? titled[0] : null;
+    }
 
     /// <summary>Hepsi ya da hiçbiri: bir kısayol sorunluysa hiçbir şey eklenmez; sorunlar sırayla döner.</summary>
     public List<ReadyReplyIssue?> Import(IReadOnlyList<(string Label, string Abbreviation, string Content)> items)

@@ -107,6 +107,11 @@ public sealed class Shell : IDisposable, IShellHost
             MissingRequirements = () => Requirements.Missing().Count,
             OpenPermissions = () => { ShowMain(); main?.ShowPage("İzinler"); },
         };
+        Service.SnippetsChanged += () =>
+        {
+            var count = Replies.SyncPayda(Service.Snippets);
+            if (count > 0) { Log.Write($"Payda'da değişen {count} hazır yanıt güncellendi"); Balloon("Hazır Yanıtlar güncellendi", $"Payda’da değişen {count} metin kısayollarında da yenilendi."); }
+        };
         Service.ChatChanged += UpdateCard;
         Service.Changed += () => ui.BeginInvoke(UpdateCard);
         Service.Notify = (title, body, _) => ui.BeginInvoke(() => Balloon(title, body));
@@ -137,7 +142,8 @@ public sealed class Shell : IDisposable, IShellHost
             ShowMain();
             tray?.ShowBalloonTip(6000, "Gözcü çalışıyor", "Saatin yanındaki simgeden açılır. Payda’ya giriş yapınca sohbet açıkken müşteri kartı görünür.", WinForms.ToolTipIcon.Info);
         }
-        else if (!startHidden) ShowMain();
+        else if (!startHidden || Settings.OpenAfterUpdate) ShowMain();
+        if (Settings.OpenAfterUpdate) { Settings.OpenAfterUpdate = false; Settings.Save(); }
         if (Settings.LastRunVersion is { } last && ReleaseUpdate.IsNewer(Updater.CurrentVersion, last))
             Balloon("Gözcü güncellendi", $"Sürüm {Updater.CurrentVersion} çalışıyor.");
         if (Settings.LastRunVersion != Updater.CurrentVersion) { Settings.LastRunVersion = Updater.CurrentVersion; Settings.Save(); }
@@ -177,18 +183,45 @@ public sealed class Shell : IDisposable, IShellHost
         Updater.Changed += () => ui.BeginInvoke(() => { main?.RenderGeneral(); main?.RenderUpdate(); card.Render(); });
         async void Check()
         {
-            await Updater.CheckAsync();
-            if (Updater.Available is { } u && Settings.NotifiedUpdate != u.Version)
+            if (updateReadyAt is null) await Updater.CheckAsync();
+            if (stopping || Updater.Available is not { } u) return;
+            if (Settings.NotifiedUpdate != u.Version)
             {
                 Settings.NotifiedUpdate = u.Version;
                 Settings.Save();
-                Balloon($"Gözcü {u.Version} hazır", "Güncellemek için bu bildirime tıkla (ya da saatin yanındaki Gözcü simgesi → Güncelle).", update: true);
+                Balloon($"Gözcü {u.Version} hazır", "Bilgisayarı kullanmadığın ilk anda kendiliğinden kurulup yeniden açılacak. Hemen kurmak için tıkla.", update: true);
+            }
+            if (updateReadyAt is null && await Updater.PrepareAsync() && !stopping)
+            {
+                updateReadyAt = Environment.TickCount64;
+                installTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+                installTimer.Tick += (_, _) => InstallWhenQuiet();
+                installTimer.Start();
             }
         }
         // İlk denetim gövde kurulmadan önce Açılış denetiminde yapıldı.
-        updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
+        updateTimer = new DispatcherTimer { Interval = AutoUpdate.CheckEvery };
         updateTimer.Tick += (_, _) => Check();
         updateTimer.Start();
+    }
+
+    long? updateReadyAt;
+    DispatcherTimer? installTimer;
+
+    /// <summary>Paket hazır: kullanıcı bir işin ortasında değilse sessizce kur ve yeniden aç.</summary>
+    async void InstallWhenQuiet()
+    {
+        if (stopping || Updater.Busy || updateReadyAt is not { } since || Updater.Available is not { } update) return;
+        var busy = dialog is not null || openingPaydaForm || Service.Busy || translator.Busy || translator.OverlayOpen
+            || Repeater.Shared.IsRepeating || VideoProcess.AnyRunning || main is { IsActive: true };
+        if (!AutoUpdate.MayInstall(TimeSpan.FromMilliseconds(Environment.TickCount64 - since), Native.IdleTime(), busy)) return;
+        if (!Settings.BeginUpdateAttempt(update.Version, openAfter: main is { IsVisible: true })) return;
+        if (await Updater.InstallAsync(Exit) is not null)
+        {
+            // İndirme/başlatma olmadı: baştan denetlenir (paket bu arada değişmiş olabilir).
+            installTimer?.Stop();
+            updateReadyAt = null;
+        }
     }
 
     public async void InstallUpdate()
@@ -416,6 +449,7 @@ public sealed class Shell : IDisposable, IShellHost
         overlay.Stop();
         ChatSignals.Uninstall();
         updateTimer?.Stop();
+        installTimer?.Stop();
         sentences.Dispose();
         translator.Dispose();
         Service.Stop();
@@ -479,7 +513,7 @@ public static class Program
                         MessageBoxButton.OK, MessageBoxImage.Error);
                     app.Shutdown(1);
                 }
-            });
+            }, autoInstall: version => AppSettings.Load().BeginUpdateAttempt(version, openAfter: !startHidden));
             listener = new Thread(() =>
             {
                 WaitHandle[] signals = [stopListener, showSignal];

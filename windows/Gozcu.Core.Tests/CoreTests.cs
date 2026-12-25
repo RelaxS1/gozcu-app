@@ -27,6 +27,71 @@ public class PhoneTests
 
     [Fact] public void HeaderSubjectDropsStatus() => Assert.Equal("+41 79 123 45 67", ChatHeader.Subject("‎+41 79 123 45 67, çevrimiçi"));
 
+    // Payda tests/guvenlik.mjs "28b" ile aynı örnekler: sunucu ile Gözcü aynı kartı bulmalı.
+    [Theory]
+    [InlineData("@AliVeli", "@AliVeli", "@aliveli")]
+    [InlineData(" @ali_veli99 ", "@ali_veli99", "@ali_veli99")]
+    [InlineData("t.me/AliVeli", "@AliVeli", "@aliveli")]
+    [InlineData("https://t.me/AliVeli?text=merhaba", "@AliVeli", "@aliveli")]
+    [InlineData("https://telegram.me/AliVeli/", "@AliVeli", "@aliveli")]
+    [InlineData("t.me/+41791234567", "+41791234567", "41791234567")]
+    [InlineData("@abc", "", "")]
+    [InlineData("@ali veli", "", "")]
+    [InlineData("@../../users", "", "")]
+    [InlineData("@9ali", "", "")]
+    [InlineData("aliveli", "", "")]
+    [InlineData("+41 79 123 45 67", "+41791234567", "41791234567")]
+    public void TelegramUsernameIsOneCustomerKey(string raw, string normalized, string canonical)
+    {
+        Assert.Equal(normalized, PaydaPhone.Normalize(raw));
+        Assert.Equal(canonical, PaydaPhone.Canonical(raw));
+    }
+
+    [Fact] public void TypedBareNameIsAccepted()
+    {
+        Assert.Equal("@AliVeli", PaydaPhone.NormalizeTyped("AliVeli"));
+        Assert.Equal("+41791234567", PaydaPhone.NormalizeTyped("+41 79 123 45 67"));
+        Assert.Equal("", PaydaPhone.NormalizeTyped("ali veli"));
+        Assert.Equal("", PaydaPhone.NormalizeTyped("  "));
+    }
+
+    [Fact] public void UsernameLookupAndMask()
+    {
+        Assert.Equal(new[] { "@aliveli" }, PaydaPhone.LookupCandidates("@AliVeli"));
+        Assert.Equal("@…li", PaydaPhone.Mask("@AliVeli"));
+        Assert.Null(PaydaPhone.Detect("@AliVeli"));
+    }
+
+    [Theory]
+    [InlineData("https://web.telegram.org/k/#@AliVeli", "@AliVeli", null)]
+    [InlineData("https://web.telegram.org/k/#@ali_veli_99", "@ali_veli_99", null)]
+    [InlineData("https://web.telegram.org/k/#123456789", null, "123456789")]
+    [InlineData("https://web.telegram.org/a/#123456789", null, "123456789")]
+    [InlineData("https://web.telegram.org/a/#-1001234567890_12", null, "-1001234567890")]
+    [InlineData("https://web.telegram.org/k/", null, null)]
+    public void TelegramWebAddressNamesTheOpenPerson(string url, string? username, string? peer)
+    {
+        var web = TelegramWeb.FromUrl(url)!;
+        Assert.Equal(username, web.Username);
+        Assert.Equal(peer, web.PeerId);
+    }
+
+    [Theory]
+    [InlineData("https://web.whatsapp.com/")]
+    [InlineData("https://web.telegram.org.example.com/k/#@AliVeli")]
+    [InlineData("http://web.telegram.org/k/#@AliVeli")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void OtherPagesAreNotTelegram(string? url) => Assert.Null(TelegramWeb.FromUrl(url));
+
+    [Fact] public void ProfileRowNeedsItsLabel()
+    {
+        Assert.Equal("@AliVeli", TelegramWeb.FromProfileRow("@AliVeli Username"));
+        Assert.Equal("@AliVeli", TelegramWeb.FromProfileRow("@AliVeli Kullanıcı adı"));
+        Assert.Null(TelegramWeb.FromProfileRow("@AliVeli yazdı mı?"));
+        Assert.Null(TelegramWeb.FromProfileRow("@AliVeli"));
+    }
+
     [Fact] public void MaskShowsLastFour() => Assert.Equal("…4567", PaydaPhone.Mask("+41 79 123 45 67"));
 }
 
@@ -307,6 +372,51 @@ public class ReadyReplyTests
         Assert.All(ok, Assert.Null);
         Assert.Equal(3, library.Replies.Count);
         Assert.NotNull(library.Existing("  Akbank TR11 "));
+    }
+
+    static List<PaydaSnippet> Bank(string body, string title = "Almancı Revolut") => [new("Banka Bilgileri", title, body), new("Fiyat Listesi", "Fiyat Listesi", "10.-")];
+
+    [Fact] public void ImportedReplyFollowsPayda()
+    {
+        var library = new ReadyReplyLibrary();
+        library.Import([("Almancı Revolut", "/alm", "eski IBAN")]);
+        Assert.Empty(library.SyncWithPayda(Bank("eski IBAN"), out var linked));
+        Assert.True(linked);
+        Assert.Single(library.SyncWithPayda(Bank("yeni IBAN"), out _));
+        Assert.Equal("yeni IBAN", library.Replies[0].Content);
+        Assert.Equal("/alm", library.Replies[0].Abbreviation);
+        Assert.Empty(library.SyncWithPayda(Bank("yeni IBAN"), out linked));
+        Assert.False(linked);
+        // Başlık değişirse de izlenir.
+        library.SyncWithPayda(Bank("yeni IBAN", "Revolut"), out _);
+        Assert.Single(library.SyncWithPayda(Bank("üçüncü IBAN", "Revolut"), out _));
+        Assert.Equal("üçüncü IBAN", library.Replies[0].Content);
+        Assert.Equal("Revolut", library.Replies[0].Label);
+        // Payda'da silinen metnin yanıtı kalır; okunamayan (boş) liste hiçbir şeyi değiştirmez.
+        Assert.Empty(library.SyncWithPayda([new("Diğer", "Başka", "x")], out _));
+        Assert.Empty(library.SyncWithPayda([], out _));
+        Assert.Equal("üçüncü IBAN", library.Replies[0].Content);
+    }
+
+    [Fact] public void OwnEditsAreNeverOverwritten()
+    {
+        var library = new ReadyReplyLibrary();
+        library.Import([("Almancı Revolut", "/alm", "eski IBAN")]);
+        library.SyncWithPayda(Bank("eski IBAN"), out _);
+        library.Replies[0].Content = "eski IBAN + kendi notum";
+        Assert.Empty(library.SyncWithPayda(Bank("yeni IBAN"), out _));
+        Assert.Equal("eski IBAN + kendi notum", library.Replies[0].Content);
+    }
+
+    [Fact] public void OldImportWithoutLinkIsRepairedOnlyWhenUntouched()
+    {
+        var now = DateTimeOffset.Now;
+        var library = new ReadyReplyLibrary();
+        library.Replies.Add(new ReadyReply { Label = "Almancı Revolut", Abbreviation = "/alm", Content = "eski IBAN", CreatedAt = now, ModifiedAt = now });
+        library.Replies.Add(new ReadyReply { Label = "Fiyat Listesi", Abbreviation = "/fiyat", Content = "kendi listem", CreatedAt = now, ModifiedAt = now.AddMinutes(3) });
+        Assert.Single(library.SyncWithPayda(Bank("yeni IBAN"), out _));
+        Assert.Equal("yeni IBAN", library.Replies[0].Content);
+        Assert.Equal("kendi listem", library.Replies[1].Content);
     }
 
     [Fact] public void LibraryRoundTrip()

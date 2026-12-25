@@ -21,7 +21,7 @@ public sealed partial class MainWindow
             Ui.Check("Hata raporlarını otomatik gönder (numara ve mesaj gönderilmez)", service.Settings.SendReports,
                 v => { service.Settings.SendReports = v; service.Settings.Save(); })));
         var updater = shell.Updater;
-        var status = Ui.Caption(updater.Available is { } u ? $"Yeni sürüm hazır: {u.Version}" : "Yeni sürüm çıkınca burada ve saatin yanında uyarı görünür.", wrap: true);
+        var status = Ui.Caption(updater.Available is { } u ? $"Yeni sürüm hazır: {u.Version}" : "Yeni sürüm çıkınca kendiliğinden iner ve bilgisayarı kullanmadığın bir anda kurulur. Burada ve saatin yanında uyarı görünür.", wrap: true);
         if (updater.Available is not null) status.Foreground = Ui.Green;
         var updateRow = Ui.Row(8);
         if (updater.Available is { } available)

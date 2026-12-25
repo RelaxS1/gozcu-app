@@ -75,7 +75,7 @@
     if (!control) return;
     let text = '';
     try { text = fs.readFileSync(control, 'utf8').trim(); } catch { return; }
-    const [seq, verb, a, b] = text.split(/\s+/);
+    const [seq, verb, a, b, c] = text.split(/\s+/);
     if (!seq || seq === last) return;
     last = seq;
     let note = '';
@@ -86,6 +86,12 @@
         if (b === 'odaksiz') { keepShell = true; document.getElementById('ayar').focus(); }   // odak Ferdium'un kendi kabuğunda kalır
       } else if (verb === 'sohbet') {
         await services[i].wv.executeJavaScript(`window.sinamaAc(${Number(b)}, ${i === active})`);
+      } else if (verb === 'telegram') {
+        // telegram N <sürüm: k|a> <adres parçası>
+        await services[i].wv.loadURL(`https://web.telegram.org/${b}/#${c || ''}`);
+      } else if (verb === 'tgkisi') {
+        // tgkisi N <adres parçası> [profil kullanıcı adı | gecis]
+        await services[i].wv.executeJavaScript(`window.sinamaKisi(${JSON.stringify(b || '')}, ${JSON.stringify(c || '')})`);
       } else if (verb === 'gercekci') {
         services[i].wv.setZoomFactor(0.75);   // Ferdium'da servis yakınlaştırması (Ctrl+-)
         await services[i].wv.executeJavaScript(`window.sinamaGercekci('${b || 'derin'}')`);   // "Bugün" / "Engelle" + başlık biçimi

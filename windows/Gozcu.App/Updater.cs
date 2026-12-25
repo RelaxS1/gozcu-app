@@ -6,7 +6,8 @@ using Gozcu.Core;
 namespace Gozcu.App;
 
 /// <summary>
-/// Açılış ve kullanım sırasında son kararlı sürümü denetler. Kurulum kullanıcı seçince başlar.
+/// Açılışta ve kullanım sırasında son kararlı sürümü denetler, paketi arka planda indirir. Kurulumun ne zaman başlayacağına
+/// kabuk karar verir (bkz. <see cref="AutoUpdate"/>); kullanıcı düğmeyle hemen de başlatabilir.
 /// </summary>
 public sealed class Updater
 {
@@ -76,6 +77,8 @@ public sealed class Updater
     {
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, update.AssetName);
+        // Arka planda önceden inen paket, özeti hâlâ tutuyorsa yeniden indirilmez.
+        if (update.Sha256 is { } known && File.Exists(path) && await HashAsync(path) == known) return path;
         using (var response = await http.GetAsync(update.DownloadUrl, HttpCompletionOption.ResponseHeadersRead))
         {
             response.EnsureSuccessStatusCode();
@@ -84,9 +87,7 @@ public sealed class Updater
         }
         if (update.Sha256 is { } expected)
         {
-            string actual;
-            await using (var stream = File.OpenRead(path)) actual = Convert.ToHexString(await SHA256.HashDataAsync(stream)).ToLowerInvariant();
-            if (actual != expected)
+            if (await HashAsync(path) != expected)
             {
                 File.Delete(path);
                 throw new InvalidDataException("İndirilen dosya bozuk (SHA-256 tutmadı); kurulmadı.");
@@ -94,6 +95,31 @@ public sealed class Updater
         }
         return path;
     }
+
+    static async Task<string> HashAsync(string path)
+    {
+        await using var stream = File.OpenRead(path);
+        return Convert.ToHexString(await SHA256.HashDataAsync(stream)).ToLowerInvariant();
+    }
+
+    static string Folder => Path.Combine(Path.GetTempPath(), "Gozcu-Guncelleme");
+
+    /// <summary>Yeni sürümün paketini kullanıcıyı bekletmeden indirir. true: kuruluma hazır.</summary>
+    public async Task<bool> PrepareAsync()
+    {
+        if (Available is not { } update || Busy) return false;
+        try { await DownloadAsync(update, Folder); return true; }
+        catch (Exception e) { Log.Write("güncelleme indirilemedi: " + e.GetType().Name); return false; }
+    }
+
+    /// <summary>
+    /// Kurulum komutu. Kurulum başarısız olursa (dosya kilitli, disk dolu) Gözcü kapalı kalmasın: eldeki sürüm yeniden açılır.
+    /// Başarılı kurulum Gözcü'yü kendisi açar (/RELAUNCH=1).
+    /// </summary>
+    public static ProcessStartInfo InstallCommand(string installer, string app) =>
+        new(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+            $"/d /s /c \"\"{installer}\" {InstallerArguments} || start \"\" \"{app}\" --tray\"")
+        { UseShellExecute = false, CreateNoWindow = true };
 
     /// <summary>İndir → doğrula → kurulumu başlat → Gözcü'yü kapat (kurulum bitince yeniden açar). Hata metni ya da null.</summary>
     public async Task<string?> InstallAsync(Action exit)
@@ -103,8 +129,8 @@ public sealed class Updater
         Changed?.Invoke();
         try
         {
-            var path = await DownloadAsync(update, Path.Combine(Path.GetTempPath(), "Gozcu-Guncelleme"));
-            Process.Start(new ProcessStartInfo(path, InstallerArguments) { UseShellExecute = true });
+            var path = await DownloadAsync(update, Folder);
+            using (Process.Start(InstallCommand(path, Environment.ProcessPath ?? "Gozcu.exe"))) { }
             Log.Write($"güncelleme başlatıldı: {CurrentVersion} → {update.Version}");
             exit();
             return null;

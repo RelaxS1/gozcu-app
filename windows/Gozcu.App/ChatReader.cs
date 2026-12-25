@@ -11,8 +11,15 @@ namespace Gozcu.App;
 public sealed record ChatIdentity(string ProcessName, string AppName, string WindowTitle, IntPtr Hwnd, string? Phone, string? ChatName)
 {
     /// <summary>Kayıtlı kişi için hatırlanan numaranın anahtarı. Ferdium'da hesaba bağlı: iki hesaptaki aynı ad farklı kişidir.</summary>
-    public string? NameKey => ChatName is null ? null : AccountKey.Length > 0 ? $"{ProcessName}|{AccountKey}|{ChatName}" : $"{ProcessName}|{ChatName}";
+    public string? NameKey => PeerId is { } peer ? $"{ProcessName}|{AccountKey}|tg#{peer}" : ChatName is null ? null : AccountKey.Length > 0 ? $"{ProcessName}|{AccountKey}|{ChatName}" : $"{ProcessName}|{ChatName}";
     /// <summary>Sohbet ipuçlarının bağlandığı anahtar: numara, yoksa kişi adı, yoksa pencere.</summary>
+    /// <summary>Telegram Web'in kişi kimliği (adres çubuğundan). Telegram'da görünen ad benzersiz değildir; varsa hafıza buna bağlanır.</summary>
+    public string? PeerId { get; init; }
+    /// <summary>Numara/kullanıcı adı bu sohbetten okunmadı, daha önce yazılandan hatırlandı.</summary>
+    public bool FromMemory { get; init; }
+    /// <summary>Sohbet Telegram'da mı (Telegram uygulaması ya da Ferdium/tarayıcıda Telegram Web)?</summary>
+    public bool IsTelegram { get; init; }
+
     public string ConversationKey => Phone ?? NameKey ?? $"{ProcessName}|{WindowTitle}";
 
     /// <summary>Hesap eşlemesi anahtarı. Ferdium başlığı "Ferdium - &lt;servis&gt; - …" → servis adı (açık WhatsApp hesabı).</summary>
@@ -29,7 +36,7 @@ public sealed record ChatIdentity(string ProcessName, string AppName, string Win
 
     public string MapKey => $"{ProcessName.ToLowerInvariant()}|{AccountKey}";
 
-    public bool SameChat(ChatIdentity? other) => other is not null && other.Hwnd == Hwnd && other.Phone == Phone
+    public bool SameChat(ChatIdentity? other) => other is not null && other.Hwnd == Hwnd && other.Phone == Phone && other.PeerId == PeerId
         && other.ChatName == ChatName && other.WindowTitle == WindowTitle;
 }
 
@@ -85,6 +92,7 @@ public static partial class ChatReader
         if (ChatApps.TryGetValue(name, out var app)) return (name, app);
         if (name.StartsWith("WhatsApp", StringComparison.OrdinalIgnoreCase)) return (name, "WhatsApp");
         if (Browsers.Contains(name) && title.Contains("WhatsApp", StringComparison.OrdinalIgnoreCase)) return (name, "WhatsApp Web");
+        if (Browsers.Contains(name) && title.Contains("Telegram", StringComparison.OrdinalIgnoreCase)) return (name, "Telegram Web");
         if (ExtraChatWindow?.Invoke(name, title) == true) return (name, "Sınama");
         return null;
     }
@@ -113,9 +121,19 @@ public static partial class ChatReader
         if (app is null) return null;
         var title = Native.WindowTitle(hwnd);
         (string? Phone, string? Name) header = (null, null);
+        lastTelegram = null;
         try { header = ReadHeader(hwnd, refreshHeader); }
         catch (Exception e) { Log.Write("başlık okunamadı: " + e.GetType().Name); }
-        return new ChatIdentity(app.Value.Process, app.Value.App, title, hwnd, header.Phone, header.Phone is null ? header.Name : null);
+        // ReadHeader aynı iş parçacığında çalışır; Telegram Web'in adresinden okunan kişi burada eklenir.
+        var telegram = lastTelegram;
+        // Başlığında "Telegram" geçen ama Telegram Web olmayan bir tarayıcı sekmesi sohbet değildir.
+        if (telegram is null && app.Value.App == "Telegram Web") return null;
+        var phone = telegram?.Username ?? header.Phone;
+        return new ChatIdentity(app.Value.Process, app.Value.App, title, hwnd, phone, phone is null ? header.Name : null)
+        {
+            PeerId = telegram?.PeerId,
+            IsTelegram = telegram is not null || app.Value.App.StartsWith("Telegram", StringComparison.Ordinal),
+        };
     }
 
     static readonly PropertyCondition NotOffscreen = new(AutomationElement.IsOffscreenProperty, false);
@@ -220,6 +238,18 @@ public static partial class ChatReader
             return (null, null);
         }
         if (scope is not null) trace.Append($"sayfa: {scope.How}{(scope.Shared ? ", üst üste sayfalar" : "")} · ");
+        if (scope is not null && ReadTelegramWeb(scope, trace) is { } telegram)
+        {
+            lastTelegram = telegram;
+            // Sohbet seçili değil ya da grup/kanal (eksi kimlik): kart açılmaz, listedeki bir ad kişi sanılmaz.
+            if (telegram is { Username: null, PeerId: null } || telegram.PeerId?.StartsWith('-') == true)
+            {
+                Volatile.Write(ref headerRegion, null);
+                Volatile.Write(ref probe, null);
+                lastTelegram = null;
+                return (null, null);
+            }
+        }
         if (scope is { Shared: true } || scope?.How == "WebView2 penceresi")
         {
             // Ferdium: nokta sorusu gizli hesaba değebilir → yalnız açık hesabın sayfasının içinde okunur.

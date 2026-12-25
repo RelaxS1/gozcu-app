@@ -11,6 +11,7 @@ sealed class StartupGate : Window
     readonly Action openTools;
     readonly Action exitApp;
     readonly Func<IReadOnlyList<Requirement>> readRequirements;
+    readonly Func<string, bool>? autoInstall;
     readonly CancellationTokenSource lifetime = new();
     readonly TextBlock releaseStatus = Ui.Caption("Sürüm denetleniyor…", wrap: true);
     readonly TextBlock updateError = Ui.Caption("", wrap: true);
@@ -22,8 +23,9 @@ sealed class StartupGate : Window
     bool finished;
 
     public StartupGate(Updater updater, Action openTools,
-        Func<IReadOnlyList<Requirement>>? readRequirements = null, Action? exitApp = null)
+        Func<IReadOnlyList<Requirement>>? readRequirements = null, Action? exitApp = null, Func<string, bool>? autoInstall = null)
     {
+        this.autoInstall = autoInstall;
         this.updater = updater;
         this.openTools = openTools;
         this.exitApp = exitApp ?? (() => Application.Current.Shutdown());
@@ -100,6 +102,14 @@ sealed class StartupGate : Window
                 ? $"Gözcü’yü açmak için {required.Version} sürümüne güncelle."
                 : await version;
             RenderPermissions(requirements);
+            // Güncelleme zorunlu: düğmeye basılması beklenmez. Aynı sürüm kurulamadıysa düğme kalır.
+            if (updater.Available is { } next && autoInstall?.Invoke(next.Version) == true)
+            {
+                releaseStatus.Text = $"Gözcü {next.Version} sürümüne kendiliğinden güncelleniyor. Birazdan yeniden açılacak.";
+                Present();
+                await InstallAsync();
+                return;
+            }
             Present();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
