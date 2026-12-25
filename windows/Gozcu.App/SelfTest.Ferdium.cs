@@ -328,9 +328,11 @@ public static partial class SelfTest
             r.Check(tgProfile is { Phone: "@AliVeli", PeerId: "123456789" }, "Telegram Web (A): açık profildeki satırdan kullanıcı adı okundu",
                 $"{PaydaPhone.Mask(tgProfile?.Phone)} · {ChatReader.LastTrace}");
             await Command("tgkisi 1 555666777 gecis");
-            var (tgSwitch, tgSeen) = await ReadUntil(hwnd, _ => false, 12);
-            r.Check(tgSwitch is { Phone: null, PeerId: "555666777" } && tgSeen.All(p => p.Length == 0),
-                "Telegram Web (A): sohbet değişirken önceki kişinin kullanıcı adı yenisine yapışmadı", string.Join(",", tgSeen.Select(p => PaydaPhone.Mask(p))));
+            // Adres değişene kadarki okumalar hâlâ önceki kişidir ve onun adını taşır (doğru); yeni kimlikte önceki ad OLMAMALI.
+            var tgSeen = new List<string>();
+            var (tgSwitch, _) = await ReadUntil(hwnd, c => { tgSeen.Add($"{c?.PeerId}:{PaydaPhone.Mask(c?.Phone)}"); return false; }, 12);
+            r.Check(tgSwitch is { Phone: null, PeerId: "555666777" } && tgSeen.All(p => !p.StartsWith("555666777:@")),
+                "Telegram Web (A): sohbet değişirken önceki kişinin kullanıcı adı yenisine yapışmadı", string.Join(",", tgSeen));
             await Command("tgkisi 1 -1001234567890");
             var (tgGroup, _) = await ReadUntil(hwnd, c => c is { PeerId: null, ChatName: null, Phone: null }, 20);
             r.Check(tgGroup is { PeerId: null, ChatName: null, Phone: null }, "Telegram Web: grup/kanal müşteri sayılmadı");

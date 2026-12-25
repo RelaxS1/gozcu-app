@@ -18,6 +18,9 @@ public static partial class ChatReader
     /// <summary>Profil satırı araması pahalıdır: aynı kişi için en çok 2 sn'de bir.</summary>
     static (string Peer, long At, string? Username) profileScan;
 
+    /// <summary>Son okunan profil kimindi. Kullanıcı adı tektir: başka kimlikte aynı ad görünüyorsa ekrandaki profil öncekinindir.</summary>
+    static (string Peer, string Username)? profileOwner;
+
     static readonly System.Windows.Automation.Condition UsernameRows = new OrCondition(
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem));
@@ -55,6 +58,7 @@ public static partial class ChatReader
         lock (telegramLock)
             if (profileScan.Peer == peer && (profileScan.Username is not null || Environment.TickCount64 - profileScan.At < 2000)) return profileScan.Username;
         var username = ScanProfile(scope);
+        lock (telegramLock) if (profileOwner is { } owner && owner.Peer != peer && owner.Username == username) username = null;
         if (username is not null)
         {
             // Sohbet değişirken önceki kişinin profili ~300 ms daha ekranda kalır (geçiş canlandırması) ama adres yenisidir:
@@ -62,7 +66,11 @@ public static partial class ChatReader
             Thread.Sleep(600);
             if (ScanProfile(scope) != username || TelegramWeb.FromUrl(Address(scope.Doc))?.PeerId != peer) username = null;
         }
-        lock (telegramLock) profileScan = (peer, Environment.TickCount64, username);
+        lock (telegramLock)
+        {
+            profileScan = (peer, Environment.TickCount64, username);
+            if (username is not null) profileOwner = (peer, username);
+        }
         return username;
     }
 

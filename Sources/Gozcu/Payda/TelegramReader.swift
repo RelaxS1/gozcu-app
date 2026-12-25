@@ -67,6 +67,8 @@ enum TelegramReader {
 
     /// Aynı kişi için profil araması en çok 2 sn'de bir (tek okuma kuyruğundan çağrılır).
     nonisolated(unsafe) private static var scan: (peer: String, at: Date, username: String?) = ("", .distantPast, nil)
+    /// Son okunan profil kimindi. Kullanıcı adı tektir: başka kimlikte aynı ad görünüyorsa ekrandaki profil öncekinindir.
+    nonisolated(unsafe) private static var owner: (peer: String, username: String)?
     private static let lock = NSLock()
 
     /// Sayfa Telegram Web değilse nil. Grup/kanalda ya da sohbet seçili değilken alanlar boştur.
@@ -76,12 +78,14 @@ enum TelegramReader {
         guard let peer = web.peerID else { return web }
         lock.lock()
         let last = scan
+        let previous = owner
         lock.unlock()
         if last.peer == peer, last.username != nil || Date().timeIntervalSince(last.at) < 2 {
             web.username = last.username
             return web
         }
         var username = profileUsername(area)
+        if let previous, previous.peer != peer, previous.username == username { username = nil }
         if username != nil {
             // Sohbet değişirken önceki kişinin profili kısa süre ekranda kalır ama adres yenisidir: canlandırma bitince
             // ad hâlâ aynıysa ve adres değişmediyse bu kişinindir.
@@ -90,6 +94,7 @@ enum TelegramReader {
         }
         lock.lock()
         scan = (peer, Date(), username)
+        if let username { owner = (peer, username) }
         lock.unlock()
         web.username = username
         return web
