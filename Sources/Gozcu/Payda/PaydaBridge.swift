@@ -40,6 +40,8 @@ final class PaydaBridge: ObservableObject {
     var lastSnippetFetch = Date.distantPast
     var lastConfigFetch = Date.distantPast
     var lastOnDemand = Date.distantPast
+    var lastProjectsFetch = Date.distantPast
+    private var lastConfigError = ""
     var syncing = false
     var syncAgain = false
     var syncAgainFull = false
@@ -157,6 +159,7 @@ final class PaydaBridge: ObservableObject {
     func loadProjects() async {
         do {
             projects = try await client.projects()
+            lastProjectsFetch = Date()
             Self.log("projeler: \(projects.count)")
             if settings.projectID == nil, projects.count == 1 { selectProject(projects[0].id) }
             else if let pid = settings.projectID { await loadConfig(pid) }
@@ -192,27 +195,46 @@ final class PaydaBridge: ObservableObject {
     }
 
     /// Payda'da SONRADAN eklenen hesap/banka/fiyat listesi gibi proje ayarlarını yeniden çeker.
-    /// `loadConfig`'in aksine müşteri kartına ve canlı senkrona dokunmaz; sayfa açılınca ve "Yenile"
-    /// düğmesinde çağrılır, böylece "yeni eklediğim hesap görünmüyor" durumu kalkar.
+    /// `loadConfig`'in aksine müşteri kartına ve canlı senkrona dokunmaz; eşitleme turunda (20 sn), sayfa
+    /// açılınca ve "Yenile" düğmesinde çağrılır. Ne değiştiyse ekranda yazar ("Payda’dan geldi: yeni hesap Shirin").
     func refreshConfig() async {
         guard signedInEmail != nil, let pid = settings.projectID else { return }
         do {
             let revision = projectRevision
             let loaded = try await client.project(pid)
-            guard revision == projectRevision else { return }
+            guard revision == projectRevision else { return }   // beklerken proje değiştirildi
             lastConfigFetch = Date()
+            lastConfigError = ""
             // Boş yanıt (belge okunamadı/yok) eldeki çalışan ayarı silmesin.
             if loaded.config.accounts.isEmpty, loaded.config.banks.isEmpty, config?.accounts.isEmpty == false { return }
             if loaded.config != config || loaded.riskThreshold != riskThreshold {
+                if let config, let text = PaydaChanges.message(PaydaChanges.describe(config, loaded.config)) { message = text }
+                if loaded.riskThreshold != riskThreshold { listEntries = [:] }   // işaretler yeni eşikle yeniden hesaplansın
                 config = loaded.config
                 riskThreshold = loaded.riskThreshold
                 updateSuggestions()
+                onChatChanged?()   // açık sohbet yeni eklenen hesapla eşleşebilir
                 Self.log("config yenilendi: \(loaded.config.accounts.count) hesap, \(loaded.config.banks.count) banka")
             }
         } catch {
-            Self.log("config yenilenemedi: \(error.localizedDescription)")
+            // Her 20 sn denenir: aynı hata günlüğe bir kez yazılır.
+            guard error.localizedDescription != lastConfigError else { return }
+            lastConfigError = error.localizedDescription
+            Self.log("config yenilenemedi: \(lastConfigError)")
         }
     }
+
+    /// Yeni katılınan / adı değişen projeler (seçili projeye dokunmaz).
+    func refreshProjects() async {
+        guard signedInEmail != nil, let loaded = try? await client.projects() else { return }
+        lastProjectsFetch = Date()
+        guard loaded.map(\.id) != projects.map(\.id) || loaded.map(\.name) != projects.map(\.name) else { return }
+        projects = loaded
+        Self.log("projeler yenilendi: \(loaded.count)")
+    }
+
+    /// Payda'ya sık bakmaya değer mi: sohbet uygulaması ya da Gözcü önde.
+    var inUse: Bool { frontChatApp != nil || NSApplication.shared.isActive }
 
     // MARK: - Sohbet izleme
 

@@ -5,8 +5,6 @@ import GozcuCore
 /// "bugün doldurulmadı" sayacı ve seslendirme. Hiçbiri kendiliğinden Payda'ya YAZMAZ; yazmalar düğmeyle olur.
 extension PaydaBridge {
     static let syncInterval: TimeInterval = 20
-    /// Payda'daki metin, banka, hesap ve liste değişiklikleri en geç yaklaşık bu kadar sürede ekrana gelir.
-    static let paydaRefresh: TimeInterval = 60
 
     func startSync() {
         notifier.onReminderDone = { [weak self] id in
@@ -47,8 +45,11 @@ extension PaydaBridge {
                     syncNow(full: again)
                 }
             }
-            if Date().timeIntervalSince(lastConfigFetch) > Self.paydaRefresh { await refreshConfig() }
-            if full || Date().timeIntervalSince(lastSnippetFetch) > Self.paydaRefresh { await refreshSnippets(pid) }
+            // Payda'daki yenilik (hesap, banka, tür, hazır not) düğmeye basmadan gelsin.
+            let active = inUse
+            if PaydaChanges.isDue(last: lastConfigFetch, now: Date(), inUse: active) { await refreshConfig() }
+            if full || PaydaChanges.isDue(last: lastSnippetFetch, now: Date(), inUse: active) { await refreshSnippets(pid) }
+            if PaydaChanges.isDue(last: lastProjectsFetch, now: Date(), inUse: false) { await refreshProjects() }
             if full || Date().timeIntervalSince(lastReminderFetch) > 60 { await refreshReminders(pid) }
             // Canlı yenileme yalnız sohbet uygulaması öndeyken (kart/liste görünürken); imleç kaldığı yerden devam eder.
             if settings.liveRefreshOn, currentChat != nil || customerCursor == nil { await refreshChangedCustomers(pid) }
@@ -61,8 +62,9 @@ extension PaydaBridge {
     func refreshFromPayda() {
         guard isReady, persists, Date().timeIntervalSince(lastOnDemand) > 5 else { return }
         lastOnDemand = Date()
-        lastConfigFetch = .distantPast
-        lastSnippetFetch = .distantPast
+        let due = Date().addingTimeInterval(-600)
+        lastConfigFetch = due
+        lastSnippetFetch = due
         syncNow()
     }
 
@@ -93,11 +95,17 @@ extension PaydaBridge {
     func refreshSnippets(_ pid: String) async {
         do {
             let loaded = try await client.snippets(pid)
-            guard pid == settings.projectID else { return }
+            guard settings.projectID == pid else { return }   // beklerken proje değiştirildi
+            let first = lastSnippetFetch == .distantPast
             lastSnippetFetch = Date()
-            snippetsAllowed = loaded != nil
-            guard (loaded ?? []) != snippets else { return }
-            snippets = loaded ?? []
+            let next = loaded ?? []
+            if snippetsAllowed != (loaded != nil) { snippetsAllowed = loaded != nil }
+            guard first || next != snippets else { return }
+            if !first, let text = PaydaChanges.message(PaydaChanges.describe(snippets, next)) {
+                message = text
+                Self.log("hazır notlar yenilendi: \(next.count)")
+            }
+            snippets = next
             updateSuggestions()
             onSnippetsChanged?(snippets)
         } catch {

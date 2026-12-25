@@ -79,7 +79,7 @@ struct PaydaPage: View {
                     }
                     .controlSize(.small)
                     .disabled(bridge.busy)
-                    .help("Payda’da sonradan eklediğin hesap, banka ve fiyat listelerini getirir")
+                    .help("Payda’daki yenilikler kendiliğinden gelir (sohbet açıkken 20 sn içinde); hemen istersen bas")
                 }
             }
             if bridge.projects.isEmpty {

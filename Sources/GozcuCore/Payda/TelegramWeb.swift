@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Telegram Web'in açık sohbeti sayfanın adresinden okunur (sayfa kaynağından doğrulandı): K sürümü kullanıcı adı varsa "#@ad",

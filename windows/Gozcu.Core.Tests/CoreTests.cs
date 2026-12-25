@@ -490,6 +490,43 @@ public class ChatReadCadenceTests
     }
 }
 
+public class PaydaChangesTests
+{
+    static PaydaProjectConfig Config(string[] accounts, string[] banks) => new("p", "Demo", [.. accounts], [.. banks], ["Video"], ["Samimi"], []);
+
+    [Fact] public void NewAccountAndRemovedBankAreNamed()
+    {
+        var parts = PaydaChanges.Describe(Config(["Lara"], ["Ziraat", "Akbank"]), Config(["Lara", "Shirin"], ["Ziraat"]));
+        Assert.Equal("Payda’dan geldi: yeni hesap Shirin · silinen banka Akbank", PaydaChanges.Message(parts));
+    }
+
+    [Fact] public void SameContentIsSilentEvenInNewLists()
+    {
+        Assert.True(PaydaChanges.Same(Config(["Lara"], ["Ziraat"]), Config(["Lara"], ["Ziraat"])));
+        Assert.False(PaydaChanges.Same(Config(["Lara", "Mia"], []), Config(["Mia", "Lara"], [])));
+        Assert.Null(PaydaChanges.Message(PaydaChanges.Describe(Config(["Lara", "Mia"], []), Config(["Mia", "Lara"], []))));
+    }
+
+    [Fact] public void SnippetEditIsNotReportedAsNew()
+    {
+        PaydaSnippet[] old = [new("Bankalar", "Ziraat IBAN", "TR00"), new("Fiyat", "Liste", "50.-")];
+        PaydaSnippet[] now = [new("Bankalar", "Ziraat IBAN", "TR11"), new("Bankalar", "Papara", "123")];
+        Assert.Equal(["yeni hazır not Papara", "silinen hazır not Liste", "güncellenen hazır not Ziraat IBAN"], PaydaChanges.Describe(old, now));
+        Assert.Empty(PaydaChanges.Describe(old, old));
+    }
+
+    [Theory]
+    [InlineData(true, 14, false)]
+    [InlineData(true, 18, true)]
+    [InlineData(false, 100, false)]
+    [InlineData(false, 118, true)]
+    public void LooksOftenOnlyWhenInUse(bool inUse, int seconds, bool expected)
+    {
+        var now = new DateTime(2026, 12, 25, 12, 0, 0);
+        Assert.Equal(expected, PaydaChanges.IsDue(now.AddSeconds(-seconds), now, inUse));
+    }
+}
+
 public class HeaderOcrTests
 {
     [Fact] public void SuggestOnlyAnUnambiguousInternationalNumber()
