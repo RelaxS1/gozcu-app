@@ -359,7 +359,7 @@ public sealed class PaydaClient
         if (usernamesSupported) return;
         try { await SendCallAsync("logTouch", new JsonObject { ["pid"] = pid, ["phone"] = TelegramSupport.Probe, ["acc"] = "" }, false, ct); }
         catch (PaydaException e) when (TelegramSupport.Accepted(e.Message)) { usernamesSupported = true; return; }
-        catch (PaydaException e) when (!TelegramSupport.Refused(e.Message)) { throw; }
+        catch (PaydaException e) when (TelegramSupport.Refused(e.Message)) { }
         throw new PaydaException(TelegramSupport.NotYet);
     }
 
