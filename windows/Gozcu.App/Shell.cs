@@ -215,10 +215,9 @@ public sealed class Shell : IDisposable, IShellHost
         var busy = dialog is not null || openingPaydaForm || Service.Busy || translator.Busy || translator.OverlayOpen
             || Repeater.Shared.IsRepeating || VideoProcess.AnyRunning || main is { IsActive: true };
         if (!AutoUpdate.MayInstall(TimeSpan.FromMilliseconds(Environment.TickCount64 - since), Native.IdleTime(), busy)) return;
-        if (!Settings.BeginUpdateAttempt(update.Version, openAfter: main is { IsVisible: true })) return;
-        if (await Updater.InstallAsync(Exit) is not null)
+        if (!Settings.BeginUpdateAttempt(update.Version, openAfter: main is { IsVisible: true }) || await Updater.InstallAsync(Exit) is not null)
         {
-            // İndirme/başlatma olmadı: baştan denetlenir (paket bu arada değişmiş olabilir).
+            // Deneme hakkı bitti ya da indirme/başlatma olmadı: bir sonraki turda baştan denetlenir (düzeltilmiş yeni sürüm çıkmış olabilir).
             installTimer?.Stop();
             updateReadyAt = null;
         }

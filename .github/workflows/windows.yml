@@ -164,9 +164,11 @@ jobs:
           }
           # Uygulama içi güncellemenin kullandığı bağımsız değişkenlerin aynısı (Updater.InstallerArguments) + günlük.
           # -Wait kullanılmaz: kurulumun yeniden açtığı Gözcü'yü (alt süreç) de bekler ve hiç bitmez.
-          function Kur([string]$ad) {
+          function Kur([string]$ad, [switch]$uygulamadan) {
             $log = Join-Path $kanit "$ad.txt"
-            $k = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RELAUNCH=1', "/LOG=`"$log`"" -PassThru
+            # Uygulama içi güncelleme kurulumu cmd ile başlatır (Updater.InstallCommand): kurulum başarısızsa eski Gözcü yeniden açılır.
+            $k = if ($uygulamadan) { Start-Process "$env:SystemRoot\System32\cmd.exe" -WindowStyle Hidden -PassThru -ArgumentList "/d /s /c `"`"$setup`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /RELAUNCH=1 /LOG=`"$log`" || start `"`" `"$exe`" --tray`"" }
+              else { Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/RELAUNCH=1', "/LOG=`"$log`"" -PassThru }
             $null = $k.Handle
             if (-not $k.WaitForExit(180000)) { Tani "kurulum ($ad)"; Write-Host '--- kurulum günlüğü'; Get-Content $log -Tail 60 -ErrorAction SilentlyContinue | Write-Host; throw "kurulum 3 dk'da bitmedi ($ad)" }
             $k
@@ -187,7 +189,8 @@ jobs:
           if (-not $surum.StartsWith('${{ steps.surum.outputs.version }}')) { throw "kurulan sürüm $surum" }
           # Açıkken üstüne kurulum (güncelleme): Gözcü kapanır, yenisi kurulur, yeniden açılır.
           $eski = $calisan.Id
-          $p = Kur 'kurulum-ustune'
+          $p = Kur 'kurulum-ustune' -uygulamadan
+          if (-not (Select-String -Path (Join-Path $kanit 'kurulum-ustune.txt') -Pattern 'Installation process succeeded' -Quiet)) { throw 'cmd kurulumun bitmesini beklemedi: başarısız kurulum fark edilmez' }
           $yeni = $null
           for ($i = 0; $i -lt 20 -and -not $yeni; $i++) { Start-Sleep -Milliseconds 500; $yeni = Get-Process Gozcu -ErrorAction SilentlyContinue | Where-Object Id -ne $eski }
           Write-Host "üstüne kurulum: çıkış $($p.ExitCode) · eski süreç $eski · yeni süreç $($yeni.Id)"
