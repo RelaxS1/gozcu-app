@@ -84,6 +84,17 @@ public static partial class SelfTest
             "Payda'da değişen metin kartta ve kısayolda yenilendi", $"{service.Snippets.FirstOrDefault()?.Body} · {synced}");
         r.Check(ReferenceEquals(card, service.Customer) && service.CustomerState == CustomerState.Found, "yenilemede açık müşteri kartı sıfırlanmadı");
 
+        // Canlıdaki eski Payda "@mia99"u "99" numarası sanardı: kayıt hiç gönderilmez, nedeni yazılır; Payda güncellenince açılır.
+        fake.OldServer = true;
+        var before = fake.Calls.Count;
+        var savedOnOld = await service.SubmitTouchAsync("@mia99", "Mia", "", "Belirtmedi", "refused", "yok", PaydaProjectConfig.NotShown);
+        var saleOnOld = await service.SubmitSaleAsync("eski-1", "@mia99", "Mia", "Akbank", 50, "TL", "Video", "Samimi", PaydaProjectConfig.NotShown, "");
+        r.Check(!savedOnOld && !saleOnOld && service.Message == TelegramSupport.NotYet && !fake.Calls.Skip(before).Any(c => c.Body.Contains("mia99")),
+            "eski Payda'ya kullanıcı adıyla kayıt gönderilmedi (yanlış müşteriye yazılmaz)", service.Message);
+        fake.OldServer = false;
+        r.Check(await service.SubmitTouchAsync("@mia99", "Mia", "", "Belirtmedi", "refused", "yok", PaydaProjectConfig.NotShown)
+                && fake.Calls.Last(c => c.Url.EndsWith("/logTouch")).Body.Contains("@mia99"), "Payda güncellenince kullanıcı adıyla kayıt kendiliğinden açıldı", service.Message);
+
         // 5) Telegram: kullanıcı adıyla kart, formdan kayıt, kişiye bağlı hafıza ve aynı adlı iki kişi.
         var tg = new ChatIdentity("Ferdium", "Ferdium", "Ferdium - Telegram - Telegram Web", IntPtr.Zero, "@AliVeli", null) { IsTelegram = true, PeerId = "42" };
         service.OnChat(tg);

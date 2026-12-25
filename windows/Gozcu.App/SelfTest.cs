@@ -522,12 +522,16 @@ public static partial class SelfTest
         public readonly List<(string Url, string Body)> Calls = [];
         /// <summary>Proje belgesi ve ortak metinler (sınama Payda'da değişiklik yapılmış gibi değiştirir).</summary>
         public string? ProjectBody, ContentBody;
+        /// <summary>Canlıdaki eski Payda: kullanıcı adını tanımaz.</summary>
+        public bool OldServer;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
             var url = request.RequestUri!.ToString();
             Calls.Add((url, body));
-            var text = url.EndsWith("/blockCustomer") || url.EndsWith("/logTouch") ? """{"result":{"ok":true}}"""
+            var text = url.EndsWith("/logTouch") && body.Contains(TelegramSupport.Probe[1..])
+                    ? OldServer ? """{"error":{"message":"Geçerli numara girin."}}""" : """{"error":{"message":"Hangi hesap? zorunlu."}}"""
+                : url.EndsWith("/blockCustomer") || url.EndsWith("/logTouch") ? """{"result":{"ok":true}}"""
                 : ProjectBody is not null && url.EndsWith("/projects/pid") ? ProjectBody
                 : ContentBody is not null && url.EndsWith("/shared/content") ? ContentBody
                 : url.Contains("/customers/") ? """{"fields":{"blocked":{"booleanValue":true},"fraud":{"booleanValue":true}}}"""

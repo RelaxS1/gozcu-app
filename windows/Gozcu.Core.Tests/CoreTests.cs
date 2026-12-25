@@ -490,6 +490,26 @@ public class ChatReadCadenceTests
     }
 }
 
+public class TelegramSupportTests
+{
+    [Fact] public void OldAndNewServerAnswersAreTold()
+    {
+        Assert.True(TelegramSupport.Accepted("Hangi hesap? zorunlu."));
+        Assert.True(TelegramSupport.Refused("Geçerli numara girin."));
+        Assert.False(TelegramSupport.Accepted("Geçerli numara girin."));
+        Assert.False(TelegramSupport.Refused("Çok hızlı."));
+    }
+
+    [Fact] public void OnlyUsernameRecordsAreChecked()
+    {
+        static System.Text.Json.Nodes.JsonObject Json(string text) => System.Text.Json.Nodes.JsonNode.Parse(text)!.AsObject();
+        Assert.True(TelegramSupport.CarriesUsername(Json("""{"phone":"@mia99"}""")));
+        Assert.True(TelegramSupport.CarriesUsername(Json("""{"data":{"customerPhone":"@mia99"}}""")));
+        Assert.False(TelegramSupport.CarriesUsername(Json("""{"phone":"41791234567","data":{"customerPhone":"41"}}""")));
+        Assert.False(TelegramSupport.CarriesUsername(Json("""{"pid":"p","op":"done"}""")));
+    }
+}
+
 public class PaydaChangesTests
 {
     static PaydaProjectConfig Config(string[] accounts, string[] banks) => new("p", "Demo", [.. accounts], [.. banks], ["Video"], ["Samimi"], []);

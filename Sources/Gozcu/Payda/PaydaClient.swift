@@ -21,6 +21,9 @@ enum PaydaError: LocalizedError {
 /// Payda'nın REST uçlarıyla konuşan istemci. İstemci Firestore'a YAZMAZ (Payda kuralı): yazmalar
 /// Payda'nın kendi yetki denetimli callable'larından (`addTxn`, `logTouch`) geçer.
 actor PaydaClient {
+    /// Sunucu Telegram kullanıcı adını tanıdığını bir kez söyledi.
+    private var usernamesSupported = false
+
     struct Session: Codable {
         var uid: String
         var email: String
@@ -234,6 +237,25 @@ actor PaydaClient {
     // MARK: - Yazma (Payda callable)
 
     func call(_ name: String, data: [String: Any], slow: Bool = false) async throws -> Any? {
+        if TelegramSupport.carriesUsername(data) { try await requireUsernameSupport(data["pid"] as? String ?? "") }
+        return try await sendCall(name, data: data, slow: slow)
+    }
+
+    /// Eski Payda "@mia99" yazısını reddetmez, "99" numarası sanıp BAŞKA müşteriye yazar. Bu yüzden kullanıcı adı taşıyan her
+    /// kayıttan önce sunucuya sorulur; tanımıyorsa kayıt hiç gönderilmez. Olumsuz cevap saklanmaz (Payda her an güncellenebilir).
+    private func requireUsernameSupport(_ pid: String) async throws {
+        if usernamesSupported { return }
+        do {
+            _ = try await sendCall("logTouch", data: ["pid": pid, "phone": TelegramSupport.probe, "acc": ""])
+        } catch PaydaError.server(let message) where TelegramSupport.accepted(message) {
+            usernamesSupported = true
+            return
+        } catch PaydaError.server(let message) where TelegramSupport.refused(message) {
+        }
+        throw PaydaError.server(TelegramSupport.notYet)
+    }
+
+    private func sendCall(_ name: String, data: [String: Any], slow: Bool = false) async throws -> Any? {
         var request = URLRequest(url: environment.callableURL(name))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

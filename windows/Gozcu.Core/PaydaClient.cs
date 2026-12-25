@@ -343,6 +343,28 @@ public sealed class PaydaClient
 
     public async Task<JsonNode?> CallAsync(string name, JsonObject data, bool slow = false, CancellationToken ct = default)
     {
+        if (TelegramSupport.CarriesUsername(data)) await RequireUsernameSupportAsync(data["pid"]?.DeepClone(), ct);
+        return await SendCallAsync(name, data, slow, ct);
+    }
+
+    /// <summary>Sunucu kullanıcı adını tanıdığını bir kez söyledi (olumsuz cevap saklanmaz: Payda her an güncellenebilir).</summary>
+    volatile bool usernamesSupported;
+
+    /// <summary>
+    /// Eski Payda "@mia99" yazısını reddetmez, "99" numarası sanıp BAŞKA müşteriye yazar. Bu yüzden kullanıcı adı taşıyan her
+    /// kayıttan önce sunucuya sorulur; tanımıyorsa kayıt hiç gönderilmez.
+    /// </summary>
+    async Task RequireUsernameSupportAsync(JsonNode? pid, CancellationToken ct)
+    {
+        if (usernamesSupported) return;
+        try { await SendCallAsync("logTouch", new JsonObject { ["pid"] = pid, ["phone"] = TelegramSupport.Probe, ["acc"] = "" }, false, ct); }
+        catch (PaydaException e) when (TelegramSupport.Accepted(e.Message)) { usernamesSupported = true; return; }
+        catch (PaydaException e) when (!TelegramSupport.Refused(e.Message)) { throw; }
+        throw new PaydaException(TelegramSupport.NotYet);
+    }
+
+    async Task<JsonNode?> SendCallAsync(string name, JsonObject data, bool slow, CancellationToken ct)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Post, Environment.Callable(name))
         {
             Content = new StringContent(new JsonObject { ["data"] = data }.ToJsonString(), Encoding.UTF8, "application/json"),
