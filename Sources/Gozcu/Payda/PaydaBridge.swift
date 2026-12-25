@@ -184,6 +184,23 @@ final class PaydaBridge: ObservableObject {
         }
     }
 
+    /// Payda'da SONRADAN eklenen hesap/banka/fiyat listesi gibi proje ayarlarını yeniden çeker.
+    /// `loadConfig`'in aksine müşteri kartına ve canlı senkrona dokunmaz; sayfa açılınca ve "Yenile"
+    /// düğmesinde çağrılır, böylece "yeni eklediğim hesap görünmüyor" durumu kalkar.
+    func refreshConfig() async {
+        guard signedInEmail != nil, let pid = settings.projectID else { return }
+        do {
+            let loaded = try await client.project(pid)
+            if loaded.config != config || loaded.riskThreshold != riskThreshold {
+                config = loaded.config
+                riskThreshold = loaded.riskThreshold
+                Self.log("config yenilendi: \(loaded.config.accounts.count) hesap, \(loaded.config.banks.count) banka")
+            }
+        } catch {
+            Self.log("config yenilenemedi: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: - Sohbet izleme
 
     func start() {

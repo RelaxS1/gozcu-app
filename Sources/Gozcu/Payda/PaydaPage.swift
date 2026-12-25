@@ -28,7 +28,10 @@ struct PaydaPage: View {
             .frame(maxWidth: 860, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task { await bridge.refreshRates() }
+        .task {
+            await bridge.refreshRates()
+            await bridge.refreshConfig()   // Payda'da sonradan eklenen hesaplar sayfa açılınca gelsin
+        }
     }
 
     @ViewBuilder private var statusPill: some View {
@@ -67,7 +70,18 @@ struct PaydaPage: View {
 
     private var projectCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Proje").font(.headline)
+            HStack {
+                Text("Proje").font(.headline)
+                Spacer()
+                if bridge.config != nil {
+                    Button { Task { await bridge.refreshConfig() } } label: {
+                        Label("Yenile", systemImage: "arrow.clockwise")
+                    }
+                    .controlSize(.small)
+                    .disabled(bridge.busy)
+                    .help("Payda’da sonradan eklediğin hesap, banka ve fiyat listelerini getirir")
+                }
+            }
             if bridge.projects.isEmpty {
                 Text("Üyesi olduğun proje bulunamadı.").foregroundStyle(.secondary)
             } else {
