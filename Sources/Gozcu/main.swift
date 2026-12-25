@@ -107,6 +107,11 @@ if let i = arguments.firstIndex(of: "--izin-sinama"), i + 1 < arguments.count {
     exit(code)
 }
 
+if arguments.contains("--guncelleme-tam-sinama") {
+    Task { @MainActor in exit(await Updater.fullCheck()) }
+    while true { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+}
+
 if let i = arguments.firstIndex(of: "--guncelleme-sinama") {
     let installed = URL(fileURLWithPath: i + 1 < arguments.count ? arguments[i + 1] : "/Applications/Gozcu.app")
     let done = DispatchSemaphore(value: 0)

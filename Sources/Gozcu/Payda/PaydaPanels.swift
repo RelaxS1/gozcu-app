@@ -199,6 +199,8 @@ final class PaydaPanels {
         }
     }
 
+    var isFormOpen: Bool { form?.isVisible == true }
+
     func openForm(_ mode: PaydaFormMode = .touch) {
         present(title: "Payda", PaydaFormView(bridge: bridge, close: { [weak self] in self?.closeForm() }, initialWant: mode == .cam ? "goruntulu" : mode == .meet ? "bulusma" : nil))
     }

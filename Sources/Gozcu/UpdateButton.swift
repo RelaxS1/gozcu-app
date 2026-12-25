@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// Sahip (2026-12-02): yeni sürüm gelince "Güncelle" UYARI DÜĞMESİ görünsün (bildirim kaybolup gidiyordu).
-/// Kartın üst çizgisinde (küçük) ve ana pencerenin sol üstünde (geniş) durur; yeni sürüm yoksa hiç görünmez.
+/// Sahip (2026-12-25): güncelleme arka planda sessizce kurulur, düğmeye basmak gerekmez. Düğme yalnız sessiz kurulum olmadıysa
+/// kartın üst çizgisinde (küçük) ve ana pencerenin sol üstünde (geniş) görünür; Genel sayfasında hep durur (`always`).
 struct UpdateButton: View {
     @ObservedObject var updater = Updater.shared
     var compact = false
+    var always = false
 
     var body: some View {
-        if let update = updater.available {
+        if let update = updater.available, always || updater.busy || updater.needsClick {
             Button { updater.installFromButton() } label: {
                 if compact {
                     Label(updater.busy ? "Güncelleniyor…" : "Güncelle", systemImage: "arrow.down.circle.fill")

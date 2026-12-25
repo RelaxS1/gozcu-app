@@ -25,7 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                                   name: Self.reopenNotification, object: nil)
         Raporlayici.shared.baslat { [weak self] in self?.reportSummary() ?? [:] }
 
-        let gate = StartupGate(permissions: permissions, updater: .shared) { [weak self] in
+        let gate = StartupGate(permissions: permissions, updater: .shared,
+                               quiet: CommandLine.arguments.contains("--arka-planda")) { [weak self] in
             self?.startupGate = nil
             self?.startTools()
         }
@@ -46,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let notifier = hub.payda.notifier
         Updater.shared.notify = { id, title, body in notifier.post(id: id, title: title, body: body) }
         notifier.onUpdateTapped = { [weak self] in self?.installUpdate() }
+        Updater.shared.isBusy = { [weak self] in self?.hub.isBusy ?? false }
         Updater.shared.start()
         // Kurulu erişim yardımcısı eskiyse güncelleme kuyruğa girsin (Roblox kapalıyken uygulanır).
         access.refresh()

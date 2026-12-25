@@ -36,7 +36,7 @@ struct GeneralToolPage: View {
             }
             Section("Güncelleme") {
                 LabeledContent("Kurulu sürüm", value: Updater.currentVersion)
-                UpdateButton()
+                UpdateButton(always: true)
                 Button("Güncellemeleri denetle") {
                     Task {
                         updateStatus = "Denetleniyor…"

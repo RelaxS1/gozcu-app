@@ -184,6 +184,15 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
         videoIfLoaded?.pause()
     }
 
+    /// Kullanıcı Gözcü'de bir işin ortasında mı? Sessiz güncelleme bunu bekler.
+    var isBusy: Bool {
+        if NSApp.keyWindow != nil || visibleWindow != nil || paydaPanels.isFormOpen || payda.busy { return true }
+        if repeater.isRepeating || samibot.busy || access.busy { return true }
+        if let video = videoIfLoaded, video.isBusy || video.isExporting { return true }
+        // Ekranda duran çeviri (EkranCeviriKit pencereleri).
+        return NSApp.windows.contains { $0.isVisible && ["Baloncuk", "SecimPenceresi", "YakalaPanel"].contains(String(describing: type(of: $0))) }
+    }
+
     func shutdown() {
         permissions.stop()
         inputMonitor.stop()

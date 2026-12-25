@@ -84,7 +84,7 @@ extension AppDelegate {
     @objc func checkUpdates() {
         Task {
             let result = await Updater.shared.check(manual: true)
-            if Updater.shared.available == nil { Self.alert("Güncelleme", result) }
+            if !Updater.shared.needsClick { Self.alert("Güncelleme", result) }
         }
     }
 

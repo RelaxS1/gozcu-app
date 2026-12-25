@@ -3,8 +3,9 @@ import CryptoKit
 import GozcuCore
 import SwiftUI
 
-/// Açılışta ve uygulama çalışırken GitHub'daki kararlı Mac sürümünü denetler. İndirme, kullanıcı
-/// güncellemeyi seçtiğinde başlar. Mevcut paket yalnız bütünlük ve imza doğrulamasından sonra değiştirilir.
+/// Açılışta ve uygulama çalışırken GitHub'daki kararlı Mac sürümünü denetler. Yeni sürüm arka planda iner, doğrulanır ve
+/// kullanıcı bir işin ortasında değilken kendiliğinden kurulur (kurallar: `AutoUpdate`). Mevcut paket yalnız bütünlük ve imza
+/// doğrulamasından sonra değiştirilir.
 @MainActor
 final class Updater: ObservableObject {
     static let shared = Updater()
@@ -17,13 +18,33 @@ final class Updater: ObservableObject {
         case unavailable(String)
     }
 
-    /// Arayüz (kart, ana pencere) bunu izler: yeni sürüm varken turuncu "Güncelle" düğmesi görünür.
+    /// Yayımlanmış yeni sürüm. Turuncu "Güncelle" düğmesi yalnız `needsClick` iken görünür.
     @Published private(set) var available: ReleaseUpdate?
     @Published private(set) var busy = false
     var onChange: (() -> Void)?
     /// Bildirim gönderici (Payda köprüsünün bildirimi; izin bir kez sorulur).
     var notify: ((_ id: String, _ title: String, _ body: String) -> Void)?
+    /// Kullanıcı bir işin ortasında mı (form, video, oto tıklama…).
+    var isBusy: () -> Bool = { false }
+    /// Sınamada yeni kopya açılmaz.
+    var reopens = true
+    /// Uygulamayı kapatır (sınamada değiştirilir).
+    var quit: () -> Void = { NSApp.terminate(nil) }
     private var timer: Timer?
+    private var installTimer: Timer?
+    /// İnmiş ve doğrulanmış paket, kurulacağı anı bekliyor.
+    private var ready: (update: ReleaseUpdate, app: URL, work: URL, since: Date)?
+    private var preparing = false
+    private var previewClick = false
+    private var attempts: AutoUpdate.Attempts {
+        get {
+            UserDefaults.standard.data(forKey: "guncellemeDenemesi")
+                .flatMap { try? JSONDecoder().decode(AutoUpdate.Attempts.self, from: $0) } ?? AutoUpdate.Attempts()
+        }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "guncellemeDenemesi") }
+    }
+    /// Sessiz kurulum bu sürümde denendi, olmadı: artık kullanıcıya gösterilir.
+    var needsClick: Bool { previewClick || (available.map { attempts.version == $0.version } ?? false) }
     private var notifiedVersion: String? {
         get { UserDefaults.standard.string(forKey: "guncellemeBildirilen") }
         set { UserDefaults.standard.set(newValue, forKey: "guncellemeBildirilen") }
@@ -38,22 +59,80 @@ final class Updater: ObservableObject {
 
     func start() {
         guard canInstall, timer == nil, !CommandLine.arguments.contains("--guncelleme-yok") else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in
+        timer = Timer.scheduledTimer(withTimeInterval: AutoUpdate.checkEvery, repeats: true) { _ in
             Task { @MainActor in await Updater.shared.check(manual: false) }
         }
         timer?.tolerance = 60
     }
 
+    /// Yeni sürümü kullanıcıyı bekletmeden indirip doğrular; kurulum boş anı bekler.
+    func prepareInBackground() async {
+        guard canInstall, let update = available, update.sha256 != nil, !busy, !preparing, ready?.update != update,
+              attempts.allows(update.version, now: Date()) else { return }
+        preparing = true
+        defer { preparing = false }
+        discardReady()
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("gozcu-guncelleme-\(UUID().uuidString)")
+        switch await Self.prepare(update, in: work, sameSignatureAs: Bundle.main.bundleURL) {
+        case .failure(let problem):
+            try? FileManager.default.removeItem(at: work)
+            Raporlayici.shared.gunluk("guncelleme", "arka planda hazırlanamadı: \(problem.text)")
+        case .success(let app):
+            ready = (update, app, work, Date())
+            installTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in
+                Task { @MainActor in await Updater.shared.installWhenQuiet() }
+            }
+        }
+    }
+
+    private func discardReady() {
+        installTimer?.invalidate()
+        installTimer = nil
+        if let ready { try? FileManager.default.removeItem(at: ready.work) }
+        ready = nil
+    }
+
+    /// Roblox açıkken /Applications değiştirilmez (sahip kuralı); oyun kapanınca kurulur.
+    static var gameRunning: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.roblox.RobloxPlayer").isEmpty
+    }
+
+    private func installWhenQuiet() async {
+        guard let ready, !busy, !Self.gameRunning else { return }
+        // Yalnız gerçek klavye/fare: OtoTıklayıcı'nın ürettiği olaylar sayılmaz.
+        let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
+        guard AutoUpdate.mayInstall(waited: Date().timeIntervalSince(ready.since), idle: idle, busy: isBusy()) else { return }
+        _ = await installQuietly()
+    }
+
+    /// Deneme hakkı varsa tıklama beklemeden kurar. Hata metni; hak yoksa nil (düğme görünür kalır).
+    func installQuietly(hidden: Bool = true) async -> String? {
+        guard let update = available, !busy else { return nil }
+        var tried = attempts
+        guard tried.begin(update.version, now: Date()) else { discardReady(); return nil }
+        attempts = tried
+        let problem = await install(hidden: hidden)
+        if let problem {
+            Raporlayici.shared.gunluk("guncelleme", "sessiz kurulum olmadı: \(problem)")
+            discardReady()
+            onChange?()
+        }
+        return problem
+    }
+
+    var mayInstallQuietly: Bool { available.map { attempts.allows($0.version, now: Date()) } ?? false }
+
     @discardableResult
     func check(manual: Bool) async -> String {
         switch await verify() {
         case .updateRequired(let found):
-            if manual || notifiedVersion != found.version {
+            await prepareInBackground()
+            if needsClick, !busy, notifiedVersion != found.version {
                 notifiedVersion = found.version
-                notify?("gozcu-guncelleme-\(found.version)", "Gözcü \(found.version) hazır",
-                        "Güncellemek için bu bildirime tıkla (ya da menü çubuğundaki Gözcü simgesine sağ tıkla → Güncelle).")
+                notify?("gozcu-guncelleme-\(found.version)", "Gözcü \(found.version) kendiliğinden kurulamadı",
+                        "Kurmak için bu bildirime tıkla (ya da menü çubuğundaki Gözcü simgesine sağ tıkla → Güncelle).")
             }
-            return "Yeni sürüm var: \(found.version)"
+            return needsClick ? "Yeni sürüm var: \(found.version)" : "Gözcü \(found.version) arka planda indi; boş bir anda kendiliğinden kurulacak."
         case .current:
             return "Gözcü güncel (\(Self.currentVersion))."
         case .unavailable(let message):
@@ -102,7 +181,7 @@ final class Updater: ObservableObject {
     }
 
     /// İndir → doğrula → kapat → değiştir → yeniden aç. Hata olursa kurulu uygulamaya dokunulmaz.
-    func install() async -> String? {
+    func install(hidden: Bool = true) async -> String? {
         guard let update = available, !busy else { return nil }
         guard canInstall else { return "Bu kopya paketlenmiş uygulama değil; güncellenemez." }
         let destination = Bundle.main.bundleURL
@@ -112,14 +191,17 @@ final class Updater: ObservableObject {
         busy = true
         onChange?()
         defer { busy = false; onChange?() }
-        let work = FileManager.default.temporaryDirectory.appendingPathComponent("gozcu-guncelleme-\(UUID().uuidString)")
+        let prepared = ready?.update == update ? ready : nil
+        let work = prepared?.work ?? FileManager.default.temporaryDirectory.appendingPathComponent("gozcu-guncelleme-\(UUID().uuidString)")
         var handedOff = false
         defer { if !handedOff { try? FileManager.default.removeItem(at: work) } }
         do {
             let newApp: URL
-            switch await Self.prepare(update, in: work, sameSignatureAs: destination) {
-            case .failure(let problem): return problem.text
-            case .success(let app): newApp = app
+            if let prepared { newApp = prepared.app } else {
+                switch await Self.prepare(update, in: work, sameSignatureAs: destination) {
+                case .failure(let problem): return problem.text
+                case .success(let app): newApp = app
+                }
             }
 
             // Hedefle aynı diskte doğrulamayı ve kopyalamayı tamamla. Çalışan sürüm ancak
@@ -142,29 +224,37 @@ final class Updater: ObservableObject {
             destination=$2
             staging=$3
             work=$4
+            hidden=$5
+            ac() {
+              case "$hidden" in
+                1) /usr/bin/open -g "$1" --args --arka-planda ;;
+                0) /usr/bin/open "$1" ;;
+              esac
+            }
             if /bin/mv "$destination" "$staging/Onceki.app"; then
               if /bin/mv "$staging/Gozcu.app" "$destination"; then
                 /bin/rm -rf "$staging"
               elif /bin/mv "$staging/Onceki.app" "$destination"; then
                 /bin/rm -rf "$staging"
               else
-                /usr/bin/open "$staging/Onceki.app" --args --arka-planda
+                ac "$staging/Onceki.app"
                 exit 1
               fi
             else
               /bin/rm -rf "$staging"
             fi
-            /usr/bin/open "$destination" --args --arka-planda
+            ac "$destination"
             /bin/rm -rf "$work"
             """#.write(to: script, atomically: true, encoding: .utf8)
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/bash")
-            process.arguments = [script.path, String(getpid()), destination.path, staging.path, work.path]
+            process.arguments = [script.path, String(getpid()), destination.path, staging.path, work.path,
+                                 reopens ? (hidden ? "1" : "0") : "-"]
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
             try process.run()
             handedOff = true
-            NSApp.terminate(nil)
+            quit()
             return nil
         } catch {
             return "Güncelleme başarısız: \(error.localizedDescription)"
@@ -173,6 +263,7 @@ final class Updater: ObservableObject {
 
     /// Yalnız `--payda-form-onizleme`: düğmenin çizimi için sahte "yeni sürüm" (ağ yok, kurulmaz).
     func showPreviewUpdate(version: String) {
+        previewClick = true
         available = ReleaseUpdate(version: version, assetName: "\(Self.assetPrefix)\(version)\(Self.assetSuffix)",
                                   downloadURL: URL(string: "https://github.com/\(ReleaseUpdate.repository)")!, sha256: nil)
     }
@@ -246,6 +337,22 @@ final class Updater: ObservableObject {
         case .failure(let problem): print("✗ \(problem.text)"); return 1
         case .success: print("✓ indirildi, SHA-256 tuttu, imza geçerli ve kurulu Gözcü ile aynı imza (kurulmadı)"); return 0
         }
+    }
+
+    /// `Gozcu --guncelleme-tam-sinama`: bu KOPYAYI (Applications dışında olmalı) yayımlanan son sürüme sessizce günceller:
+    /// denetle → arka planda indir ve doğrula → boş an kuralı → paketi değiştir. Yeni kopya açılmaz.
+    static func fullCheck() async -> Int32 {
+        let app = Bundle.main.bundleURL
+        guard shared.canInstall, !app.path.hasPrefix("/Applications") else { print("✗ geçici klasördeki bir kopyada çalıştır"); return 1 }
+        let message = await shared.check(manual: false)
+        print("\(currentVersion) → \(message)")
+        guard let ready = shared.ready else { print("✗ arka planda hazırlanmadı"); return 1 }
+        print("✓ düğmesiz indi ve doğrulandı (\(ready.update.version)); kurulum boş anı bekliyor, düğme görünür mü: \(shared.needsClick ? "evet" : "hayır")")
+        shared.reopens = false
+        shared.quit = { print("✓ kurulum başladı, uygulama kapanıyor"); exit(0) }
+        let problem = await shared.installQuietly()
+        print("✗ \(problem ?? "kurulum başlamadı")")
+        return 1
     }
 
     nonisolated static func designatedRequirement(_ path: String) -> String? {

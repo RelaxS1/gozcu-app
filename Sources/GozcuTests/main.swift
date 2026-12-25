@@ -32,6 +32,20 @@ do {
           "taslak, kararlı sürüm olarak kabul edilmez")
 }
 
+do {
+    section("sessiz güncelleme")
+    for (waited, idle, busy, expected) in [(0.0, 30.0, false, false), (0, 60, false, true), (900, 3, false, false), (900, 5, false, true),
+                                           (3600, 0, false, true), (3600, 3600, true, false), (7200, 60, true, false), (7200, 600, true, true)] {
+        check(AutoUpdate.mayInstall(waited: waited, idle: idle, busy: busy) == expected,
+              "\(Int(waited)) sn bekledi, \(Int(idle)) sn dokunulmadı\(busy ? ", iş açık" : "") → \(expected ? "kur" : "bekle")")
+    }
+    var attempts = AutoUpdate.Attempts()
+    let now = Date()
+    check(attempts.begin("3.7.0", now: now) && attempts.begin("3.7.0", now: now) && !attempts.begin("3.7.0", now: now),
+          "kurulamayan sürüm iki kezden sonra kendiliğinden denenmez")
+    check(attempts.allows("3.7.1", now: now) && attempts.allows("3.7.0", now: now.addingTimeInterval(6 * 3600)), "yeni sürüm ya da 6 saat sonrası yeniden denenir")
+}
+
 /// MOCK — yalnız birim testinde: komutları çalıştırmaz, kaydeder.
 final class RecordingRunner: CommandRunner {
     var calls: [(cmds: [Cmd], admin: Bool)] = []

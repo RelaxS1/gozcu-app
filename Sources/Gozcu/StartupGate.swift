@@ -10,11 +10,15 @@ final class StartupGate: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var installationError: String?
     @Published private(set) var restartError: String?
 
+    /// Güncellemeden sonra ya da arka planda açıldı: kullanıcıya iş düşmedikçe pencere görünmez.
+    private let quiet: Bool
+    private var quietTries = 0
     private var onReady: (() -> Void)?
     private var checkTask: Task<Void, Never>?
     private var window: NSWindow?
 
-    init(permissions: GozcuPermissions, updater: Updater, onReady: @escaping () -> Void) {
+    init(permissions: GozcuPermissions, updater: Updater, quiet: Bool = false, onReady: @escaping () -> Void) {
+        self.quiet = quiet
         self.permissions = permissions
         self.updater = updater
         self.onReady = onReady
@@ -33,7 +37,7 @@ final class StartupGate: NSObject, ObservableObject, NSWindowDelegate {
         recheck()
         if !permissions.missing.isEmpty {
             present()
-        } else {
+        } else if !quiet {
             // Hızlı, sorunsuz açılışta pencere parlamasın.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
                 guard let self, self.onReady != nil, self.verification == nil else { return }
@@ -53,7 +57,24 @@ final class StartupGate: NSObject, ObservableObject, NSWindowDelegate {
             self.checkTask = nil
             self.verification = result
             self.continueIfReady()
-            if self.onReady != nil { self.present() }
+            guard self.onReady != nil else { return }
+            if case .updateRequired = result, updater.mayInstallQuietly, !Updater.gameRunning {
+                // Zorunlu güncelleme düğme beklemez. Aynı sürüm kurulamadıysa düğme kalır.
+                if !self.quiet { self.present() }
+                self.installationError = await updater.installQuietly(hidden: self.quiet)
+                self.present()
+                return
+            }
+            if case .unavailable = result, self.quiet, self.visibleWindow == nil, self.permissions.missing.isEmpty, self.quietTries < 15 {
+                // Oturum açılışında internet henüz gelmemiş olabilir: pencere açmadan yeniden denenir.
+                self.quietTries += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+                    guard let self, self.onReady != nil else { return }
+                    self.recheck()
+                }
+                return
+            }
+            self.present()
         }
     }
 
@@ -181,7 +202,8 @@ private struct StartupGateView: View {
             requirement("Güncelleme", detail: "Gözcü \(Updater.currentVersion) güncel.", verified: true) { EmptyView() }
         case .updateRequired(let release):
             requirement("Güncelleme",
-                        detail: gate.installationError ?? "Devam etmek için Gözcü \(release.version) sürümüne geç.",
+                        detail: gate.installationError ?? (updater.busy ? "Gözcü \(release.version) kendiliğinden kuruluyor, birazdan yeniden açılacak."
+                                                               : "Devam etmek için Gözcü \(release.version) sürümüne geç."),
                         verified: false) {
                 Button(updater.busy ? "Güncelleniyor…" : "Güncelle") { gate.install() }
                     .buttonStyle(.borderedProminent)
