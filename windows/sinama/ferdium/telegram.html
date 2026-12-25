@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Telegram Web</title>
 <!-- YALNIZ SINAMA: Telegram Web'in kaba yapısı. Adres biçimi ve profil satırı gerçek kaynaktan:
-     K: tweb appImManager.overrideHash → "#@ad" ya da "#kimlik"; A: telegram-tt ChatExtra.tsx → ListItem (role=button) içinde
+     K: tweb appImManager.overrideHash → "#@ad" ya da "#kimlik"; A: telegram-tt ChatExtra.tsx → ListItem (rolsüz div) içinde
      <span class="title">@ad</span><span class="subtitle">Username</span>. -->
 <style>
   body { margin: 0; display: flex; height: 100vh; font: 14px "Segoe UI", sans-serif; background: #fff; }
@@ -27,7 +27,7 @@
 </div>
 <div class="sag" id="sag" hidden></div>
 <script>
-  const satir = ad => `<div class="ListItem" role="button" tabindex="0"><span class="title">@${ad}</span><span class="subtitle">Username</span></div>`;
+  const satir = ad => `<div class="ListItem"><div class="ListItem-button"><span class="title">@${ad}</span><span class="subtitle">Username</span></div></div>`;
   window.sinamaKisi = (parca, profil) => {
     history.replaceState(null, '', '#' + parca);
     const sag = document.getElementById('sag');

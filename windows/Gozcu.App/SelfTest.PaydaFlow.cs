@@ -56,9 +56,14 @@ public static partial class SelfTest
             "kayıttan sonra kart boşalmadı (yükleniyor'a düşmeden tazelendi)", string.Join(",", states.Distinct()));
 
         // 4) Payda'daki değişiklik yeniden başlatmadan gelir: hesap, banka, liste ve ortak metin; açık müşteri kartı sıfırlanmaz.
-        static string Names(params string[] items) => """{"arrayValue":{"values":[""" + string.Join(",", items.Select(i => $$"""{"stringValue":"{{i}}"}""")) + "]}}";
-        static string Project(string account, string bank, string list) => $$"""{"fields":{"name":{"stringValue":"Demo"},"accounts":{{Names("Mia", account)}},"banks":{{Names("Akbank", bank)}},"fiyatListeBasliklari":{{Names(list)}} }}""";
-        static string Content(string body) => $$$"""{"fields":{"snippets":{"mapValue":{"fields":{"Banka Bilgileri":{"arrayValue":{"values":[{"mapValue":{"fields":{"title":{"stringValue":"Almancı Revolut"},"body":{"stringValue":"{{{body}}}"}}}}]}}}}}}}""";
+        static string Names(params string[] items) => """{"arrayValue":{"values":[DEGERLER]}}""".Replace("DEGERLER",
+            string.Join(",", items.Select(i => """{"stringValue":"DEGER"}""".Replace("DEGER", i))));
+        static string Project(string account, string bank, string list) =>
+            """{"fields":{"name":{"stringValue":"Demo"},"accounts":HESAPLAR,"banks":BANKALAR,"fiyatListeBasliklari":LISTELER}}"""
+                .Replace("HESAPLAR", Names("Mia", account)).Replace("BANKALAR", Names("Akbank", bank)).Replace("LISTELER", Names(list));
+        static string Content(string body) =>
+            """{"fields":{"snippets":{"mapValue":{"fields":{"Banka Bilgileri":{"arrayValue":{"values":[{"mapValue":{"fields":{"title":{"stringValue":"Almancı Revolut"},"body":{"stringValue":"GOVDE"}}}}]}}}}}}}"""
+                .Replace("GOVDE", body);
         fake.ProjectBody = Project("Lara", "Ziraat", "Liste 1");
         fake.ContentBody = Content("eski IBAN");
         var changes = 0;
