@@ -336,6 +336,51 @@ public static partial class SelfTest
             await Command("tgkisi 1 -1001234567890");
             var (tgGroup, _) = await ReadUntil(hwnd, c => c is { PeerId: null, ChatName: null, Phone: null }, 20);
             r.Check(tgGroup is { PeerId: null, ChatName: null, Phone: null }, "Telegram Web: grup/kanal müşteri sayılmadı");
+
+            // 11) Telegram listesinde etiket: Gözcü'nün Ferdium'a koyduğu GERÇEK user.js satırları işaretler, okuyucu oradan bilir.
+            await Command("telegram 1 k @AliVeli");
+            await ReadUntil(hwnd, c => c?.Phone == "@AliVeli", 40);
+            File.WriteAllText(control + ".js", FerdiumTelegramFix.Script);
+            var marked = await Command("tgliste 1");
+            async Task<List<ChatListRow>> TelegramRows(string expected)
+            {
+                List<ChatListRow> rows = [];
+                for (var i = 0; i < 40; i++)
+                {
+                    try { rows = (await Task.Run(() => ChatReader.ListRows(hwnd)))?.Rows ?? []; } catch { rows = []; }
+                    if (RowText(rows) == expected) break;
+                    await Task.Delay(200);
+                }
+                return rows;
+            }
+            static string RowText(List<ChatListRow> rows) => string.Join(" ", rows.Select(x => $"{x.NameKey?.Split('#')[^1]}:{(x.Phone.Length > 0 ? x.Phone : x.Checked ? "yok" : "?")}"));
+            const string first = "4101:@Ali_Veli 4102:yok 4103:? 4104:@lea_k 4105:?";
+            var tgRows = await TelegramRows(first);
+            r.Check(marked && RowText(tgRows) == first && tgRows.All(x => x.Time == "9:12"),
+                "Telegram listesi: kullanıcı adları satırlardan okundu; bot, Kayıtlı Mesajlar ve grup kişi sayılmadı",
+                $"{RowText(tgRows)} · {ChatReader.LastListTrace}{(marked ? "" : " · KOMUT ONAYI GELMEDİ")}");
+            {
+                var service = PreviewService(false);
+                service.SetListEntryForPreview("@ali_veli", new PaydaListStatus(ListStatusKind.TimeWaster, 1), null);
+                service.SetListEntryForPreview("@lea_k", new PaydaListStatus(ListStatusKind.Customer, 2), null);
+                var overlay = new ListOverlay(service, () => true);
+                overlay.Apply(hwnd, (new Rect(0, 0, 1280, 820), tgRows));
+                await Task.Delay(700);
+                try
+                {
+                    var bounds = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+                    using var bitmap = new System.Drawing.Bitmap(bounds.Width, bounds.Height);
+                    using (var g = System.Drawing.Graphics.FromImage(bitmap)) g.CopyFromScreen(bounds.Location, System.Drawing.Point.Empty, bounds.Size);
+                    bitmap.Save(Path.Combine(dir, "telegram-liste.png"), System.Drawing.Imaging.ImageFormat.Png);
+                }
+                catch (Exception e) { r.Note("Telegram liste görüntüsü alınamadı: " + e.Message); }
+                r.Check(overlay.BadgeCount == 3, "Telegram listesi: Boş yapıyor, Yeni ve Müşteri etiketleri çizildi; bilinmeyen kişiye etiket çizilmedi", $"{overlay.BadgeCount} işaret");
+                overlay.Close();
+            }
+            await Command("tgsatir 1 1 4104");
+            const string moved = "4101:@Ali_Veli 4104:@lea_k 4103:? 4104:@lea_k 4105:?";
+            tgRows = await TelegramRows(moved);
+            r.Check(RowText(tgRows) == moved, "Telegram listesi: satır başka kişiye dönünce işareti de değişti", RowText(tgRows));
         }
         catch (Exception e) { r.Check(false, "Ferdium 5 hesap sınaması durdu", e.GetType().Name + ": " + e.Message); }
         finally

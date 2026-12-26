@@ -129,6 +129,10 @@ public sealed class PaydaService
         Raise();
     }
 
+    /// <summary>Listedeki satır Payda'da kim? Telegram satırında numara yazmaz: kullanıcı adı ya da daha önce kaydedilen anahtar kullanılır.</summary>
+    public ChatListPerson ListPerson(ChatListRow row) =>
+        ChatListPerson.Resolve(row.Phone, row.NameKey is { } key ? Settings.NameToPhone.GetValueOrDefault(key) : null, row.Checked);
+
     public ListEntry? ListEntryFor(string phone) => listEntries.TryGetValue(PaydaPhone.Canonical(phone), out var e) ? e : null;
 
     /// <summary>Yalnız sınama/önizleme: ağsız liste durumu.</summary>

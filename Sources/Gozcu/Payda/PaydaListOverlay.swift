@@ -54,13 +54,22 @@ final class PaydaListOverlay {
             window?.orderOut(nil)
             return
         }
-        bridge.requestListStatuses(result.rows.map(\.phone))
-        let badges: [ListBadge] = result.rows.compactMap { row in
-            guard let entry = bridge.listEntry(for: row.phone) else { return nil }
-            return ListBadge(id: "\(row.phone)|\(Int(row.frame.minY))",
+        let people = result.rows.map { (row: $0, person: bridge.listPerson($0)) }
+        bridge.requestListStatuses(people.compactMap { if case .key(let key) = $0.person { return key } else { return nil } })
+        let badges: [ListBadge] = people.compactMap { row, person in
+            let status: PaydaListStatus, lastRecordMs: Double?, id: String
+            switch person {
+            case .key(let key):
+                guard let entry = bridge.listEntry(for: key) else { return nil }
+                (status, lastRecordMs, id) = (entry.status, entry.lastRecordMs, key)
+            case .unsaved: (status, lastRecordMs, id) = (.new, nil, row.nameKey ?? "")
+            case .unknown: return nil
+            }
+            return ListBadge(id: "\(id)|\(Int(row.frame.minY))",
                              frame: row.frame.offsetBy(dx: -result.window.minX, dy: -result.window.minY),
-                             status: entry.status,
-                             needsEntry: PaydaListStatus.needsEntry(rowTime: row.time, lastRecordMs: entry.lastRecordMs))
+                             status: status,
+                             needsEntry: PaydaListStatus.needsEntry(rowTime: row.time, lastRecordMs: lastRecordMs),
+                             end: row.badgeEnd)
         }
         if model.badges != badges { model.badges = badges }
         if badges.isEmpty { window?.orderOut(nil) }
@@ -93,6 +102,8 @@ struct ListBadge: Identifiable, Equatable {
     let frame: CGRect
     let status: PaydaListStatus
     let needsEntry: Bool
+    /// Etiketin bittiği yer (satırın solundan); nil ise satırın %81'i.
+    var end: CGFloat?
 }
 
 @MainActor
@@ -124,7 +135,7 @@ struct ListBadgesView: View {
                 }
                 .fixedSize()
                 .frame(width: badge.frame.width * 0.40, alignment: .trailing)
-                .offset(x: badge.frame.minX + badge.frame.width * 0.41, y: badge.frame.minY + 12)
+                .offset(x: badge.frame.minX + (badge.end ?? badge.frame.width * 0.81) - badge.frame.width * 0.40, y: badge.frame.minY + 12)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

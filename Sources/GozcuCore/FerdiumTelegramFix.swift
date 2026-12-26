@@ -1,7 +1,8 @@
 import Foundation
 
 /// Ferdium'da Telegram Web'in A sürümünden bildirim gelmiyor (ferdium-app#2521). Ferdium her servisin klasöründeki `user.js`
-/// dosyasını sayfaya yükler; düzeltme oraya konur, Ferdium'un kendi dosyalarına dokunulmaz.
+/// dosyasını sayfaya yükler; düzeltme oraya konur, Ferdium'un kendi dosyalarına dokunulmaz. Aynı dosya K sürümünde sohbet
+/// listesindeki kişilerin kullanıcı adını satıra işaretler (`TelegramListMark`): liste etiketleri onunla çalışır.
 /// (Windows: Gozcu.Core/FerdiumTelegramFix.cs ile aynı kurallar.)
 public enum FerdiumTelegramFix {
     public enum Status: Equatable, Sendable {
@@ -11,8 +12,6 @@ public enum FerdiumTelegramFix {
         case installed
         /// Şimdi yazıldı; Ferdium'daki Telegram yeniden yüklenince çalışır.
         case written
-        /// Ferdium'un kendi tarifi artık bunu yapıyor.
-        case notNeeded
         /// Klasörde kullanıcının kendi `user.js` dosyası var: dokunulmaz.
         case ownScript
         case removed
@@ -33,10 +32,12 @@ public enum FerdiumTelegramFix {
         let builtIn = ["index.js", "webview.js"].contains {
             (try? String(contentsOf: recipe.appendingPathComponent($0), encoding: .utf8))?.contains("showMessageNotification") ?? false
         }
+        // Ferdium'un tarifi bildirimi kendisi düzelttiyse yalnız liste işareti kalır (çift bildirim olmasın).
+        let script = builtIn ? script.replacingOccurrences(of: "fixNotifications = true", with: "fixNotifications = false") : script
         do {
-            guard enabled, !builtIn else {
+            guard enabled else {
                 if ours { try FileManager.default.removeItem(at: file) }
-                return builtIn ? .notNeeded : .removed
+                return .removed
             }
             if current == script { return .installed }
             guard !exists || ours || isTemplate(current) else { return .ownScript }

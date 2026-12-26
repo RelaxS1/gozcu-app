@@ -47,7 +47,7 @@ struct GeneralToolPage: View {
                 if !updateStatus.isEmpty { Text(updateStatus).foregroundStyle(.secondary) }
             }
             Section("Ferdium") {
-                Toggle("Telegram bildirimlerini düzelt", isOn: Binding(get: { ferdium.enabled }, set: { ferdium.enabled = $0 }))
+                Toggle("Telegram bildirimleri ve liste etiketleri", isOn: Binding(get: { ferdium.enabled }, set: { ferdium.enabled = $0 }))
                 if !ferdium.statusText.isEmpty { Text(ferdium.statusText).foregroundStyle(.secondary) }
             }
             Section {

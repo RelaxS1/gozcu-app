@@ -170,6 +170,54 @@ public static partial class ChatReader
         return scan with { Visited = visited };
     }
 
+    /// <summary>
+    /// Telegram uygulamasının sohbet listesi: her satır "Ad, …" diye okunan bir liste öğesidir; yalnız ad alınır. Ad daha önce bir
+    /// kullanıcı adına ya da numaraya bağlandıysa etiket çizilir, listede iki kez geçen ad kimseye bağlanmaz.
+    /// </summary>
+    static List<ChatListRow> TelegramDesktopRows(IntPtr hwnd, string process, Rect window, double scale)
+    {
+        var cache = Cache();
+        cache.TreeFilter = Automation.RawViewCondition;
+        AutomationElement root;
+        using (cache.Activate()) root = AutomationElement.FromHandle(hwnd);
+        var watch = Stopwatch.StartNew();
+        var queue = new Queue<(AutomationElement Element, int Depth)>();
+        queue.Enqueue((root, 0));
+        var visited = 0;
+        var found = new List<(string Name, Rect Frame)>();
+        while (queue.Count > 0 && found.Count == 0 && visited < 600 && watch.ElapsedMilliseconds < 400)
+        {
+            var (parent, depth) = queue.Dequeue();
+            AutomationElementCollection children;
+            try { using (cache.Activate()) children = parent.FindAll(TreeScope.Children, NotOffscreen); }
+            catch (Exception e) when (e is ElementNotAvailableException or System.Runtime.InteropServices.COMException) { continue; }
+            foreach (AutomationElement child in children)
+            {
+                visited++;
+                if (Info(child) is not { } info) continue;
+                var (frame, text, type) = info;
+                // Liste solda, satır 62 birim yüksekliğinde (dialogs.style); mesajlar sağdadır.
+                if (!frame.IsEmpty && frame.Left > window.Left + 120 * scale) continue;
+                if (type == ControlType.ListItem || type == ControlType.DataItem)
+                {
+                    if (frame.Height >= 44 * scale && frame.Height <= 100 * scale) found.Add((ChatListPerson.DesktopRowName(text), frame));
+                    continue;
+                }
+                if (depth < 24) queue.Enqueue((child, depth + 1));
+            }
+        }
+        var unique = ChatListPerson.UniqueNames(found.Select(f => f.Name));
+        var rows = found.Where(f => unique.Contains(f.Name) && !ChatHeader.NotAName(f.Name)
+                && f.Frame.Top > window.Top + 60 * scale && f.Frame.Bottom <= window.Bottom + 2 * scale)
+            .Select(f => new ChatListRow(PaydaPhone.Detect(f.Name) ?? "", f.Frame, null)
+                { NameKey = new ChatIdentity(process, "", "", IntPtr.Zero, null, f.Name).NameKey }).ToList();
+        LastListTrace = $"Telegram uygulaması · {visited} öğe · {found.Count} satır · {rows.Count} kişi";
+        return rows;
+    }
+
+    internal static List<ChatListRow> TelegramDesktopRowsForTest(IntPtr hwnd) =>
+        TelegramDesktopRows(hwnd, "Telegram", AutomationElement.FromHandle(hwnd).Current.BoundingRectangle, Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0));
+
     /// <summary>Yalnız sınama: süreç başına bir kez kuralını ve son okumayı sıfırlar.</summary>
     internal static void ResetTelegramDesktop()
     {

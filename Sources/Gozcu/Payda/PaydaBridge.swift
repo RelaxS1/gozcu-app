@@ -419,6 +419,11 @@ final class PaydaBridge: ObservableObject {
         }
     }
 
+    /// Listedeki satır Payda'da kim? Telegram satırında numara yazmaz: kullanıcı adı ya da daha önce kaydedilen anahtar kullanılır.
+    func listPerson(_ row: ChatListRow) -> ChatListPerson {
+        .resolve(read: row.phone, known: row.nameKey.flatMap { settings.knownNumbers[$0] }, checked: row.checked)
+    }
+
     func resetCustomerReads() {
         projectRevision &+= 1
         customerTask?.cancel()

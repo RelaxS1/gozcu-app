@@ -92,6 +92,17 @@
       } else if (verb === 'tgkisi') {
         // tgkisi N <adres parçası> [profil kullanıcı adı | gecis]
         await services[i].wv.executeJavaScript(`window.sinamaKisi(${JSON.stringify(b || '')}, ${JSON.stringify(c || '')})`);
+      } else if (verb === 'tgliste') {
+        // tgliste N: K listesi + Gözcü'nün Ferdium'a koyduğu user.js ("<komut>.js"), Ferdium'un yüklediği gibi.
+        const js = fs.readFileSync(control + '.js', 'utf8');
+        await services[i].wv.executeJavaScript(`window.sinamaListe(); (() => {
+          const module = {}, require = () => ({ ipcRenderer: { sendToHost: (_, code) => (0, eval)(code) } });
+          ${js}
+          module.exports({}, {});
+        })()`);
+      } else if (verb === 'tgsatir') {
+        // tgsatir N <sıra> <kimlik>: satır başka kişiye döner (Telegram satırları yeniden kullanır).
+        await services[i].wv.executeJavaScript(`window.sinamaSatir(${Number(b)}, ${Number(c)})`);
       } else if (verb === 'gercekci') {
         services[i].wv.setZoomFactor(0.75);   // Ferdium'da servis yakınlaştırması (Ctrl+-)
         await services[i].wv.executeJavaScript(`window.sinamaGercekci('${b || 'derin'}')`);   // "Bugün" / "Engelle" + başlık biçimi

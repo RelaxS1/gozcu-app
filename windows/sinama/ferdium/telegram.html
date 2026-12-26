@@ -16,6 +16,8 @@
   .kutu { height: 44px; margin: 10px; border: 1px solid #bbb; padding: 10px; box-sizing: border-box; }
   .sag { width: 280px; border-left: 1px solid #ddd; padding: 12px; box-sizing: border-box; }
   .ListItem span { display: block; }
+  .chatlist-chat { display: block; position: relative; height: 72px; padding: 14px 72px; box-sizing: border-box; color: inherit; text-decoration: none; }
+  .chatlist-chat .saat { position: absolute; right: 8px; top: 14px; }
 </style>
 </head>
 <body>
@@ -28,6 +30,17 @@
 <div class="sag" id="sag" hidden></div>
 <script>
   const satir = ad => `<div class="ListItem"><div class="ListItem-button"><span class="title">@${ad}</span><span class="subtitle">Username</span></div></div>`;
+  // K sürümünün sohbet listesi (tweb: a.chatlist-chat[data-peer-id], adres "#kimlik") ve sayfanın kendi kullanıcı sorgusu.
+  window.sinamaListe = () => {
+    const kisiler = { 4101: ['Ali', 'Ali_Veli'], 4102: ['Adsız', ''], 4103: ['Bot', 'satis_bot', { bot: true }], 4104: ['Lea', 'lea_k'], 4105: ['Kayıtlı', '', { self: true }] };
+    window.rootScope = { managers: {
+      appUsersManager: { getUser: async id => kisiler[id] && { _: 'user', pFlags: kisiler[id][2] || {} } },
+      appPeersManager: { getPeerUsername: async id => kisiler[id]?.[1] || '' },
+    } };
+    document.querySelector('.liste').innerHTML = [...Object.keys(kisiler), -4106].map(id =>
+      `<a class="row chatlist-chat" data-peer-id="${id}" href="#${id}"><b>${kisiler[id]?.[0] || 'Grup'}</b><br><span>@yanlis_kisi yazdı</span><span class="saat">9:12 PM</span></a>`).join('');
+  };
+  window.sinamaSatir = (sira, id) => { const a = document.querySelectorAll('.chatlist-chat')[sira]; a.dataset.peerId = id; a.href = '#' + id; };
   window.sinamaKisi = (parca, profil) => {
     history.replaceState(null, '', '#' + parca);
     const sag = document.getElementById('sag');

@@ -84,6 +84,37 @@ public class PhoneTests
     [InlineData(null)]
     public void OtherPagesAreNotTelegram(string? url) => Assert.Null(TelegramWeb.FromUrl(url));
 
+    [Theory]
+    [InlineData("https://web.telegram.org/k/#4242", "row chatlist-chat gozcu-tg-4242-@Ali_Veli active", "@Ali_Veli", true)]
+    [InlineData("https://web.telegram.org/k/#4242", "row gozcu-tg-4242-yok", null, true)]
+    [InlineData("https://web.telegram.org/k/#4242", "row gozcu-tg-777-@baska_kisi", null, false)]
+    [InlineData("https://web.telegram.org/a/#4242", null, null, false)]
+    public void TelegramListRowNamesThePerson(string url, string? classes, string? username, bool isChecked) =>
+        Assert.Equal(new TelegramListMark("4242", username, isChecked), TelegramListMark.From(url, classes));
+
+    [Theory]
+    [InlineData("https://web.telegram.org/k/#-4242")]
+    [InlineData("https://web.telegram.org/k/#777000")]
+    [InlineData("https://web.telegram.org/k/")]
+    [InlineData("https://web.whatsapp.com/#4242")]
+    [InlineData(null)]
+    public void GroupsAndOtherLinksAreNotPeople(string? url) => Assert.Null(TelegramListMark.From(url, "row"));
+
+    [Fact] public void ChatListPersonRules()
+    {
+        Assert.Equal(new ChatListPerson("@anna", false), ChatListPerson.Resolve("@anna", null, true));
+        Assert.Equal(new ChatListPerson("@anna", false), ChatListPerson.Resolve("", "@anna", false));
+        Assert.Equal(new ChatListPerson("+41791234567", false), ChatListPerson.Resolve("@anna", "+41791234567", true));
+        Assert.Equal(new ChatListPerson(null, true), ChatListPerson.Resolve("", null, true));
+        Assert.Equal(new ChatListPerson(null, false), ChatListPerson.Resolve("", "", false));
+        Assert.Equal(["Mia"], ChatListPerson.UniqueNames(["Anna", "Mia", "Anna", ""]));
+        Assert.Equal("Anna Müller", ChatListPerson.DesktopRowName("Anna Müller, Premium, 3 okunmamış mesaj, Merhaba"));
+        Assert.Equal("9:12", TelegramListMark.Clock("9:12 PM"));
+        Assert.Equal("14:02", TelegramListMark.Clock("14:02"));
+        Assert.Null(TelegramListMark.Clock("Pzt"));
+        Assert.Null(TelegramListMark.Clock("14:02 oke"));
+    }
+
     [Fact] public void ChatMemoryRules()
     {
         Assert.Equal(("@anna", true), ChatMemory.Resolve("@anna", null));

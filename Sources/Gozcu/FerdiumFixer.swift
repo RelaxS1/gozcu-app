@@ -1,7 +1,7 @@
 import AppKit
 import GozcuCore
 
-/// Ferdium'daki Telegram bildirim düzeltmesini yerinde tutar (Ferdium tarifi güncelleyip silerse geri yazar).
+/// Ferdium'daki Telegram düzeltmesini (bildirim + liste etiketi) yerinde tutar (Ferdium tarifi güncelleyip silerse geri yazar).
 @MainActor
 final class FerdiumFixer: ObservableObject {
     static let shared = FerdiumFixer()
@@ -52,9 +52,9 @@ final class FerdiumFixer: ObservableObject {
     private func show(_ results: [FerdiumTelegramFix.Status]) {
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).first
         if results.contains(.written) {
-            Raporlayici.shared.gunluk("ferdium", "Telegram bildirim düzeltmesi yazıldı")
+            Raporlayici.shared.gunluk("ferdium", "Telegram düzeltmesi yazıldı")
             if running != nil {
-                notify?("gozcu-ferdium-telegram", "Ferdium’da Telegram bildirimi düzeltildi", "Çalışması için Ferdium’u bir kez kapatıp aç.")
+                notify?("gozcu-ferdium-telegram", "Ferdium’da Telegram bildirimi ve etiketleri hazır", "Çalışması için Ferdium’u bir kez kapatıp aç.")
             }
         }
         statusText = Self.describe(results, needsRestart: results.contains(.written) || (running.map(Self.openedBeforeFix) ?? false))
@@ -75,6 +75,6 @@ final class FerdiumFixer: ObservableObject {
         if results.contains(.installed) || results.contains(.written) {
             return needsRestart ? "Kuruldu. Çalışması için Ferdium’u bir kez kapatıp aç." : "Kurulu."
         }
-        return results.contains(.notNeeded) ? "Ferdium artık bunu kendisi yapıyor." : "Kapalı."
+        return "Kapalı."
     }
 }

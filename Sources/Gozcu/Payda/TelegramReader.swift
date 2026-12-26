@@ -63,7 +63,75 @@ enum TelegramReader {
         status.range(of: #"\d.*(member|subscriber|üye|uye|abone|mitglied|abonnent|membre|abonné)"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    /// Telegram uygulamasının sohbet listesi: AXList içindeki AXButton'lar (açıklama = ad). Ad daha önce bir kullanıcı adına ya da
+    /// numaraya bağlandıysa etiket çizilir; değer (son mesaj) okunmaz.
+    static func nativeRows(_ window: AXUIElement, windowFrame: CGRect) -> [ChatListRow] {
+        guard let list = ChatIdentityReader.array(window, kAXChildrenAttribute).first(where: {
+            guard text($0, kAXRoleAttribute) == kAXListRole, let frame = ChatIdentityReader.frame($0) else { return false }
+            return abs(frame.minX - windowFrame.minX) < 90
+        }) else { return [] }
+        let rows = ChatIdentityReader.array(list, kAXChildrenAttribute).prefix(400).compactMap { row -> (name: String, frame: CGRect)? in
+            guard text(row, kAXRoleAttribute) == kAXButtonRole, let frame = ChatIdentityReader.frame(row), (50...100).contains(frame.height) else { return nil }
+            return (text(row, kAXDescriptionAttribute), frame)
+        }
+        let unique = ChatListPerson.uniqueNames(rows.map(\.name))
+        return rows.compactMap { row in
+            // Üstte arama kutusu, altta sekme çubuğu listenin üstüne biner.
+            guard unique.contains(row.name), row.frame.minY > windowFrame.minY + 90, row.frame.minY + 34 < windowFrame.maxY - 64 else { return nil }
+            let chat = ChatIdentity(bundleID: bundleID, appName: "", windowTitle: "", phone: nil, chatName: row.name, isTelegram: true)
+            return ChatListRow(phone: PaydaPhone.detect(in: row.name), frame: row.frame, time: nil, nameKey: chat.nameKey)
+        }
+    }
+
     // MARK: - Telegram Web
+
+    /// Sohbet listesinin ekrandaki satırları; sayfa Telegram Web değilse nil. Satır "#kimlik" adresli bağlantıdır, mesajlar okunmaz.
+    static func webRows(_ area: AXUIElement, bundleID: String, windowTitle: String) -> [ChatListRow]? {
+        guard TelegramWeb(url: address(area)) != nil, let page = ChatIdentityReader.frame(area) else { return nil }
+        let left = page.minX + page.width * 0.45
+        var rows: [ChatListRow] = []
+        var queue = [(area, 0)]
+        var visited = 0
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(250))
+        while visited < queue.count, visited < 4_000, ContinuousClock.now < deadline {
+            let (node, depth) = queue[visited]
+            visited += 1
+            let frame = ChatIdentityReader.frame(node)
+            if let frame, frame.width > 0, frame.minX > left { continue }
+            if let frame, text(node, kAXRoleAttribute) == "AXLink" {
+                // Ekran dışına kaydırılan satırın yüksekliği kırpılır.
+                guard (44...120).contains(frame.height), frame.width > 150, frame.midX < left + page.width * 0.1, frame.maxY <= page.maxY + 1,
+                      let mark = TelegramListMark(url: address(node), classes: classes(node)) else { continue }
+                let chat = ChatIdentity(bundleID: bundleID, appName: "", windowTitle: windowTitle, phone: nil, chatName: nil, peerID: mark.peerID, isTelegram: true)
+                let time = clock(in: node, row: frame)
+                // Saatin solunda okundu işareti durur (~20 pt).
+                rows.append(ChatListRow(phone: mark.username, frame: frame, time: time?.text, nameKey: chat.nameKey, checked: mark.checked,
+                                        badgeEnd: time.map { $0.minX - frame.minX - 22 }))
+                continue
+            }
+            if depth < 40 { queue += ChatIdentityReader.array(node, kAXChildrenAttribute).map { ($0, depth + 1) } }
+        }
+        return rows
+    }
+
+    private static func classes(_ node: AXUIElement) -> [String] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(node, "AXDOMClassList" as CFString, &value) == .success else { return [] }
+        return value as? [String] ?? []
+    }
+
+    /// Satırın sağ üstündeki saat ("14:02"); bugünkü sohbeti gösterir.
+    private static func clock(in row: AXUIElement, row rowFrame: CGRect) -> (text: String, minX: CGFloat)? {
+        var stack = [(row, 0)]
+        while let (node, depth) = stack.popLast() {
+            if text(node, kAXRoleAttribute) == kAXStaticTextRole, let frame = ChatIdentityReader.frame(node),
+               frame.midX > rowFrame.minX + rowFrame.width * 0.75, frame.midY < rowFrame.midY {
+                if let time = TelegramListMark.clock(text(node, kAXValueAttribute)) { return (time, frame.minX) }
+            }
+            if depth < 8 { stack += ChatIdentityReader.array(node, kAXChildrenAttribute).map { ($0, depth + 1) } }
+        }
+        return nil
+    }
 
     /// Aynı kişi için profil araması en çok 2 sn'de bir (tek okuma kuyruğundan çağrılır).
     nonisolated(unsafe) private static var scan: (peer: String, at: Date, username: String?) = ("", .distantPast, nil)

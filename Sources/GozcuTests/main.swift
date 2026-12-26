@@ -46,7 +46,7 @@ do {
     put("package.json", #"{"id":"telegram","version":"3.4.5"}"#)
     put("webview.js", "module.exports = () => {};")
     check(apply() == .written && apply() == .installed, "düzeltme bir kez yazılır, sonra yerinde bulunur")
-    put("user.js", FerdiumTelegramScript.text.replacingOccurrences(of: "surum 1", with: "surum 0"))
+    put("user.js", FerdiumTelegramScript.text.replacingOccurrences(of: "surum 2", with: "surum 1"))
     check(apply() == .written && apply() == .installed, "eski sürümü yenilenir")
     check(apply(false) == .removed && !FileManager.default.fileExists(atPath: file.path), "kapatılınca silinir")
     put("user.js", "module.exports = (config, Ferdium) => {\n  // Write your scripts here\n  console.log(\"Hello, World!\", config);\n};\n")
@@ -55,7 +55,8 @@ do {
     check(apply() == .ownScript && apply(false) == .removed && FileManager.default.fileExists(atPath: file.path), "kullanıcının kendi dosyasına dokunulmaz")
     put("user.js", FerdiumTelegramScript.text)
     put("webview.js", "x = 'showMessageNotification'")
-    check(apply() == .notNeeded && !FileManager.default.fileExists(atPath: file.path), "Ferdium kendisi düzeltince bizimki kalkar")
+    check(apply() == .written && apply() == .installed && ((try? String(contentsOf: file, encoding: .utf8))?.contains("fixNotifications = false") ?? false),
+          "Ferdium bildirimi kendisi düzeltince yalnız liste işareti kalır")
     let shared = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../windows/Gozcu.Core/ferdium-telegram.js")
     let windows = (try? String(contentsOf: shared, encoding: .utf8))?.replacingOccurrences(of: "\r\n", with: "\n")
     check(windows == FerdiumTelegramScript.text, "Mac ve Windows aynı düzeltmeyi yazar")
@@ -786,6 +787,23 @@ do {
     check(TelegramWeb.username(label: "Username", value: "@AliVeli") == "@AliVeli" && TelegramWeb.username(label: "Kullanıcı Adı", value: "AliVeli") == "@AliVeli",
           "profil satırından kullanıcı adı")
     check(TelegramWeb.username(label: "Bio", value: "@AliVeli") == nil, "OLUMSUZ: başka satırdaki @ad alınmaz")
+    func mark(_ url: String, _ classes: String) -> TelegramListMark? { TelegramListMark(url: url, classes: classes.components(separatedBy: " ")) }
+    let named = mark("https://web.telegram.org/k/#4242", "row chatlist-chat gozcu-tg-4242-@Ali_Veli active")
+    check(named?.username == "@Ali_Veli" && named?.checked == true && named?.peerID == "4242", "liste satırındaki kullanıcı adı okunur")
+    let nameless = mark("https://web.telegram.org/k/#4242", "row gozcu-tg-4242-yok")
+    check(nameless?.username == nil && nameless?.checked == true, "kullanıcı adı olmayan kişi bilinir")
+    let stale = mark("https://web.telegram.org/k/#4242", "row gozcu-tg-777-@baska_kisi")
+    check(stale?.username == nil && stale?.checked == false, "OLUMSUZ: satır başka kişiye geçtiyse eski ad alınmaz")
+    check(mark("https://web.telegram.org/k/#-4242", "row") == nil && mark("https://web.telegram.org/k/#777000", "row") == nil
+          && mark("https://web.whatsapp.com/#4242", "row") == nil && mark("https://web.telegram.org/k/", "row") == nil, "OLUMSUZ: grup, Telegram'ın kendisi ve başka bağlantı kişi değil")
+    check(TelegramListMark.clock("9:12 PM") == "9:12" && TelegramListMark.clock("14:02") == "14:02" && TelegramListMark.clock("Pzt") == nil
+          && TelegramListMark.clock("14:02 oke") == nil, "liste satırının saati (12 ve 24 saat)")
+    typealias P = ChatListPerson
+    check(P.resolve(read: "@anna", known: nil, checked: true) == .key("@anna") && P.resolve(read: nil, known: "@anna", checked: false) == .key("@anna"), "liste: ad ya da hatırlanan anahtar")
+    check(P.resolve(read: "@anna", known: "+41791234567", checked: true) == .key("+41791234567"), "liste: elle yazılan numara kartla aynı kalır")
+    check(P.resolve(read: nil, known: nil, checked: true) == .unsaved && P.resolve(read: nil, known: "", checked: false) == .unknown, "liste: kullanıcı adı yok → Yeni; bilinmiyor → etiket yok")
+    check(P.uniqueNames(["Anna", "Mia", "Anna", ""]) == ["Mia"], "liste: iki kez geçen ad kimseye bağlanmaz")
+    check(P.desktopRowName("Anna Müller, Premium, 3 okunmamış mesaj, Merhaba") == "Anna Müller" && P.desktopRowName("Mia") == "Mia", "Telegram uygulaması satırından ad")
     check(TelegramWeb.sameProfileRow(label: CGRect(x: 1000, y: 322, width: 60, height: 18), name: CGRect(x: 1000, y: 300, width: 80, height: 20)), "etiketin hemen üstündeki ad aynı satır")
     check(!TelegramWeb.sameProfileRow(label: CGRect(x: 1000, y: 322, width: 60, height: 18), name: CGRect(x: 700, y: 320, width: 80, height: 20)), "OLUMSUZ: mesajdaki @ad başka hizada")
     check(TelegramSupport.accepted("Hangi hesap? zorunlu.") && TelegramSupport.refused("Geçerli numara girin.") && !TelegramSupport.accepted("Geçerli numara girin."),

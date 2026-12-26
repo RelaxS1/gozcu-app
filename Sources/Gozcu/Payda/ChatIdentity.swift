@@ -221,7 +221,13 @@ enum ChatIdentityReader {
     /// (erişilebilirlik koordinatı, sol üst köken) ve son mesaj saati. Mesaj önizlemesi okunmaz.
     static func listRows(_ app: NSRunningApplication) -> (window: CGRect, rows: [ChatListRow])? {
         guard let (root, window) = focusedWindow(for: app), let windowFrame = frame(window) else { return nil }
-        let scope = activeWebArea(root, windowFrame: windowFrame) ?? window
+        if app.bundleIdentifier == TelegramReader.bundleID { return (windowFrame, TelegramReader.nativeRows(window, windowFrame: windowFrame)) }
+        let web = activeWebArea(root, windowFrame: windowFrame)
+        if let web, let bundleID = app.bundleIdentifier,
+           let rows = TelegramReader.webRows(web, bundleID: bundleID, windowTitle: string(window, kAXTitleAttribute) ?? "") {
+            return (windowFrame, rows)
+        }
+        let scope = web ?? window
         guard let scopeFrame = frame(scope) else { return nil }
         // Liste: kapsamın sol %45'inde, en uzun tablo.
         var table: (AXUIElement, CGFloat)?

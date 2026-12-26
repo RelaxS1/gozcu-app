@@ -183,13 +183,20 @@ public sealed class ListOverlay : Window
         if (result.Rows.Count == 0) { Clear(); return; }
         last = result;
         chatHwnd = hwnd;
-        service.RequestListStatuses(result.Rows.Select(r => r.Phone));
+        var people = result.Rows.Select(row => (Row: row, Person: service.ListPerson(row))).ToList();
+        service.RequestListStatuses(people.Select(p => p.Person.Key).OfType<string>());
         var badges = new List<RenderedBadge>(result.Rows.Count);
         // Her numaraya TEK etiket: aynı numara iki kez okunduysa (iç içe öğe) en uzun satır çerçevesi kalır.
-        var rowsByPhone = result.Rows.GroupBy(r => PaydaPhone.Canonical(r.Phone)).Select(g => g.OrderByDescending(r => r.Frame.Height).First());
-        foreach (var row in rowsByPhone)
+        var rowsByPhone = people.Where(p => p.Person.Key is not null).GroupBy(p => PaydaPhone.Canonical(p.Person.Key!))
+            .Select(g => g.OrderByDescending(p => p.Row.Frame.Height).First());
+        foreach (var (row, person) in rowsByPhone.Concat(people.Where(p => p.Person.Unsaved)).OrderBy(p => p.Row.Frame.Top))
         {
-            if (service.ListEntryFor(row.Phone) is { } entry)
+            if (person.Unsaved)
+            {
+                var status = new PaydaListStatus(ListStatusKind.New);
+                badges.Add(new RenderedBadge(row.Frame, row.TitleRight, status.Kind, status.Label, PaydaListStatus.NeedsEntry(row.Time, null)));
+            }
+            else if (service.ListEntryFor(person.Key!) is { } entry)
                 badges.Add(new RenderedBadge(row.Frame, row.TitleRight, entry.Status.Kind, entry.Status.Label,
                     PaydaListStatus.NeedsEntry(row.Time, entry.LastRecordMs)));
         }

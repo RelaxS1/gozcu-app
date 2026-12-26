@@ -37,7 +37,7 @@ public sealed class FerdiumTelegramFixTests : IDisposable
         Telegram();
         Assert.Equal(Status.Written, Apply());
         Assert.Equal(Status.Installed, Apply());
-        Put("user.js", FerdiumTelegramFix.Script.Replace("surum 1", "surum 0"));
+        Put("user.js", FerdiumTelegramFix.Script.Replace("surum 2", "surum 1"));
         Assert.Equal(Status.Written, Apply());
         Assert.Equal(FerdiumTelegramFix.Script, File.ReadAllText(Script));
         Assert.Equal(Status.Removed, Apply(false));
@@ -57,12 +57,13 @@ public sealed class FerdiumTelegramFixTests : IDisposable
     }
 
     [Fact]
-    public void StepsAsideWhenFerdiumFixesItself()
+    public void OnlyListMarksRemainWhenFerdiumFixesNotifications()
     {
         Telegram();
         Apply();
         Put("index.js", "x = 'showMessageNotification'");
-        Assert.Equal(Status.NotNeeded, Apply());
-        Assert.False(File.Exists(Script));
+        Assert.Equal(Status.Written, Apply());
+        Assert.Equal(Status.Installed, Apply());
+        Assert.Contains("fixNotifications = false", File.ReadAllText(Script));
     }
 }

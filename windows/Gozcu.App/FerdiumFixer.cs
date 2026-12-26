@@ -39,8 +39,8 @@ public sealed class FerdiumFixer : IDisposable
         var (status, opened) = await Task.Run(() => (FerdiumTelegramFix.Apply(recipe, enabled), OpenedAt()));
         if (status == Status.Written)
         {
-            Log.Write("ferdium: Telegram bildirim düzeltmesi yazıldı");
-            if (opened is not null) notify("Ferdium’da Telegram bildirimi düzeltildi", "Çalışması için Ferdium’u bir kez kapatıp aç.");
+            Log.Write("ferdium: Telegram düzeltmesi yazıldı");
+            if (opened is not null) notify("Ferdium’da Telegram bildirimi ve etiketleri hazır", "Çalışması için Ferdium’u bir kez kapatıp aç.");
         }
         StatusText = Describe(status, opened);
         return status;
@@ -50,7 +50,6 @@ public sealed class FerdiumFixer : IDisposable
     {
         Status.NoTelegram => "Ferdium’da Telegram bulunamadı.",
         Status.OwnScript => "Telegram servisinde kendi user.js dosyan var; Gözcü ona dokunmadı.",
-        Status.NotNeeded => "Ferdium artık bunu kendisi yapıyor.",
         Status.Removed => "Kapalı.",
         Status.Failed => "Yazılamadı; Gözcü 10 dakikada bir yeniden dener.",
         _ => opened is { } at && File.GetLastWriteTime(Path.Combine(recipe, "user.js")) > at

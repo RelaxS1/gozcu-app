@@ -61,7 +61,9 @@ if let i = arguments.firstIndex(of: "--payda-form-onizleme"), i + 1 < arguments.
 if let i = arguments.firstIndex(of: "--liste-sinama"), i + 1 < arguments.count {
     // Sohbet listesinin görünen satırları (numaralar maskeli; yalnız sınama).
     MainActor.assumeIsolated {
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: arguments[i + 1]).first else { return }
+        // Uygulama kimliği ya da süreç numarası (aynı uygulama iki kez açıksa).
+        guard let app = Int32(arguments[i + 1]).flatMap({ NSRunningApplication(processIdentifier: $0) })
+                ?? NSRunningApplication.runningApplications(withBundleIdentifier: arguments[i + 1]).first else { return }
         var times: [Double] = []
         var last: (window: CGRect, rows: [ChatListRow])?
         for _ in 0..<5 {
@@ -75,7 +77,7 @@ if let i = arguments.firstIndex(of: "--liste-sinama"), i + 1 < arguments.count {
         guard let result = last else { print("liste okunamadı"); return }
         print("görünen satır: \(result.rows.count)")
         for row in result.rows.prefix(12) {
-            print("  y=\(Int(row.frame.minY - result.window.minY)) …\(row.phone.suffix(2)) saat=\(row.time.map { $0.range(of: #"^\d"#, options: .regularExpression) != nil ? "99:99" : "gün" } ?? "yok")")
+            print("  y=\(Int(row.frame.minY - result.window.minY)) \(row.phone.map { "…\($0.suffix(2))" } ?? (row.checked ? "adı yok" : "bilinmiyor")) saat=\(row.time.map { $0.range(of: #"^\d"#, options: .regularExpression) != nil ? "99:99" : "gün" } ?? "yok")")
         }
     }
     exit(0)

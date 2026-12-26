@@ -21,6 +21,7 @@ public static partial class SelfTest
         var open = false;
         (string Name, string? Username, string? Phone) panel = ("Mia", "@Mia_Kunde", null);
         var person = true;
+        string[] listed = ["Mia, çevrimiçi, 2 okunmamış mesaj, Merhaba", "@listedeki_ad", "Leo, Premium, tamam", "Grup, Satış Ekibi, 14:02"];
 
         void Put(UIElement element, double x, double y)
         {
@@ -32,7 +33,7 @@ public static partial class SelfTest
         {
             canvas.Children.Clear();
             var list = new ListBox { Width = 300, Height = 420 };
-            foreach (var row in new[] { "Mia", "@listedeki_ad", "Leo" }) list.Items.Add(row);
+            foreach (var row in listed) list.Items.Add(new ListBoxItem { Content = row, Height = 62 });
             Put(list, 0, 60);
             var right = open ? 640.0 : 940;
             Button Bar(string label, double x)
@@ -112,6 +113,18 @@ public static partial class SelfTest
             Render();
             var group = await Read("Satış Grubu");
             r.Check(group is { Phone: null, ChatName: null } && presses == 1, "Telegram uygulaması: grup müşteri sayılmadı", Detail(group));
+
+            List<ChatListRow> Listed() => ChatReader.TelegramDesktopRowsForTest(hwnd);
+            var service = PreviewService(false);
+            service.Settings.NameToPhone[Listed().FirstOrDefault()?.NameKey ?? ""] = "@Mia_Kunde";
+            var people = (await Task.Run(Listed)).Select(service.ListPerson).ToList();
+            r.Check(people.Count == 4 && people[0].Key == "@Mia_Kunde" && people.Skip(1).All(p => p is { Key: null, Unsaved: false }),
+                "Telegram uygulaması listesi: tanınan kişi adından bulundu, tanınmayanlara etiket yok", $"{string.Join(",", people.Select(p => PaydaPhone.Mask(p.Key)))} · {ChatReader.LastListTrace}");
+            listed = ["Mia, Merhaba", "Mia, Selam", "Leo"];
+            Render();
+            await Task.Delay(250);
+            people = (await Task.Run(Listed)).Select(service.ListPerson).ToList();
+            r.Check(people.Count == 1 && people[0].Key is null, "Telegram uygulaması listesi: aynı adlı iki kişide ad kimseye bağlanmadı", ChatReader.LastListTrace);
 
             person = true;
             open = false;

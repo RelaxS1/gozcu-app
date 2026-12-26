@@ -22,7 +22,7 @@ public sealed partial class MainWindow
                 v => { service.Settings.SendReports = v; service.Settings.Save(); })));
         var ferdium = Ui.Caption(FerdiumFixer.StatusText, wrap: true);
         page.Children.Add(Section("Ferdium", null,
-            Ui.Check("Telegram bildirimlerini düzelt", service.Settings.FerdiumTelegram, async v =>
+            Ui.Check("Telegram bildirimleri ve liste etiketleri", service.Settings.FerdiumTelegram, async v =>
             {
                 service.Settings.FerdiumTelegram = v;
                 service.Settings.Save();

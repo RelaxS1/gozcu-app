@@ -41,7 +41,14 @@ public sealed record ChatIdentity(string ProcessName, string AppName, string Win
 }
 
 /// <summary>Sohbet listesinde ekranda görünen bir satır (ekran pikseli).</summary>
-public sealed record ChatListRow(string Phone, Rect Frame, string? Time, double? TitleRight = null);
+/// <param name="Phone">Satırda okunan numara ya da (Telegram) "@ad"; Telegram'da bilinmiyorsa boş.</param>
+public sealed record ChatListRow(string Phone, Rect Frame, string? Time, double? TitleRight = null)
+{
+    /// <summary>Telegram: kişi hafızasının anahtarı (<see cref="ChatIdentity.NameKey"/> ile aynı).</summary>
+    public string? NameKey { get; init; }
+    /// <summary>Telegram: kullanıcı adı olmadığı kesin.</summary>
+    public bool Checked { get; init; }
+}
 
 /// <summary>
 /// Sohbet uygulamasının UI Automation ağacından YALNIZ başlık şeridindeki numarayı ve listedeki satır numaralarını okur
@@ -601,6 +608,8 @@ public static partial class ChatReader
             var window = root.Current.BoundingRectangle;
             if (window.IsEmpty || window.Width < 300) return null;
             var scale = Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0);
+            var app = ChatApp(hwnd);
+            if (app?.App == "Telegram") return (window, TelegramDesktopRows(hwnd, app.Value.Process, window, scale));
             var note = new StringBuilder();
             var scope = ResolvePage(hwnd, root, window, scale, note, out var undecided);
             if (scope is null && undecided)
@@ -609,6 +618,8 @@ public static partial class ChatReader
                 LastListTrace = note + "açık hesap kesin değil, liste okunmadı";
                 return (window, []);
             }
+            if (scope is not null && ReadTelegramWeb(scope, new StringBuilder(), withProfile: false) is not null)
+                return (window, TelegramWebRows(scope, app?.Process ?? "", Native.WindowTitle(hwnd), scale));
             return ReadListRows(root, window, scale, scope?.Doc, scope?.Shared == true, note + (scope is null ? "" : $"sayfa: {scope.How} · "));
         }
         catch (Exception e)

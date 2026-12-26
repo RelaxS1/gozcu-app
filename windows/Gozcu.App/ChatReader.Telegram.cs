@@ -34,7 +34,7 @@ public static partial class ChatReader
         catch { return null; }
     }
 
-    static TelegramWeb? ReadTelegramWeb(PageScope scope, StringBuilder trace)
+    static TelegramWeb? ReadTelegramWeb(PageScope scope, StringBuilder trace, bool withProfile = true)
     {
         var id = IdOf(scope.Doc);
         lock (telegramLock)
@@ -45,12 +45,61 @@ public static partial class ChatReader
             if (telegramPages.Count > 64) telegramPages.Clear();
             telegramPages[id] = (web is not null, Environment.TickCount64);
         }
-        if (web is null) return null;
+        if (web is null || !withProfile) return web;
         trace.Append(web.Username is not null ? "Telegram Web adresinde kullanıcı adı · " : web.PeerId is not null ? "Telegram Web kişi kimliği · " : "Telegram Web, sohbet seçili değil · ");
         if (web.PeerId is not { } peer || peer.StartsWith('-')) return web;
         if (ProfileUsername(scope, peer) is not { } username) return web;
         trace.Append("profilde kullanıcı adı · ");
         return new TelegramWeb(username, peer);
+    }
+
+    static readonly System.Windows.Automation.Condition Links = new AndCondition(NotOffscreen,
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink));
+
+    /// <summary>
+    /// Telegram Web'in sohbet listesi: satır "#kimlik" adresli bir bağlantıdır (<see cref="TelegramListMark"/>). Mesajlar okunmaz.
+    /// </summary>
+    static List<ChatListRow> TelegramWebRows(PageScope scope, string process, string title, double scale)
+    {
+        var page = scope.Page;
+        var cache = Cache();
+        cache.Add(AutomationElement.ClassNameProperty);
+        cache.Add(ValuePattern.Pattern);
+        cache.Add(ValuePattern.ValueProperty);
+        AutomationElementCollection links;
+        using (cache.Activate()) links = scope.Doc.FindAll(TreeScope.Descendants, Links);
+        var rows = new List<ChatListRow>();
+        foreach (AutomationElement link in links)
+        {
+            if (Info(link) is not { } info || info.Frame.IsEmpty) continue;
+            var frame = info.Frame;
+            if (frame.Height < 44 * scale || frame.Height > 120 * scale || frame.Width < 150 * scale) continue;
+            if (frame.Left > page.Left + page.Width * 0.45 || frame.Left + frame.Width / 2 > page.Left + page.Width * 0.55) continue;
+            if (frame.Top < page.Top - 2 * scale || frame.Bottom > page.Bottom + 2 * scale) continue;
+            string? url = null, classes = null;
+            try
+            {
+                classes = link.Cached.ClassName;
+                url = link.TryGetCachedPattern(ValuePattern.Pattern, out var value) ? ((ValuePattern)value).Cached.Value : null;
+            }
+            catch (Exception e) when (e is InvalidOperationException or ElementNotAvailableException) { }
+            if (TelegramListMark.From(url, classes) is not { } mark) continue;
+            var chat = new ChatIdentity(process, "", title, IntPtr.Zero, null, null) { PeerId = mark.PeerId };
+            rows.Add(new ChatListRow(mark.Username ?? "", frame, RowClock(link, frame)) { NameKey = chat.NameKey, Checked = mark.Checked });
+        }
+        LastListTrace = $"Telegram Web · {links.Count} bağlantı · {rows.Count} kişi · {rows.Count(r => r.Checked)} işaretli";
+        return rows;
+    }
+
+    /// <summary>Satırın sağ üstündeki saat ("14:02"); bugünkü sohbeti gösterir.</summary>
+    static string? RowClock(AutomationElement row, Rect frame)
+    {
+        AutomationElementCollection texts;
+        using (Cache().Activate()) texts = row.FindAll(TreeScope.Descendants, Texts);
+        foreach (AutomationElement text in texts)
+            if (Info(text) is { } t && !t.Frame.IsEmpty && t.Frame.Left + t.Frame.Width / 2 > frame.Left + frame.Width * 0.75
+                && t.Frame.Top + t.Frame.Height / 2 < frame.Top + frame.Height / 2 && TelegramListMark.Clock(t.Text) is { } time) return time;
+        return null;
     }
 
     static string? ProfileUsername(PageScope scope, string peer)

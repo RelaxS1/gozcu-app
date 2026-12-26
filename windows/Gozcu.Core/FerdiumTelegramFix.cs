@@ -4,7 +4,8 @@ namespace Gozcu.Core;
 
 /// <summary>
 /// Ferdium'da Telegram Web'in A sürümünden bildirim gelmiyor (ferdium-app#2521). Ferdium her servisin klasöründeki
-/// <c>user.js</c> dosyasını sayfaya yükler; düzeltme oraya konur, Ferdium'un kendi dosyalarına dokunulmaz.
+/// <c>user.js</c> dosyasını sayfaya yükler; düzeltme oraya konur, Ferdium'un kendi dosyalarına dokunulmaz. Aynı dosya K
+/// sürümünde sohbet listesindeki kişilerin kullanıcı adını satıra işaretler (<see cref="TelegramListMark"/>).
 /// (Mac: GozcuCore/FerdiumTelegramFix.swift ile aynı kurallar.)
 /// </summary>
 public static class FerdiumTelegramFix
@@ -17,8 +18,6 @@ public static class FerdiumTelegramFix
         Installed,
         /// <summary>Şimdi yazıldı; Ferdium'daki Telegram yeniden yüklenince çalışır.</summary>
         Written,
-        /// <summary>Ferdium'un kendi tarifi artık bunu yapıyor.</summary>
-        NotNeeded,
         /// <summary>Klasörde kullanıcının kendi <c>user.js</c> dosyası var: dokunulmaz.</summary>
         OwnScript,
         Removed,
@@ -48,16 +47,18 @@ public static class FerdiumTelegramFix
             var ours = current?.StartsWith(Mark, StringComparison.Ordinal) == true;
             var builtIn = new[] { "index.js", "webview.js" }.Select(name => Path.Combine(recipe, name))
                 .Any(path => File.Exists(path) && File.ReadAllText(path).Contains("showMessageNotification", StringComparison.Ordinal));
-            if (!enabled || builtIn)
+            if (!enabled)
             {
                 if (ours) File.Delete(file);
-                return builtIn ? Status.NotNeeded : Status.Removed;
+                return Status.Removed;
             }
-            if (current == Script) return Status.Installed;
+            // Ferdium'un tarifi bildirimi kendisi düzelttiyse yalnız liste işareti kalır (çift bildirim olmasın).
+            var script = builtIn ? Script.Replace("fixNotifications = true", "fixNotifications = false") : Script;
+            if (current == script) return Status.Installed;
             // Ferdium'un "Open user.js" düğmesiyle oluşturduğu boş örnek kullanıcının dosyası sayılmaz.
             if (current is not null && !ours && string.Concat(current.Where(c => !char.IsWhiteSpace(c))) != Template) return Status.OwnScript;
             var temp = file + ".gozcu";
-            File.WriteAllText(temp, Script);
+            File.WriteAllText(temp, script);
             File.Move(temp, file, overwrite: true);
             return Status.Written;
         }
