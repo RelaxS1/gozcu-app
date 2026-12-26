@@ -49,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         notifier.onUpdateTapped = { [weak self] in self?.installUpdate() }
         Updater.shared.isBusy = { [weak self] in self?.hub.isBusy ?? false }
         Updater.shared.start()
+        FerdiumFixer.shared.notify = { id, title, body in notifier.post(id: id, title: title, body: body) }
+        FerdiumFixer.shared.start()
         // Kurulu erişim yardımcısı eskiyse güncelleme kuyruğa girsin (Roblox kapalıyken uygulanır).
         access.refresh()
         NSApp.servicesProvider = self

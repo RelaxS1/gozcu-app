@@ -55,6 +55,8 @@ public sealed class Shell : IDisposable, IShellHost
     IntPtr trayTarget;
     string balloonPage = "Payda";
     DispatcherTimer? updateTimer;
+    readonly FerdiumFixer ferdium;
+    public Task FixFerdiumAsync() => ferdium.CheckAsync();
     /// <summary>Son balon güncelleme uyarısıysa tıklamak güncellemeyi başlatır.</summary>
     bool balloonIsUpdate;
     /// <summary>Görülen sohbet pencereleri (hesap eşleme listesi): MapKey → etiket.</summary>
@@ -132,6 +134,8 @@ public sealed class Shell : IDisposable, IShellHost
         if (translator.ApplyHotkey() is { } translateProblem) Log.Write("ekran çeviri: " + translateProblem);
 
         CreateTray();
+        ferdium = new FerdiumFixer(Settings, (title, body) => Balloon(title, body, page: "Genel"));
+        ferdium.Start();
         Service.Start();
         ChatSignals.Install();
         ChatReader.MayOpenTelegramInfo = () => Settings.TelegramInfo && !Settings.TelegramInfoOpened;
@@ -458,6 +462,7 @@ public sealed class Shell : IDisposable, IShellHost
         overlay.Stop();
         ChatSignals.Uninstall();
         updateTimer?.Stop();
+        ferdium.Dispose();
         installTimer?.Stop();
         sentences.Dispose();
         translator.Dispose();

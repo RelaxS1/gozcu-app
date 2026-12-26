@@ -57,6 +57,8 @@ public sealed class AppSettings
     /// <summary>Telegram uygulamasında kullanıcı adı yalnız "Bilgi" sütununda yazar: kapalıysa Gözcü bir kez açar.</summary>
     public bool TelegramInfo { get; set; } = true;
     public bool TelegramInfoOpened { get; set; }
+    /// <summary>Ferdium'daki Telegram'dan bildirim gelmesi için düzeltme (<see cref="FerdiumTelegramFix"/>).</summary>
+    public bool FerdiumTelegram { get; set; } = true;
     public bool LiveRefresh { get; set; } = true;
     public bool EndOfDay { get; set; } = true;
     public int EndOfDayMinutes { get; set; } = 23 * 60 + 30;

@@ -33,6 +33,35 @@ do {
 }
 
 do {
+    section("Ferdium: Telegram bildirimi")
+    let recipe = FileManager.default.temporaryDirectory.appendingPathComponent("gozcu-ferdium-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: recipe) }
+    let file = recipe.appendingPathComponent("user.js")
+    func put(_ name: String, _ text: String) { try? text.write(to: recipe.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+    func apply(_ on: Bool = true) -> FerdiumTelegramFix.Status { FerdiumTelegramFix.apply(to: recipe, enabled: on) }
+    check(apply() == .noTelegram, "Telegram servisi yoksa hiçbir şey yazılmaz")
+    try? FileManager.default.createDirectory(at: recipe, withIntermediateDirectories: true)
+    put("package.json", #"{"id":"whatsapp"}"#)
+    check(apply() == .noTelegram, "başka servisin klasörüne yazılmaz")
+    put("package.json", #"{"id":"telegram","version":"3.4.5"}"#)
+    put("webview.js", "module.exports = () => {};")
+    check(apply() == .written && apply() == .installed, "düzeltme bir kez yazılır, sonra yerinde bulunur")
+    put("user.js", FerdiumTelegramScript.text.replacingOccurrences(of: "surum 1", with: "surum 0"))
+    check(apply() == .written && apply() == .installed, "eski sürümü yenilenir")
+    check(apply(false) == .removed && !FileManager.default.fileExists(atPath: file.path), "kapatılınca silinir")
+    put("user.js", "module.exports = (config, Ferdium) => {\n  // Write your scripts here\n  console.log(\"Hello, World!\", config);\n};\n")
+    check(apply() == .written, "Ferdium'un boş örneğinin yerine yazılır")
+    put("user.js", "module.exports = () => { /* benim */ };")
+    check(apply() == .ownScript && apply(false) == .removed && FileManager.default.fileExists(atPath: file.path), "kullanıcının kendi dosyasına dokunulmaz")
+    put("user.js", FerdiumTelegramScript.text)
+    put("webview.js", "x = 'showMessageNotification'")
+    check(apply() == .notNeeded && !FileManager.default.fileExists(atPath: file.path), "Ferdium kendisi düzeltince bizimki kalkar")
+    let shared = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../windows/Gozcu.Core/ferdium-telegram.js")
+    let windows = (try? String(contentsOf: shared, encoding: .utf8))?.replacingOccurrences(of: "\r\n", with: "\n")
+    check(windows == FerdiumTelegramScript.text, "Mac ve Windows aynı düzeltmeyi yazar")
+}
+
+do {
     section("sessiz güncelleme")
     for (waited, idle, busy, expected) in [(0.0, 30.0, false, false), (0, 60, false, true), (900, 3, false, false), (900, 5, false, true),
                                            (3600, 0, false, true), (3600, 3600, true, false), (7200, 60, true, false), (7200, 600, true, true)] {

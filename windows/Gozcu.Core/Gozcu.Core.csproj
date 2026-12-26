@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="../../Sources/GozcuCore/Resources/Toolbox.json" LogicalName="Gozcu.Toolbox.json" />
+    <!-- Mac ile aynı dosya (GozcuCore/FerdiumTelegramScript.swift; GozcuTests ikisini karşılaştırır). -->
+    <EmbeddedResource Include="ferdium-telegram.js" LogicalName="ferdium-telegram.js" />
     <InternalsVisibleTo Include="Gozcu.Core.Tests" />
   </ItemGroup>
 </Project>

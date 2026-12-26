@@ -25,6 +25,7 @@ struct SentenceToolPage: View {
 struct GeneralToolPage: View {
     @ObservedObject var store: Store
     @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var ferdium = FerdiumFixer.shared
     @State private var updateStatus = ""
     @AppStorage(Raporlayici.ayarAnahtari) private var reportsEnabled = true
 
@@ -44,6 +45,10 @@ struct GeneralToolPage: View {
                     }
                 }
                 if !updateStatus.isEmpty { Text(updateStatus).foregroundStyle(.secondary) }
+            }
+            Section("Ferdium") {
+                Toggle("Telegram bildirimlerini düzelt", isOn: Binding(get: { ferdium.enabled }, set: { ferdium.enabled = $0 }))
+                if !ferdium.statusText.isEmpty { Text(ferdium.statusText).foregroundStyle(.secondary) }
             }
             Section {
                 Toggle("Hata raporlarını otomatik gönder (numara ve mesaj gönderilmez)", isOn: $reportsEnabled)

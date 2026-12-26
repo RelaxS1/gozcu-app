@@ -11,6 +11,8 @@ public interface IShellHost
     /// <summary>Sessiz kurulum olmadı: "Güncelle" düğmesi gösterilir.</summary>
     bool UpdateNeedsClick { get; }
     void UpdateCard();
+    /// <summary>Ferdium'daki Telegram bildirim düzeltmesini ayara göre kurar ya da kaldırır.</summary>
+    Task FixFerdiumAsync();
     void ResetCardPlace();
     void OpenVoice();
     void InstallUpdate();
@@ -26,6 +28,7 @@ public sealed class PreviewHost : IShellHost
     public Updater Updater { get; } = new();
     public bool UpdateNeedsClick => true;
     public void UpdateCard() { }
+    public Task FixFerdiumAsync() => Task.CompletedTask;
     public void ResetCardPlace() { }
     public void OpenVoice() { }
     public void InstallUpdate() { }

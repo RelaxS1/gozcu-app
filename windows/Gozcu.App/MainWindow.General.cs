@@ -20,6 +20,16 @@ public sealed partial class MainWindow
                        "Payda’ya yalnız sen Kaydet / Hatırlat / Ses üret / İşaretle düğmesine basınca yazar.", wrap: true),
             Ui.Check("Hata raporlarını otomatik gönder (numara ve mesaj gönderilmez)", service.Settings.SendReports,
                 v => { service.Settings.SendReports = v; service.Settings.Save(); })));
+        var ferdium = Ui.Caption(FerdiumFixer.StatusText, wrap: true);
+        page.Children.Add(Section("Ferdium", null,
+            Ui.Check("Telegram bildirimlerini düzelt", service.Settings.FerdiumTelegram, async v =>
+            {
+                service.Settings.FerdiumTelegram = v;
+                service.Settings.Save();
+                await shell.FixFerdiumAsync();
+                ferdium.Text = FerdiumFixer.StatusText;
+            }),
+            ferdium));
         var updater = shell.Updater;
         var status = Ui.Caption(updater.Available is { } u ? $"Yeni sürüm hazır: {u.Version}" : "Yeni sürüm çıkınca kendiliğinden iner ve bilgisayarı kullanmadığın bir anda kurulur. Burada ve saatin yanında uyarı görünür.", wrap: true);
         if (updater.Available is not null) status.Foreground = Ui.Green;
