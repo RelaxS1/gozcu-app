@@ -91,7 +91,10 @@ public static partial class ChatReader
         try
         {
             var page = !whole && box.Current.ControlType == ControlType.Document;
-            using (LinkCache().Activate()) return box.FindAll(page ? TreeScope.Children : TreeScope.Descendants, Links).Cast<AutomationElement>().ToList();
+            var cache = LinkCache();
+            // Kutu çoğu zaman yalnız ham ağaçta görünen bir kaptır; denetim görünümünde ondan başlayan arama satır atlıyor.
+            if (!whole) cache.TreeFilter = Automation.RawViewCondition;
+            using (cache.Activate()) return box.FindAll(page ? TreeScope.Children : TreeScope.Descendants, Links).Cast<AutomationElement>().ToList();
         }
         catch { return []; }
     }
@@ -124,6 +127,17 @@ public static partial class ChatReader
         }
         how = $"liste arandı ({watch.ElapsedMilliseconds} ms)";
         return rows;
+    }
+
+    /// <summary>Sınama: liste kutusundan ve sayfanın tamamından bulunan bağlantılar (kimlik@üst kenar) yan yana.</summary>
+    internal static string DescribeTelegramList(IntPtr hwnd)
+    {
+        var root = AutomationElement.FromHandle(ChatContentWindow.For(hwnd));
+        var scale = Math.Max(1.0, Native.GetDpiForWindow(hwnd) / 96.0);
+        if (ResolvePage(hwnd, root, root.Current.BoundingRectangle, scale, new StringBuilder(), out _) is not { } scope) return "sayfa yok";
+        static string Text(List<AutomationElement> links) =>
+            string.Join(" ", links.Select(l => $"{TelegramWeb.FromUrl(LinkInfo(l).Url)?.PeerId ?? "?"}@{Info(l)?.Frame.Top:0}"));
+        return $"kutu [{Text(ChatLinks(scope, scale, out _))}] · sayfa [{Text(LinksIn(scope.Doc, whole: true))}]";
     }
 
     /// <summary>Satırların ortak kutusu: ilk satırdan yukarı, liste sütunundan (sayfanın %60'ı) genişe çıkmadan, ilk uzun kaba kadar.</summary>

@@ -403,6 +403,7 @@ public static partial class SelfTest
             var headMs = new List<long>();
             var right = true;
             var traces = "";
+            var wrong = "";
             for (var i = 0; i < 3; i++)
             {
                 ChatReader.ExpirePageLists();
@@ -410,14 +411,18 @@ public static partial class SelfTest
                 var cold = await Task.Run(() => ChatReader.ListRows(hwnd));
                 listMs.Add(watch.ElapsedMilliseconds);
                 traces = ChatReader.LastListTrace;
-                right &= RowText(cold?.Rows ?? []) == moved;
+                if (RowText(cold?.Rows ?? []) is var coldText && coldText != moved)
+                {
+                    right = false;
+                    wrong += $"{i + 1}. okuma: {coldText} — {await Task.Run(() => ChatReader.DescribeTelegramList(hwnd))} · ";
+                }
                 ChatReader.ExpirePageLists();
                 watch.Restart();
                 var open = await Task.Run(() => ChatReader.Read(hwnd, refreshHeader: true));
                 headMs.Add(watch.ElapsedMilliseconds);
                 right &= open?.Phone == "@AliVeli";
             }
-            r.Check(right, "kalabalık Ferdium, odak kenar çubuğunda: liste ve açık kişi doğru okundu", $"{traces} · {ChatReader.LastTrace}");
+            r.Check(right, "kalabalık Ferdium, odak kenar çubuğunda: liste ve açık kişi doğru okundu", $"{wrong}{traces} · {ChatReader.LastTrace}");
             r.Check(listMs.Max() < 1500 && headMs.Max() < 2500 && search.NewMs < 1000, "kalabalık Ferdium: ilk okuma da hızlı",
                 $"liste {string.Join("/", listMs)} ms · başlık {string.Join("/", headMs)} ms");
         }
