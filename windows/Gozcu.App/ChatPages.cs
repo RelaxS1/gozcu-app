@@ -229,10 +229,11 @@ public static partial class ChatReader
                     continue;
                 }
                 if (!Big(frame, window)) continue;
-                pages.Add(new PageDoc(child, IdOf(child), frame));
-                // <webview>: dış belgenin doğrudan çocuğu sayfanın kendi belgesidir.
-                foreach (var (inner, innerType, innerFrame) in RawChildren(child))
-                    if (innerType == ControlType.Document && Big(innerFrame, window)) pages.Add(new PageDoc(inner, IdOf(inner), innerFrame));
+                // <webview>: dış belgenin doğrudan çocuğu sayfanın kendi belgesidir. Yalnız en içteki alınır; ikisi birden alınırsa her
+                // hesap iki kez sayılır ve görüntü teyidi "tek eşleşme" bulamaz.
+                var inner = RawChildren(child).Where(c => c.Type == ControlType.Document && Big(c.Frame, window)).ToList();
+                if (inner.Count == 0) inner.Add((child, type, frame));
+                pages.AddRange(inner.Select(c => new PageDoc(c.Element, IdOf(c.Element), c.Frame)));
             }
         }
         return pages.Count > 0 ? pages : null;
@@ -275,7 +276,7 @@ public static partial class ChatReader
     }
 
     /// <summary>Sınama: aynı pencerede yeni ve eski arama (süre, bulunan sayfalar aynı mı). Pencerenin kabuk belgesi verilir.</summary>
-    internal static (long NewMs, long OldMs, int NewCount, bool Same) ComparePageSearch(IntPtr hwnd)
+    internal static (long NewMs, long OldMs, int NewCount, int OldCount, bool Same) ComparePageSearch(IntPtr hwnd)
     {
         var root = AutomationElement.FromHandle(hwnd);
         var window = root.Current.BoundingRectangle;
@@ -286,7 +287,7 @@ public static partial class ChatReader
         var newMs = watch.ElapsedMilliseconds;
         watch.Restart();
         var old = AllPages(shell, window);
-        return (newMs, watch.ElapsedMilliseconds, fresh.Count, fresh.Select(p => p.Id).Order().SequenceEqual(old.Select(p => p.Id).Order()));
+        return (newMs, watch.ElapsedMilliseconds, fresh.Count, old.Count, fresh.Select(p => p.Id).Order().SequenceEqual(old.Select(p => p.Id).Order()));
     }
 
     /// <summary>Hesap anahtarı: Ferdium'da başlıktaki servis adı; başka uygulamada okunmamış sayısı atılmış başlık.</summary>

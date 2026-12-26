@@ -276,6 +276,7 @@ struct PaydaFormView: View {
 
     private var customerSource: String {
         guard let read = draft?.phone?.source else { return "Numara ya da Telegram kullanıcı adı (@ad)" }
+        if TelegramID.peer(of: draft?.phone?.value) != nil { return "Kullanıcı adı yok: Telegram kimliğiyle kaydedilir. Numarasını biliyorsan onu yaz." }
         return bridge.currentChat?.fromMemory == true ? "Bu kişi için daha önce yazdığın; yanlışsa düzelt" : read
     }
 

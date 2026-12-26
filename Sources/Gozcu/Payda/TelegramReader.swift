@@ -105,7 +105,7 @@ enum TelegramReader {
                 let chat = ChatIdentity(bundleID: bundleID, appName: "", windowTitle: windowTitle, phone: nil, chatName: nil, peerID: mark.peerID, isTelegram: true)
                 let time = clock(in: node, row: frame)
                 // Saatin solunda okundu işareti durur (~20 pt).
-                rows.append(ChatListRow(phone: mark.username, frame: frame, time: time?.text, nameKey: chat.nameKey, checked: mark.checked,
+                rows.append(ChatListRow(phone: mark.key, frame: frame, time: time?.text, nameKey: chat.nameKey, checked: mark.checked,
                                         badgeEnd: time.map { $0.minX - frame.minX - 22 }))
                 continue
             }
@@ -144,6 +144,11 @@ enum TelegramReader {
         guard var web = TelegramWeb(url: address(area)) else { return nil }
         if web.isGroup { return TelegramWeb(username: nil, peerID: nil) }
         guard let peer = web.peerID else { return web }
+        // K sürümü kullanıcı adı varsa adrese onu yazar: kimlik yazıyorsa ad yoktur, kişi Payda'da kimliğiyle bilinir.
+        if TelegramWeb.isK(address(area)) {
+            web.username = TelegramID.key(peer)
+            return web
+        }
         lock.lock()
         let last = scan
         let previous = owner

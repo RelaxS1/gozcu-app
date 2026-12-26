@@ -7,6 +7,8 @@ public struct TelegramListMark: Equatable, Sendable {
     public let username: String?
     /// Telegram'a soruldu: `username` boşsa kişinin kullanıcı adı gerçekten yok.
     public let checked: Bool
+    /// Payda anahtarı: kullanıcı adı, adı olmadığı kesinse kimlik (`TelegramID`); bilinmiyorsa nil.
+    public var key: String? { username ?? (checked ? TelegramID.key(peerID) : nil) }
 
     /// Grup, kanal, Telegram'ın kendi hesabı ya da sohbet satırı olmayan bağlantı → nil.
     public init?(url: String?, classes: [String]) {

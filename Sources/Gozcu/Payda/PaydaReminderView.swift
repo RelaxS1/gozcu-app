@@ -17,7 +17,7 @@ struct PaydaReminderView: View {
                 ToolIcon(symbol: "alarm.fill", tint: .orange, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Hatırlatma").font(.title3.weight(.semibold))
-                    Text([bridge.currentChat?.phone, bridge.account(for: bridge.currentChat)].compactMap { $0 }.joined(separator: " · "))
+                    Text([TelegramID.display(bridge.currentChat?.phone), bridge.account(for: bridge.currentChat)].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }

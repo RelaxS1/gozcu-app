@@ -789,13 +789,25 @@ do {
     check(TelegramWeb.username(label: "Username", value: "@AliVeli") == "@AliVeli" && TelegramWeb.username(label: "Kullanıcı Adı", value: "AliVeli") == "@AliVeli",
           "profil satırından kullanıcı adı")
     check(TelegramWeb.username(label: "Bio", value: "@AliVeli") == nil, "OLUMSUZ: başka satırdaki @ad alınmaz")
+    let idKey = "@tg__4242"
+    check(TelegramID.key("4242") == idKey && [nil, "", "-4242", "777000", "12", "42x42"].allSatisfy { TelegramID.key($0) == nil }, "Telegram kimliği: yalnız kişi")
+    check(TelegramID.peer(of: idKey) == "4242" && [nil, "@Ali_Veli", "+41791234567", "@tg__", "@tg__ali"].allSatisfy { TelegramID.peer(of: $0) == nil },
+          "Telegram kimliği: gerçek ad ve numara kimlik sayılmaz")
+    check(TelegramID.display(idKey) == "Telegram #4242" && TelegramID.display("@Ali_Veli") == "@Ali_Veli", "Telegram kimliği: ekrandaki yazım")
+    check([PaydaPhone.normalize(idKey), PaydaPhone.normalizeTyped(idKey), PaydaPhone.canonical(idKey)].allSatisfy { $0 == idKey },
+          "Telegram kimliği: Payda anahtarı olduğu gibi kalır")
+    check(ChatMemory.learn(known: idKey, value: "+41791234567", unique: true, typed: true) == "+41791234567"
+          && ChatMemory.resolve(known: "+41791234567", read: idKey).value == "+41791234567"
+          && ChatMemory.learn(known: idKey, value: "@Ali_Veli", unique: true, typed: false) == "@Ali_Veli", "Telegram kimliği: elle yazılan numara kimliğin yerine geçer")
+    check(TelegramWeb.isK("https://web.telegram.org/k/#4242") && !TelegramWeb.isK("https://web.telegram.org/a/#4242") && !TelegramWeb.isK(nil), "Telegram Web sürümü")
     func mark(_ url: String, _ classes: String) -> TelegramListMark? { TelegramListMark(url: url, classes: classes.components(separatedBy: " ")) }
     let named = mark("https://web.telegram.org/k/#4242", "row chatlist-chat gozcu-tg-4242-@Ali_Veli active")
     check(named?.username == "@Ali_Veli" && named?.checked == true && named?.peerID == "4242", "liste satırındaki kullanıcı adı okunur")
     let nameless = mark("https://web.telegram.org/k/#4242", "row gozcu-tg-4242-yok")
     check(nameless?.username == nil && nameless?.checked == true, "kullanıcı adı olmayan kişi bilinir")
+    check(nameless?.key == "@tg__4242" && named?.key == "@Ali_Veli", "liste: kullanıcı adı olmayan kişi Telegram kimliğiyle aranır")
     let stale = mark("https://web.telegram.org/k/#4242", "row gozcu-tg-777-@baska_kisi")
-    check(stale?.username == nil && stale?.checked == false, "OLUMSUZ: satır başka kişiye geçtiyse eski ad alınmaz")
+    check(stale?.username == nil && stale?.checked == false && stale?.key == nil, "OLUMSUZ: satır başka kişiye geçtiyse eski ad alınmaz")
     check(mark("https://web.telegram.org/k/#-4242", "row") == nil && mark("https://web.telegram.org/k/#777000", "row") == nil
           && mark("https://web.whatsapp.com/#4242", "row") == nil && mark("https://web.telegram.org/k/", "row") == nil, "OLUMSUZ: grup, Telegram'ın kendisi ve başka bağlantı kişi değil")
     check(TelegramListMark.clock("9:12 PM") == "9:12" && TelegramListMark.clock("14:02") == "14:02" && TelegramListMark.clock("Pzt") == nil

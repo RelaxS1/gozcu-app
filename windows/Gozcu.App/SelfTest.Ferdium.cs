@@ -354,7 +354,7 @@ public static partial class SelfTest
                 return rows;
             }
             static string RowText(List<ChatListRow> rows) => string.Join(" ", rows.Select(x => $"{x.NameKey?.Split('#')[^1]}:{(x.Phone.Length > 0 ? x.Phone : x.Checked ? "yok" : "?")}"));
-            const string listed = "4101:@Ali_Veli 4102:yok 4103:? 4104:@lea_k 4105:?";
+            const string listed = "4101:@Ali_Veli 4102:@tg__4102 4103:? 4104:@lea_k 4105:?";
             var tgRows = await TelegramRows(listed);
             r.Check(marked && RowText(tgRows) == listed && tgRows.All(x => x.Time == "9:12"),
                 "Telegram listesi: kullanıcı adları satırlardan okundu; bot, Kayıtlı Mesajlar ve grup kişi sayılmadı",
@@ -362,6 +362,7 @@ public static partial class SelfTest
             {
                 var service = PreviewService(false);
                 service.SetListEntryForPreview("@ali_veli", new PaydaListStatus(ListStatusKind.TimeWaster, 1), null);
+                service.SetListEntryForPreview("@tg__4102", new PaydaListStatus(ListStatusKind.New), null);
                 service.SetListEntryForPreview("@lea_k", new PaydaListStatus(ListStatusKind.Customer, 2), null);
                 var overlay = new ListOverlay(service, () => true);
                 overlay.Apply(hwnd, (new Rect(0, 0, 1280, 820), tgRows));
@@ -382,6 +383,13 @@ public static partial class SelfTest
             tgRows = await TelegramRows(moved);
             r.Check(RowText(tgRows) == moved, "Telegram listesi: satır başka kişiye dönünce işareti de değişti", RowText(tgRows));
 
+            // Kullanıcı adı olmayan kişi: K sürümü adrese kimliği yazar, kart Telegram kimliğiyle açılır.
+            await Command("tgkisi 1 4102");
+            var (tgNameless, _) = await ReadUntil(hwnd, c => c?.PeerId == "4102", 20);
+            r.Check(tgNameless is { Phone: "@tg__4102", PeerId: "4102", IsTelegram: true }, "Telegram Web (K): kullanıcı adı olmayan kişi Telegram kimliğiyle tanındı",
+                $"{TelegramId.Display(tgNameless?.Phone)} · {ChatReader.LastTrace}");
+            await Command("tgkisi 1 @AliVeli");
+
             // 12) FERDIUM (3.7.0, 26 Ara 2026): çok hesapta okuma 30-80 sn sürüyordu — açık sayfayı ve listeyi bulmak için BÜTÜN
             //     hesapların bütün mesajları taranıyordu. Kalabalık sayfalarda ilk (en pahalı) okuma da hızlı olmalı.
             var loaded = await Command("yuk 500");
@@ -390,7 +398,7 @@ public static partial class SelfTest
             await Task.Delay(600);
             var search = await Task.Run(() => ChatReader.ComparePageSearch(hwnd));
             r.Check(search.Same && search.NewCount >= names.Length, "kalabalık Ferdium: yeni arama eski tam taramayla aynı sayfaları buluyor",
-                $"{search.NewCount} sayfa · yeni {search.NewMs} ms · eski {search.OldMs} ms{(loaded ? "" : " · KOMUT ONAYI GELMEDİ")}");
+                $"yeni {search.NewCount} sayfa {search.NewMs} ms · eski {search.OldCount} sayfa {search.OldMs} ms{(loaded ? "" : " · KOMUT ONAYI GELMEDİ")}");
             var listMs = new List<long>();
             var headMs = new List<long>();
             var right = true;

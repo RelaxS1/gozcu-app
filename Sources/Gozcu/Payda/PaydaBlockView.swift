@@ -28,7 +28,7 @@ struct PaydaBlockView: View {
                          tint: mode == .unblock ? .blue : .red, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.title3.weight(.semibold))
-                    Text(phone ?? bridge.currentChat?.unreadTitle ?? "Numara okunamadı").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(TelegramID.display(phone) ?? bridge.currentChat?.unreadTitle ?? "Numara okunamadı").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
             switch mode {

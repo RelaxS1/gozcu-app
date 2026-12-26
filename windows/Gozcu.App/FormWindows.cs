@@ -208,6 +208,7 @@ public sealed class FormContent : UserControl
             phoneBox.TextChanged += (_, _) => useNumber.IsEnabled = string.IsNullOrWhiteSpace(phoneBox.Text);
         }
         grid.AddRow("Müşteri", numberEntry, draft?.Phone is null ? "Numara ya da Telegram kullanıcı adı (@ad)"
+            : TelegramId.PeerOf(draft.Phone.Value) is not null ? "Kullanıcı adı yok: Telegram kimliğiyle kaydedilir. Numarasını biliyorsan onu yaz."
             : service.CurrentChat?.FromMemory == true ? "Bu kişi için daha önce yazdığın; yanlışsa düzelt" : draft.Phone.Source);
         grid.AddRow("Hesap", Pick(config.Accounts, account, v => { account = v; Refresh(); }), accountSource ?? draft?.Account?.Source);
         if (IsSale)
@@ -445,7 +446,7 @@ public static class ReminderContent
         var chat = service.CurrentChat;
         return Ui.Column(12,
             Ui.Row(10, Ui.Glyph("", 22, Ui.Orange), Ui.Column(0, Ui.Text("Hatırlatma", 17, FontWeights.SemiBold),
-                Ui.Caption(string.Join(" · ", new[] { chat?.Phone, service.AccountFor(chat) }.Where(s => s is not null))))),
+                Ui.Caption(string.Join(" · ", new[] { TelegramId.Display(chat?.Phone), service.AccountFor(chat) }.Where(s => s is not null))))),
             noteBox, presets, Ui.Row(8, Ui.Caption("Zaman"), date, time),
             Ui.Caption("Vakti gelince yalnız sana bildirim gelir; ekip görmez."), message, buttons);
     }

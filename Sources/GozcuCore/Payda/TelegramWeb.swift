@@ -23,6 +23,11 @@ public struct TelegramWeb: Equatable, Sendable {
         self.init(fragment: parts.fragment ?? "")
     }
 
+    /// K sürümü (web.telegram.org/k): adres, kişinin kullanıcı adı varsa her zaman onu taşır.
+    public static func isK(_ url: String?) -> Bool {
+        TelegramWeb(url: url) != nil && url.flatMap { URLComponents(string: $0) }?.path.hasPrefix("/k") == true
+    }
+
     public init(fragment: String) {
         let text = fragment.hasPrefix("#") ? String(fragment.dropFirst()) : fragment
         // "_" hem addaki karakter hem ayraçtır: adın tamamı alınır, yalnız sondaki "/…" ya da "?…" atılır.

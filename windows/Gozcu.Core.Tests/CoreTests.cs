@@ -107,6 +107,28 @@ public class PhoneTests
     [InlineData(null)]
     public void GroupsAndOtherLinksAreNotPeople(string? url) => Assert.Null(TelegramListMark.From(url, "row"));
 
+    [Fact] public void PersonWithoutUsernameIsKnownByTelegramId()
+    {
+        const string key = "@tg__4242";
+        Assert.Equal(key, TelegramId.Key("4242"));
+        foreach (var other in new[] { null, "", "-4242", "777000", "12", "42x42" }) Assert.Null(TelegramId.Key(other));
+        Assert.Equal("4242", TelegramId.PeerOf(key));
+        foreach (var other in new[] { null, "@Ali_Veli", "+41791234567", "@tg__", "@tg__ali" }) Assert.Null(TelegramId.PeerOf(other));
+        Assert.Equal("Telegram #4242", TelegramId.Display(key));
+        Assert.Equal("@Ali_Veli", TelegramId.Display("@Ali_Veli"));
+        // Payda sunucusunun kuralı (core.js kullaniciAdi/canonPhone) anahtarı olduğu gibi kabul eder.
+        Assert.Equal(key, PaydaPhone.Normalize(key));
+        Assert.Equal(key, PaydaPhone.NormalizeTyped(key));
+        Assert.Equal(key, PaydaPhone.Canonical(key));
+        Assert.Equal(key, new TelegramListMark("4242", null, true).Key);
+        Assert.Null(new TelegramListMark("4242", null, false).Key);
+        Assert.Equal("@ali", new TelegramListMark("4242", "@ali", true).Key);
+        // Elle yazılan numara kimliğin yerine geçer ve öyle kalır; profilde ad görülürse ad geçer.
+        Assert.Equal("+41791234567", ChatMemory.Learn(key, "+41791234567", unique: true, typed: true));
+        Assert.Equal(("+41791234567", true), ChatMemory.Resolve("+41791234567", key));
+        Assert.Equal("@Ali_Veli", ChatMemory.Learn(key, "@Ali_Veli", unique: true, typed: false));
+    }
+
     [Fact] public void ChatListPersonRules()
     {
         Assert.Equal(new ChatListPerson("@anna", false), ChatListPerson.Resolve("@anna", null, true));

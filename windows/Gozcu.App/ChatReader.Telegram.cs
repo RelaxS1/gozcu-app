@@ -50,8 +50,9 @@ public static partial class ChatReader
         }
         if (web is null || !withProfile) return web;
         trace.Append(web.Username is not null ? "Telegram Web adresinde kullanıcı adı · " : web.PeerId is not null ? "Telegram Web kişi kimliği · " : "Telegram Web, sohbet seçili değil · ");
-        // K sürümü kullanıcı adı varsa adrese onu yazar: kimlik yazıyorsa ad yoktur, profil aranmaz.
-        if (web.PeerId is not { } peer || peer.StartsWith('-') || TelegramWeb.IsK(url)) return web;
+        // K sürümü kullanıcı adı varsa adrese onu yazar: kimlik yazıyorsa ad yoktur, kişi Payda'da kimliğiyle bilinir.
+        if (web.PeerId is not { } peer || peer.StartsWith('-')) return web;
+        if (TelegramWeb.IsK(url)) return web with { Username = TelegramId.Key(peer) };
         if (ProfileUsername(scope, peer) is not { } username) return web;
         trace.Append("profilde kullanıcı adı · ");
         return new TelegramWeb(username, peer);
@@ -84,9 +85,14 @@ public static partial class ChatReader
 
     static bool IsChatLink(AutomationElement link) => TelegramWeb.FromUrl(LinkInfo(link).Url)?.PeerId is not null;
 
-    static List<AutomationElement> LinksIn(AutomationElement box)
+    /// <summary>Kutudaki bağlantılar. Kutu sayfanın kendisiyse (liste kabı ağaçta görünmüyor) yalnız doğrudan çocukları: mesajlara inilmez.</summary>
+    static List<AutomationElement> LinksIn(AutomationElement box, bool whole = false)
     {
-        try { using (LinkCache().Activate()) return box.FindAll(TreeScope.Descendants, Links).Cast<AutomationElement>().ToList(); }
+        try
+        {
+            var page = !whole && box.Current.ControlType == ControlType.Document;
+            using (LinkCache().Activate()) return box.FindAll(page ? TreeScope.Children : TreeScope.Descendants, Links).Cast<AutomationElement>().ToList();
+        }
         catch { return []; }
     }
 
@@ -107,7 +113,7 @@ public static partial class ChatReader
         AutomationElement? first;
         using (LinkCache().Activate()) first = scope.Doc.FindFirst(TreeScope.Descendants, Links);
         // Satırlardan önce başka bir bağlantı varsa (duyuru şeridi) ilk sohbet satırı tam aramayla bulunur.
-        if (first is not null && !IsChatLink(first)) first = LinksIn(scope.Doc).FirstOrDefault(IsChatLink);
+        if (first is not null && !IsChatLink(first)) first = LinksIn(scope.Doc, whole: true).FirstOrDefault(IsChatLink);
         var found = first is null ? null : ListBox(first, scope.Page, scale);
         List<AutomationElement> rows = found is null ? [] : LinksIn(found);
         lock (telegramLock)
@@ -131,7 +137,8 @@ public static partial class ChatReader
             try
             {
                 node = TreeWalker.RawViewWalker.GetParent(node, DocumentCache);
-                if (node is null || node.Cached.ControlType == ControlType.Document) break;
+                if (node is null) break;
+                if (node.Cached.ControlType == ControlType.Document) return box ?? node;
                 frame = node.Cached.BoundingRectangle;
             }
             catch { break; }
@@ -160,7 +167,7 @@ public static partial class ChatReader
             var (url, classes) = LinkInfo(link);
             if (TelegramListMark.From(url, classes) is not { } mark) continue;
             var chat = new ChatIdentity(process, "", title, IntPtr.Zero, null, null) { PeerId = mark.PeerId };
-            rows.Add(new ChatListRow(mark.Username ?? "", frame, RowClock(link, frame)) { NameKey = chat.NameKey, Checked = mark.Checked });
+            rows.Add(new ChatListRow(mark.Key ?? "", frame, RowClock(link, frame)) { NameKey = chat.NameKey, Checked = mark.Checked });
         }
         LastListTrace = $"Telegram Web · {how} · {links.Count} bağlantı · {rows.Count} kişi · {rows.Count(r => r.Checked)} işaretli";
         return rows;

@@ -109,7 +109,10 @@
           const d = document.createElement('div');
           d.style.cssText = 'position:absolute;left:45%;top:120px;width:300px;height:200px;overflow:hidden';
           d.innerHTML = Array.from({ length: ${Number(a)} }, (_, k) => '<div role="group"><p>satır ' + k + ' <b>x</b> <i>y</i></p></div>').join('');
-          document.body.appendChild(d); 0; })()`);
+          document.body.appendChild(d);
+          const liste = document.querySelector('.liste:has(.chatlist-chat)');
+          if (liste) { liste.style.overflowY = 'auto'; liste.insertAdjacentHTML('beforeend', '<div style="height:3000px"></div>'); }
+          0; })()`);
       } else if (verb === 'gercekci') {
         services[i].wv.setZoomFactor(0.75);   // Ferdium'da servis yakınlaştırması (Ctrl+-)
         await services[i].wv.executeJavaScript(`window.sinamaGercekci('${b || 'derin'}')`);   // "Bugün" / "Engelle" + başlık biçimi

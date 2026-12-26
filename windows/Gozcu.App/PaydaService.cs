@@ -755,7 +755,8 @@ public sealed class PaydaService
 
     void Remember(string phone)
     {
-        if (phone.Length == 0 || CurrentChat is not { NameKey: { } key } chat || !(chat.Phone is null || chat.FromMemory)) return;
+        if (phone.Length == 0 || CurrentChat is not { NameKey: { } key } chat || !(chat.Phone is null || chat.FromMemory || TelegramId.PeerOf(chat.Phone) is not null)) return;
+        if (PaydaPhone.Canonical(phone) == PaydaPhone.Canonical(chat.Phone ?? "")) return;
         // Yalnız görünen ada bağlanacaksa ad gerçekten ad olmalı (gün/düğme yazısı değil).
         if (chat.PeerId is null && (chat.ChatName is not { } name || ChatHeader.NotAName(name))) return;
         var next = ChatMemory.Learn(Settings.NameToPhone.GetValueOrDefault(key), phone, unique: !chat.IsTelegram || chat.PeerId is not null, typed: true);

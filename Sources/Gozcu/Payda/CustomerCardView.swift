@@ -102,7 +102,7 @@ struct CustomerCardView: View {
         HStack(alignment: .top, spacing: 8) {
             ToolIcon(symbol: "person.crop.rectangle.stack.fill", tint: .purple, size: 22)
             VStack(alignment: .leading, spacing: 1) {
-                Text(bridge.currentChat?.phone ?? bridge.currentChat?.chatName ?? bridge.currentChat?.unreadTitle ?? "Numara okunamadı").font(.callout.weight(.semibold).monospacedDigit())
+                Text(TelegramID.display(bridge.currentChat?.phone) ?? bridge.currentChat?.chatName ?? bridge.currentChat?.unreadTitle ?? "Numara okunamadı").font(.callout.weight(.semibold).monospacedDigit())
                     .foregroundStyle(isFraud ? Color.red : Color.primary)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 Text([bridge.currentChat?.appName, bridge.account(for: bridge.currentChat).map { "Hesap: \($0)" } ?? "Hesap eşlenmedi"]

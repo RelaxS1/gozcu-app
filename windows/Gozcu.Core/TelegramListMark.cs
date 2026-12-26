@@ -10,6 +10,9 @@ namespace Gozcu.Core;
 /// <param name="Checked">Telegram'a soruldu: <c>Username</c> boşsa kişinin kullanıcı adı gerçekten yok.</param>
 public sealed record TelegramListMark(string PeerId, string? Username, bool Checked)
 {
+    /// <summary>Payda anahtarı: kullanıcı adı, adı olmadığı kesinse kimlik (<see cref="TelegramId"/>); bilinmiyorsa null.</summary>
+    public string? Key => Username ?? (Checked ? TelegramId.Key(PeerId) : null);
+
     /// <summary>Grup, kanal, Telegram'ın kendi hesabı ya da sohbet satırı olmayan bağlantı → null.</summary>
     public static TelegramListMark? From(string? url, string? classes)
     {

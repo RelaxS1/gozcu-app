@@ -397,7 +397,7 @@ public sealed class CardWindow : Window
         grid.Children.Add(badge);
         var account = service.AccountFor(chat);
         var titles = Ui.Column(0,
-            Ui.Text(chat?.Phone ?? chat?.ChatName ?? (chat?.IsTelegram == true ? "Kullanıcı adı okunamadı" : "Numara okunamadı"), 14, FontWeights.SemiBold, IsFraud ? Ui.Red : null),
+            Ui.Text(TelegramId.Display(chat?.Phone) ?? chat?.ChatName ?? (chat?.IsTelegram == true ? "Kullanıcı adı okunamadı" : "Numara okunamadı"), 14, FontWeights.SemiBold, IsFraud ? Ui.Red : null),
             Ui.Caption(string.Join(" · ", new[] { chat?.AppName, account is null ? "Hesap eşlenmedi" : "Hesap: " + account }.Where(s => s is not null))));
         titles.Margin = new Thickness(9, 0, 6, 0);
         Grid.SetColumn(titles, 1);

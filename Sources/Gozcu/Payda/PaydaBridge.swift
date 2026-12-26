@@ -526,8 +526,8 @@ final class PaydaBridge: ObservableObject {
 
     /// Kayıtlı kişide numara formda yazıldıysa ada bağla; bir dahaki sefere kart kendiliğinden açılır.
     private func remember(phone: String) {
-        guard let chat = currentChat, chat.phone == nil || chat.fromMemory, let key = chat.nameKey,
-              !PaydaPhone.canonical(phone).isEmpty else { return }
+        guard let chat = currentChat, chat.phone == nil || chat.fromMemory || TelegramID.peer(of: chat.phone) != nil, let key = chat.nameKey,
+              !PaydaPhone.canonical(phone).isEmpty, PaydaPhone.canonical(phone) != PaydaPhone.canonical(chat.phone ?? "") else { return }
         learn(key, phone: phone, unique: !chat.isTelegram || chat.peerID != nil, typed: true)
         currentChat = chat.with(phone: phone, fromMemory: settings.knownNumbers[key]?.isEmpty == false)
         onChatChanged?()
