@@ -116,7 +116,7 @@ public static partial class SelfTest
 
             List<ChatListRow> Listed() => ChatReader.TelegramDesktopRowsForTest(hwnd);
             var service = PreviewService(false);
-            service.Settings.NameToPhone[Listed().FirstOrDefault()?.NameKey ?? ""] = "@Mia_Kunde";
+            service.Settings.NameToPhone[(await Task.Run(Listed)).FirstOrDefault()?.NameKey ?? ""] = "@Mia_Kunde";
             var people = (await Task.Run(Listed)).Select(service.ListPerson).ToList();
             r.Check(people.Count == 4 && people[0].Key == "@Mia_Kunde" && people.Skip(1).All(p => p is { Key: null, Unsaved: false }),
                 "Telegram uygulaması listesi: tanınan kişi adından bulundu, tanınmayanlara etiket yok", $"{string.Join(",", people.Select(p => PaydaPhone.Mask(p.Key)))} · {ChatReader.LastListTrace}");

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Windows;
 using System.Windows.Automation;
 using Gozcu.Core;
 
