@@ -354,9 +354,9 @@ public static partial class SelfTest
                 return rows;
             }
             static string RowText(List<ChatListRow> rows) => string.Join(" ", rows.Select(x => $"{x.NameKey?.Split('#')[^1]}:{(x.Phone.Length > 0 ? x.Phone : x.Checked ? "yok" : "?")}"));
-            const string first = "4101:@Ali_Veli 4102:yok 4103:? 4104:@lea_k 4105:?";
-            var tgRows = await TelegramRows(first);
-            r.Check(marked && RowText(tgRows) == first && tgRows.All(x => x.Time == "9:12"),
+            const string listed = "4101:@Ali_Veli 4102:yok 4103:? 4104:@lea_k 4105:?";
+            var tgRows = await TelegramRows(listed);
+            r.Check(marked && RowText(tgRows) == listed && tgRows.All(x => x.Time == "9:12"),
                 "Telegram listesi: kullanıcı adları satırlardan okundu; bot, Kayıtlı Mesajlar ve grup kişi sayılmadı",
                 $"{RowText(tgRows)} · {ChatReader.LastListTrace}{(marked ? "" : " · KOMUT ONAYI GELMEDİ")}");
             {
