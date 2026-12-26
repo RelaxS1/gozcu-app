@@ -1227,6 +1227,11 @@ do {
           "çökme özeti: istisna + ilk Gözcü çerçevesi: \(ozet?.ozet ?? "-")")
     check(ozet?.ayrinti.contains("…55") == true && ozet?.ayrinti.contains("845 79") == false, "çökme ayrıntısı maskeli")
     check(ozet?.imza.hasPrefix("cokme/") == true, "çökme imzası")
+    func yoldan(_ yol: String) -> CokmeOzeti.Ozet? {
+        CokmeOzeti.ozetle(ips.replacingOccurrences(of: "{\"exception\"", with: "{\"procPath\":\"\(yol)\",\"exception\""))
+    }
+    check(yoldan("/Applications/Gozcu.app/Contents/MacOS/Gozcu") == ozet && ozet != nil, "kurulu uygulamanın çökmesi raporlanır")
+    check(yoldan("/Users/USER/Desktop/*/Gozcu") == nil, "OLUMSUZ: geliştirme kopyasının çökmesi kullanıcınınki sayılmaz")
     check(CokmeOzeti.ozetle("bozuk") == nil, "bozuk .ips özetlenmez")
 }
 

@@ -340,12 +340,14 @@ public enum CokmeOzeti {
     }
 
     /// macOS .ips dosyası: ilk satır JSON başlık, kalanı JSON gövde. İstisna türü + çöken iş parçacığının ilk 15 çerçevesi.
+    /// Kurulu uygulamanın değil, geliştirme sırasında terminalden çalıştırılan kopyanın (paketsiz) çökmesi raporlanmaz.
     public static func ozetle(_ ips: String) -> Ozet? {
         guard let satirSonu = ips.firstIndex(of: "\n") else { return nil }
         let basMetni = String(ips[..<satirSonu])
         let govdeMetni = String(ips[ips.index(after: satirSonu)...])
         let bas = (try? JSONSerialization.jsonObject(with: Data(basMetni.utf8))) as? [String: Any] ?? [:]
         guard let govde = (try? JSONSerialization.jsonObject(with: Data(govdeMetni.utf8))) as? [String: Any] else { return nil }
+        if let yol = govde["procPath"] as? String, !yol.contains(".app/Contents/") { return nil }
         let istisna = govde["exception"] as? [String: Any] ?? [:]
         let tur = istisna["type"] as? String ?? "?"
         let sinyal = istisna["signal"] as? String ?? ""
