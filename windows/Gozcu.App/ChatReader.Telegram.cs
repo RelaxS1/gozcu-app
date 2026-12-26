@@ -96,7 +96,10 @@ public static partial class ChatReader
     static string? RowClock(AutomationElement row, Rect frame)
     {
         AutomationElementCollection texts;
-        using (Cache().Activate()) texts = row.FindAll(TreeScope.Descendants, Texts);
+        // Chromium bağlantının içindeki yazıları denetim saymaz: ham ağaçta aranır.
+        var cache = Cache();
+        cache.TreeFilter = Automation.RawViewCondition;
+        using (cache.Activate()) texts = row.FindAll(TreeScope.Descendants, Texts);
         foreach (AutomationElement text in texts)
             if (Info(text) is { } t && !t.Frame.IsEmpty && t.Frame.Left + t.Frame.Width / 2 > frame.Left + frame.Width * 0.75
                 && t.Frame.Top + t.Frame.Height / 2 < frame.Top + frame.Height / 2 && TelegramListMark.Clock(t.Text) is { } time) return time;

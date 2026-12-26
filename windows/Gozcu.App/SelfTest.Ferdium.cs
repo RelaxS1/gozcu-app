@@ -358,7 +358,7 @@ public static partial class SelfTest
             var tgRows = await TelegramRows(listed);
             r.Check(marked && RowText(tgRows) == listed && tgRows.All(x => x.Time == "9:12"),
                 "Telegram listesi: kullanıcı adları satırlardan okundu; bot, Kayıtlı Mesajlar ve grup kişi sayılmadı",
-                $"{RowText(tgRows)} · {ChatReader.LastListTrace}{(marked ? "" : " · KOMUT ONAYI GELMEDİ")}");
+                $"{RowText(tgRows)} · saat {string.Join(",", tgRows.Select(x => x.Time ?? "yok"))} · {ChatReader.LastListTrace}{(marked ? "" : " · KOMUT ONAYI GELMEDİ")}");
             {
                 var service = PreviewService(false);
                 service.SetListEntryForPreview("@ali_veli", new PaydaListStatus(ListStatusKind.TimeWaster, 1), null);
