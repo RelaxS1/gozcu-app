@@ -20,6 +20,9 @@ public enum AutoUpdate {
         return waited >= 3600
     }
 
+    /// Menü çubuğu simgesi (üst katman, ~30 pt) oyun penceresi değildir.
+    public static func isGameWindow(layer: Int, width: Double, height: Double) -> Bool { layer == 0 && width >= 200 && height >= 150 }
+
     /// Bu Mac'te kurulamayan pakette Gözcü kapanıp açılma döngüsüne girmesin: aynı sürüm 6 saatte en çok iki kez denenir.
     public struct Attempts: Codable, Equatable, Sendable {
         public var version: String?

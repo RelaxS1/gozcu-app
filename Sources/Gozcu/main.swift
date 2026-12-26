@@ -83,6 +83,11 @@ if let i = arguments.firstIndex(of: "--liste-sinama"), i + 1 < arguments.count {
     exit(0)
 }
 
+if arguments.contains("--oyun-sinama") {
+    MainActor.assumeIsolated { print("oyun açık: \(Updater.gameRunning)") }
+    exit(0)
+}
+
 if let i = arguments.firstIndex(of: "--sohbet-sinama"), i + 1 < arguments.count {
     // Öndeki/verilen uygulamanın sohbet kimliğini okur (yalnız sınama; hiçbir şey yazmaz).
     MainActor.assumeIsolated {

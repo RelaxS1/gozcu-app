@@ -64,6 +64,8 @@ do {
 
 do {
     section("sessiz güncelleme")
+    check(AutoUpdate.isGameWindow(layer: 0, width: 800, height: 600) && !AutoUpdate.isGameWindow(layer: 25, width: 1920, height: 30)
+          && !AutoUpdate.isGameWindow(layer: 0, width: 1920, height: 30), "Roblox yalnız penceresi varken oyunda sayılır")
     for (waited, idle, busy, expected) in [(0.0, 30.0, false, false), (0, 60, false, true), (900, 3, false, false), (900, 5, false, true),
                                            (3600, 0, false, true), (3600, 3600, true, false), (7200, 60, true, false), (7200, 600, true, true)] {
         check(AutoUpdate.mayInstall(waited: waited, idle: idle, busy: busy) == expected,

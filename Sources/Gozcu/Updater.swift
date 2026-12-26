@@ -92,9 +92,18 @@ final class Updater: ObservableObject {
         ready = nil
     }
 
-    /// Roblox açıkken /Applications değiştirilmez (sahip kuralı); oyun kapanınca kurulur.
+    /// Roblox açıkken /Applications değiştirilmez (sahip kuralı); oyun kapanınca kurulur. Roblox kapatılınca da menü çubuğunda
+    /// penceresiz çalışmayı sürdürür (`-launchToTray`): oyun, penceresi varsa açıktır (küçültülmüş ya da başka masaüstünde de olsa).
     static var gameRunning: Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.roblox.RobloxPlayer").isEmpty
+        let players = NSRunningApplication.runningApplications(withBundleIdentifier: "com.roblox.RobloxPlayer").map(\.processIdentifier)
+        guard !players.isEmpty else { return false }
+        guard let windows = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] else { return true }
+        return windows.contains { window in
+            guard let owner = window[kCGWindowOwnerPID as String] as? pid_t, players.contains(owner) else { return false }
+            let bounds = window[kCGWindowBounds as String] as? [String: Any]
+            return AutoUpdate.isGameWindow(layer: window[kCGWindowLayer as String] as? Int ?? 0,
+                                           width: bounds?["Width"] as? Double ?? 0, height: bounds?["Height"] as? Double ?? 0)
+        }
     }
 
     private func installWhenQuiet() async {
