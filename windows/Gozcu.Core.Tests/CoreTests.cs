@@ -85,6 +85,13 @@ public class PhoneTests
     public void OtherPagesAreNotTelegram(string? url) => Assert.Null(TelegramWeb.FromUrl(url));
 
     [Theory]
+    [InlineData("https://web.telegram.org/k/#4101", true)]
+    [InlineData("https://web.telegram.org/a/#4101", false)]
+    [InlineData("https://example.com/k/#4101", false)]
+    [InlineData(null, false)]
+    public void OnlyTheKVersionPutsTheUsernameInTheAddress(string? url, bool k) => Assert.Equal(k, TelegramWeb.IsK(url));
+
+    [Theory]
     [InlineData("https://web.telegram.org/k/#4242", "row chatlist-chat gozcu-tg-4242-@Ali_Veli active", "@Ali_Veli", true)]
     [InlineData("https://web.telegram.org/k/#4242", "row gozcu-tg-4242-yok", null, true)]
     [InlineData("https://web.telegram.org/k/#4242", "row gozcu-tg-777-@baska_kisi", null, false)]

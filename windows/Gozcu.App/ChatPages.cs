@@ -49,7 +49,7 @@ public static partial class ChatReader
     static readonly CacheRequest WalkCache = MakeWalkCache();
 
     static readonly object pageLock = new();
-    static readonly Dictionary<string, (List<PageDoc> Pages, long At)> nestedPages = new();
+    static readonly Dictionary<string, (List<PageDoc> Pages, long At, TimeSpan Cost)> nestedPages = new();
     static readonly Dictionary<string, Memory> pageForKey = new();
     static readonly Dictionary<string, string> keyForPage = new();
     static readonly HashSet<string> sharedKeys = new();
@@ -63,6 +63,18 @@ public static partial class ChatReader
         cache.Add(AutomationElement.ControlTypeProperty);
         cache.Add(AutomationElement.BoundingRectangleProperty);
         cache.Add(AutomationElement.RuntimeIdProperty);
+        return cache;
+    }
+
+    /// <summary>
+    /// Ham ağaç: doğrudan çocuklar. Denetim görünümünde bir "çocuk" sorusu, denetim sayılmayan kapların içini baştan sona taratır.
+    /// </summary>
+    static readonly CacheRequest RawDocumentCache = MakeRawDocumentCache();
+
+    static CacheRequest MakeRawDocumentCache()
+    {
+        var cache = MakeDocumentCache();
+        cache.TreeFilter = Automation.RawViewCondition;
         return cache;
     }
 
@@ -179,13 +191,71 @@ public static partial class ChatReader
     {
         lock (pageLock)
             if (nestedPages.TryGetValue(doc.Id, out var hit)
-                && Stopwatch.GetElapsedTime(hit.At) < (hit.Pages.Count > 0 ? TimeSpan.FromSeconds(15) : TimeSpan.FromMinutes(5)))
+                && Stopwatch.GetElapsedTime(hit.At) < (hit.Pages.Count > 0 ? TimeSpan.FromSeconds(15) + hit.Cost * 20 : TimeSpan.FromMinutes(5)))
                 return hit.Pages;
+        var started = Stopwatch.GetTimestamp();
+        var pages = ShellPages(doc.Doc, window) ?? AllPages(doc.Doc, window);
+        lock (pageLock)
+        {
+            if (nestedPages.Count > 64) nestedPages.Clear();
+            nestedPages[doc.Id] = (pages, Stopwatch.GetTimestamp(), Stopwatch.GetElapsedTime(started));
+        }
+        return pages;
+    }
+
+    /// <summary>
+    /// Kabuktaki büyük sayfalar, SAYFALARIN İÇİNE GİRMEDEN. Tam tarama (<see cref="AllPages"/>) her hesabın bütün mesajlarını da
+    /// geziyordu: on hesaplı Ferdium'da tek soru 30-80 sn sürüyor, bu sırada Ferdium da takılıyordu (FERDIUM, 3.7.0; kabuğun kendisi
+    /// 46 öğe). Yalnız sayfa sığabilecek büyüklükteki (ya da boyutsuz) kaplara inilir. Bulunamazsa ya da bütçe biterse null.
+    /// </summary>
+    static List<PageDoc>? ShellPages(AutomationElement shell, Rect window)
+    {
+        var pages = new List<PageDoc>();
+        var queue = new Queue<AutomationElement>();
+        var later = new Queue<AutomationElement>();
+        queue.Enqueue(shell);
+        var watch = Stopwatch.StartNew();
+        for (var expanded = 0; queue.Count > 0 || later.Count > 0; expanded++)
+        {
+            // Yarım liste verilmez: açık hesap eksikse başkasının sayfası okunabilirdi.
+            if (expanded >= 400 || watch.ElapsedMilliseconds > 3000) return null;
+            var node = queue.Count > 0 ? queue.Dequeue() : later.Dequeue();
+            foreach (var (child, type, frame) in RawChildren(node))
+            {
+                if (type != ControlType.Document)
+                {
+                    if (Big(frame, window)) queue.Enqueue(child);
+                    else if (frame.IsEmpty || frame.Width < 1 || frame.Height < 1) later.Enqueue(child);
+                    continue;
+                }
+                if (!Big(frame, window)) continue;
+                pages.Add(new PageDoc(child, IdOf(child), frame));
+                // <webview>: dış belgenin doğrudan çocuğu sayfanın kendi belgesidir.
+                foreach (var (inner, innerType, innerFrame) in RawChildren(child))
+                    if (innerType == ControlType.Document && Big(innerFrame, window)) pages.Add(new PageDoc(inner, IdOf(inner), innerFrame));
+            }
+        }
+        return pages.Count > 0 ? pages : null;
+    }
+
+    static List<(AutomationElement Element, ControlType Type, Rect Frame)> RawChildren(AutomationElement node)
+    {
+        var result = new List<(AutomationElement, ControlType, Rect)>();
+        AutomationElementCollection children;
+        try { using (RawDocumentCache.Activate()) children = node.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition); }
+        catch { return result; }
+        foreach (AutomationElement child in children)
+            try { result.Add((child, child.Cached.ControlType, child.Cached.BoundingRectangle)); } catch { }
+        return result;
+    }
+
+    static List<PageDoc> AllPages(AutomationElement shell, Rect window)
+    {
         var pages = new List<PageDoc>();
         try
         {
             AutomationElementCollection found;
-            using (DocumentCache.Activate()) found = doc.Doc.FindAll(TreeScope.Descendants, DocumentCondition);
+            using (DocumentCache.Activate()) found = shell.FindAll(TreeScope.Descendants, DocumentCondition);
             foreach (AutomationElement element in found)
             {
                 Rect frame;
@@ -194,12 +264,29 @@ public static partial class ChatReader
             }
         }
         catch { }
-        lock (pageLock)
-        {
-            if (nestedPages.Count > 64) nestedPages.Clear();
-            nestedPages[doc.Id] = (pages, Stopwatch.GetTimestamp());
-        }
         return pages;
+    }
+
+    /// <summary>Sınama: sayfa listesi ile Telegram listesinin yeri unutulur (hesap hafızası kalır), sonraki okuma en pahalısıdır.</summary>
+    internal static void ExpirePageLists()
+    {
+        lock (pageLock) { nestedPages.Clear(); recentGuess = null; }
+        lock (telegramLock) { telegramLists.Clear(); telegramPages.Clear(); }
+    }
+
+    /// <summary>Sınama: aynı pencerede yeni ve eski arama (süre, bulunan sayfalar aynı mı). Pencerenin kabuk belgesi verilir.</summary>
+    internal static (long NewMs, long OldMs, int NewCount, bool Same) ComparePageSearch(IntPtr hwnd)
+    {
+        var root = AutomationElement.FromHandle(hwnd);
+        var window = root.Current.BoundingRectangle;
+        AutomationElement shell;
+        using (DocumentCache.Activate()) shell = root.FindFirst(TreeScope.Descendants, DocumentCondition);
+        var watch = Stopwatch.StartNew();
+        var fresh = ShellPages(shell, window) ?? [];
+        var newMs = watch.ElapsedMilliseconds;
+        watch.Restart();
+        var old = AllPages(shell, window);
+        return (newMs, watch.ElapsedMilliseconds, fresh.Count, fresh.Select(p => p.Id).Order().SequenceEqual(old.Select(p => p.Id).Order()));
     }
 
     /// <summary>Hesap anahtarı: Ferdium'da başlıktaki servis adı; başka uygulamada okunmamış sayısı atılmış başlık.</summary>

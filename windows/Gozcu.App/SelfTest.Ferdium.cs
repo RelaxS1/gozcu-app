@@ -381,6 +381,37 @@ public static partial class SelfTest
             const string moved = "4101:@Ali_Veli 4104:@lea_k 4103:? 4104:@lea_k 4105:?";
             tgRows = await TelegramRows(moved);
             r.Check(RowText(tgRows) == moved, "Telegram listesi: satır başka kişiye dönünce işareti de değişti", RowText(tgRows));
+
+            // 12) FERDIUM (3.7.0, 26 Ara 2026): çok hesapta okuma 30-80 sn sürüyordu — açık sayfayı ve listeyi bulmak için BÜTÜN
+            //     hesapların bütün mesajları taranıyordu. Kalabalık sayfalarda ilk (en pahalı) okuma da hızlı olmalı.
+            var loaded = await Command("yuk 500");
+            await Task.Delay(2500);
+            await Command("hesap 1 odaksiz");
+            await Task.Delay(600);
+            var search = await Task.Run(() => ChatReader.ComparePageSearch(hwnd));
+            r.Check(search.Same && search.NewCount >= names.Length, "kalabalık Ferdium: yeni arama eski tam taramayla aynı sayfaları buluyor",
+                $"{search.NewCount} sayfa · yeni {search.NewMs} ms · eski {search.OldMs} ms{(loaded ? "" : " · KOMUT ONAYI GELMEDİ")}");
+            var listMs = new List<long>();
+            var headMs = new List<long>();
+            var right = true;
+            var traces = "";
+            for (var i = 0; i < 3; i++)
+            {
+                ChatReader.ExpirePageLists();
+                var watch = Stopwatch.StartNew();
+                var cold = await Task.Run(() => ChatReader.ListRows(hwnd));
+                listMs.Add(watch.ElapsedMilliseconds);
+                traces = ChatReader.LastListTrace;
+                right &= RowText(cold?.Rows ?? []) == moved;
+                ChatReader.ExpirePageLists();
+                watch.Restart();
+                var open = await Task.Run(() => ChatReader.Read(hwnd, refreshHeader: true));
+                headMs.Add(watch.ElapsedMilliseconds);
+                right &= open?.Phone == "@AliVeli";
+            }
+            r.Check(right, "kalabalık Ferdium, odak kenar çubuğunda: liste ve açık kişi doğru okundu", $"{traces} · {ChatReader.LastTrace}");
+            r.Check(listMs.Max() < 1500 && headMs.Max() < 2500 && search.NewMs < 1000, "kalabalık Ferdium: ilk okuma da hızlı",
+                $"liste {string.Join("/", listMs)} ms · başlık {string.Join("/", headMs)} ms");
         }
         catch (Exception e) { r.Check(false, "Ferdium 5 hesap sınaması durdu", e.GetType().Name + ": " + e.Message); }
         finally

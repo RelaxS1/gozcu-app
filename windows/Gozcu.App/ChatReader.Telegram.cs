@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
@@ -16,8 +17,8 @@ public static partial class ChatReader
     static readonly object telegramLock = new();
     /// <summary>Sayfa kimliği → Telegram Web mi. Telegram olmayan sayfaya en çok 5 sn'de bir sorulur.</summary>
     static readonly Dictionary<string, (bool Telegram, long At)> telegramPages = new();
-    /// <summary>Profil satırı araması pahalıdır: aynı kişi için en çok 2 sn'de bir.</summary>
-    static (string Peer, long At, string? Username) profileScan;
+    /// <summary>Profil satırı araması pahalıdır: aynı kişi için en çok 2 sn'de bir, yavaş makinede süresinin 20 katı arayla.</summary>
+    static (string Peer, long At, string? Username, long Cost) profileScan;
 
     /// <summary>Son okunan profil kimindi. Kullanıcı adı tektir: başka kimlikte aynı ad görünüyorsa ekrandaki profil öncekinindir.</summary>
     static (string Peer, string Username)? profileOwner;
@@ -40,7 +41,8 @@ public static partial class ChatReader
         var id = IdOf(scope.Doc);
         lock (telegramLock)
             if (id.Length > 0 && telegramPages.TryGetValue(id, out var known) && !known.Telegram && Environment.TickCount64 - known.At < 5_000) return null;
-        var web = TelegramWeb.FromUrl(Address(scope.Doc));
+        var url = Address(scope.Doc);
+        var web = TelegramWeb.FromUrl(url);
         lock (telegramLock)
         {
             if (telegramPages.Count > 64) telegramPages.Clear();
@@ -48,14 +50,97 @@ public static partial class ChatReader
         }
         if (web is null || !withProfile) return web;
         trace.Append(web.Username is not null ? "Telegram Web adresinde kullanıcı adı · " : web.PeerId is not null ? "Telegram Web kişi kimliği · " : "Telegram Web, sohbet seçili değil · ");
-        if (web.PeerId is not { } peer || peer.StartsWith('-')) return web;
+        // K sürümü kullanıcı adı varsa adrese onu yazar: kimlik yazıyorsa ad yoktur, profil aranmaz.
+        if (web.PeerId is not { } peer || peer.StartsWith('-') || TelegramWeb.IsK(url)) return web;
         if (ProfileUsername(scope, peer) is not { } username) return web;
         trace.Append("profilde kullanıcı adı · ");
         return new TelegramWeb(username, peer);
     }
 
-    static readonly System.Windows.Automation.Condition Links = new AndCondition(NotOffscreen,
-        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink));
+    static readonly System.Windows.Automation.Condition Links = new AndCondition(
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink), NotOffscreen);
+
+    /// <summary>Sayfa kimliği → sohbet satırlarının kutusu. null: sayfada satır bulunamadı, <c>Until</c>'e dek yeniden aranmaz.</summary>
+    static readonly Dictionary<string, (AutomationElement? Box, long Until)> telegramLists = new();
+
+    static CacheRequest LinkCache()
+    {
+        var cache = Cache();
+        cache.Add(AutomationElement.ClassNameProperty);
+        cache.Add(ValuePattern.Pattern);
+        cache.Add(ValuePattern.ValueProperty);
+        return cache;
+    }
+
+    static (string? Url, string? Classes) LinkInfo(AutomationElement link)
+    {
+        try
+        {
+            var classes = link.Cached.ClassName;
+            return (link.TryGetCachedPattern(ValuePattern.Pattern, out var value) ? ((ValuePattern)value).Cached.Value : null, classes);
+        }
+        catch (Exception e) when (e is InvalidOperationException or ElementNotAvailableException) { return (null, null); }
+    }
+
+    static bool IsChatLink(AutomationElement link) => TelegramWeb.FromUrl(LinkInfo(link).Url)?.PeerId is not null;
+
+    static List<AutomationElement> LinksIn(AutomationElement box)
+    {
+        try { using (LinkCache().Activate()) return box.FindAll(TreeScope.Descendants, Links).Cast<AutomationElement>().ToList(); }
+        catch { return []; }
+    }
+
+    /// <summary>
+    /// Sohbet satırları, MESAJLAR TARANMADAN: sayfadaki ilk satır bulunur (liste sayfada mesajlardan önce gelir), satırların
+    /// durduğu kutuya çıkılır ve yalnız o kutu okunur. Kutu sayfa başına hatırlanır; boşalınca (klasör değişti) yeniden aranır.
+    /// </summary>
+    static List<AutomationElement> ChatLinks(PageScope scope, double scale, out string how)
+    {
+        var id = IdOf(scope.Doc);
+        (AutomationElement? Box, long Until) known;
+        lock (telegramLock) telegramLists.TryGetValue(id, out known);
+        if (known.Box is { } box && LinksIn(box) is { Count: > 0 } remembered) { how = "liste hafızada"; return remembered; }
+        how = "liste yok";
+        if (known.Box is null && Environment.TickCount64 < known.Until) return [];
+
+        var watch = Stopwatch.StartNew();
+        AutomationElement? first;
+        using (LinkCache().Activate()) first = scope.Doc.FindFirst(TreeScope.Descendants, Links);
+        // Satırlardan önce başka bir bağlantı varsa (duyuru şeridi) ilk sohbet satırı tam aramayla bulunur.
+        if (first is not null && !IsChatLink(first)) first = LinksIn(scope.Doc).FirstOrDefault(IsChatLink);
+        var found = first is null ? null : ListBox(first, scope.Page, scale);
+        List<AutomationElement> rows = found is null ? [] : LinksIn(found);
+        lock (telegramLock)
+        {
+            if (telegramLists.Count > 64) telegramLists.Clear();
+            // Pahalı ve sonuçsuz arama hemen yinelenmez.
+            telegramLists[id] = (rows.Count > 0 ? found : null, Environment.TickCount64 + Math.Clamp(watch.ElapsedMilliseconds * 20, 500, 60_000));
+        }
+        how = $"liste arandı ({watch.ElapsedMilliseconds} ms)";
+        return rows;
+    }
+
+    /// <summary>Satırların ortak kutusu: ilk satırdan yukarı, liste sütunundan (sayfanın %60'ı) genişe çıkmadan, ilk uzun kaba kadar.</summary>
+    static AutomationElement? ListBox(AutomationElement row, Rect page, double scale)
+    {
+        AutomationElement? box = null;
+        var node = row;
+        for (var i = 0; i < 6; i++)
+        {
+            Rect frame;
+            try
+            {
+                node = TreeWalker.RawViewWalker.GetParent(node, DocumentCache);
+                if (node is null || node.Cached.ControlType == ControlType.Document) break;
+                frame = node.Cached.BoundingRectangle;
+            }
+            catch { break; }
+            if (box is not null && frame.Width > page.Width * 0.6) break;
+            box = node;
+            if (frame.Height >= Math.Min(page.Height * 0.4, 400 * scale)) break;
+        }
+        return box;
+    }
 
     /// <summary>
     /// Telegram Web'in sohbet listesi: satır "#kimlik" adresli bir bağlantıdır (<see cref="TelegramListMark"/>). Mesajlar okunmaz.
@@ -63,32 +148,21 @@ public static partial class ChatReader
     static List<ChatListRow> TelegramWebRows(PageScope scope, string process, string title, double scale)
     {
         var page = scope.Page;
-        var cache = Cache();
-        cache.Add(AutomationElement.ClassNameProperty);
-        cache.Add(ValuePattern.Pattern);
-        cache.Add(ValuePattern.ValueProperty);
-        AutomationElementCollection links;
-        using (cache.Activate()) links = scope.Doc.FindAll(TreeScope.Descendants, Links);
+        var links = ChatLinks(scope, scale, out var how);
         var rows = new List<ChatListRow>();
-        foreach (AutomationElement link in links)
+        foreach (var link in links)
         {
             if (Info(link) is not { } info || info.Frame.IsEmpty) continue;
             var frame = info.Frame;
             if (frame.Height < 44 * scale || frame.Height > 120 * scale || frame.Width < 150 * scale) continue;
             if (frame.Left > page.Left + page.Width * 0.45 || frame.Left + frame.Width / 2 > page.Left + page.Width * 0.55) continue;
             if (frame.Top < page.Top - 2 * scale || frame.Bottom > page.Bottom + 2 * scale) continue;
-            string? url = null, classes = null;
-            try
-            {
-                classes = link.Cached.ClassName;
-                url = link.TryGetCachedPattern(ValuePattern.Pattern, out var value) ? ((ValuePattern)value).Cached.Value : null;
-            }
-            catch (Exception e) when (e is InvalidOperationException or ElementNotAvailableException) { }
+            var (url, classes) = LinkInfo(link);
             if (TelegramListMark.From(url, classes) is not { } mark) continue;
             var chat = new ChatIdentity(process, "", title, IntPtr.Zero, null, null) { PeerId = mark.PeerId };
             rows.Add(new ChatListRow(mark.Username ?? "", frame, RowClock(link, frame)) { NameKey = chat.NameKey, Checked = mark.Checked });
         }
-        LastListTrace = $"Telegram Web · {links.Count} bağlantı · {rows.Count} kişi · {rows.Count(r => r.Checked)} işaretli";
+        LastListTrace = $"Telegram Web · {how} · {links.Count} bağlantı · {rows.Count} kişi · {rows.Count(r => r.Checked)} işaretli";
         return rows;
     }
 
@@ -109,8 +183,10 @@ public static partial class ChatReader
     static string? ProfileUsername(PageScope scope, string peer)
     {
         lock (telegramLock)
-            if (profileScan.Peer == peer && (profileScan.Username is not null || Environment.TickCount64 - profileScan.At < 2000)) return profileScan.Username;
+            if (profileScan.Peer == peer && (profileScan.Username is not null || Environment.TickCount64 - profileScan.At < Math.Max(2000, profileScan.Cost * 20))) return profileScan.Username;
+        var watch = Stopwatch.StartNew();
         var username = ScanProfile(scope);
+        var cost = watch.ElapsedMilliseconds;
         lock (telegramLock) if (profileOwner is { } owner && owner.Peer != peer && owner.Username == username) username = null;
         if (username is not null)
         {
@@ -121,7 +197,7 @@ public static partial class ChatReader
         }
         lock (telegramLock)
         {
-            profileScan = (peer, Environment.TickCount64, username);
+            profileScan = (peer, Environment.TickCount64, username, cost);
             if (username is not null) profileOwner = (peer, username);
         }
         return username;
@@ -132,10 +208,10 @@ public static partial class ChatReader
         try
         {
             AutomationElement? label;
-            using (Cache().Activate()) label = scope.Doc.FindFirst(TreeScope.Descendants, new AndCondition(NotOffscreen, UsernameLabel));
+            using (Cache().Activate()) label = scope.Doc.FindFirst(TreeScope.Descendants, new AndCondition(UsernameLabel, NotOffscreen));
             if (label is not null) return AroundLabel(scope.Doc, label);
             AutomationElementCollection rows;
-            using (Cache().Activate()) rows = scope.Doc.FindAll(TreeScope.Descendants, new AndCondition(NotOffscreen, UsernameRows));
+            using (Cache().Activate()) rows = scope.Doc.FindAll(TreeScope.Descendants, new AndCondition(UsernameRows, NotOffscreen));
             foreach (AutomationElement row in rows)
                 if (Info(row) is { Text.Length: > 5 and < 80 } info && TelegramWeb.FromProfileRow(info.Text) is { } found) return found;
         }
@@ -152,7 +228,7 @@ public static partial class ChatReader
         var at = label.Current.BoundingRectangle;
         if (at.IsEmpty) return null;
         AutomationElementCollection texts;
-        using (Cache().Activate()) texts = document.FindAll(TreeScope.Descendants, new AndCondition(NotOffscreen, Texts));
+        using (Cache().Activate()) texts = document.FindAll(TreeScope.Descendants, Texts);
         foreach (AutomationElement text in texts)
         {
             var name = (text.Cached.Name ?? "").Trim();

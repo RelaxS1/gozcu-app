@@ -26,6 +26,9 @@ public sealed record TelegramWeb(string? Username, string? PeerId)
         return FromFragment(Uri.UnescapeDataString(uri.Fragment));
     }
 
+    /// <summary>K sürümü (web.telegram.org/k): adres, kişinin kullanıcı adı varsa her zaman onu taşır.</summary>
+    public static bool IsK(string? url) => FromUrl(url) is not null && new Uri(url!).AbsolutePath.StartsWith("/k", StringComparison.Ordinal);
+
     public static TelegramWeb FromFragment(string fragment)
     {
         var text = fragment.StartsWith('#') ? fragment[1..] : fragment;

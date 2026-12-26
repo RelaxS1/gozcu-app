@@ -103,6 +103,13 @@
       } else if (verb === 'tgsatir') {
         // tgsatir N <sıra> <kimlik>: satır başka kişiye döner (Telegram satırları yeniden kullanır).
         await services[i].wv.executeJavaScript(`window.sinamaSatir(${Number(b)}, ${Number(c)})`);
+      } else if (verb === 'yuk') {
+        // yuk N: her hesaba N uzun mesaj satırı (gerçek hesaplardaki kalabalık; gizli hesaplarda da durur).
+        for (const s of services) await s.wv.executeJavaScript(`(() => {
+          const d = document.createElement('div');
+          d.style.cssText = 'position:absolute;left:45%;top:120px;width:300px;height:200px;overflow:hidden';
+          d.innerHTML = Array.from({ length: ${Number(a)} }, (_, k) => '<div role="group"><p>satır ' + k + ' <b>x</b> <i>y</i></p></div>').join('');
+          document.body.appendChild(d); 0; })()`);
       } else if (verb === 'gercekci') {
         services[i].wv.setZoomFactor(0.75);   // Ferdium'da servis yakınlaştırması (Ctrl+-)
         await services[i].wv.executeJavaScript(`window.sinamaGercekci('${b || 'derin'}')`);   // "Bugün" / "Engelle" + başlık biçimi

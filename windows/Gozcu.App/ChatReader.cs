@@ -145,19 +145,17 @@ public static partial class ChatReader
     }
 
     static readonly PropertyCondition NotOffscreen = new(AutomationElement.IsOffscreenProperty, false);
-    static readonly System.Windows.Automation.Condition Candidates = new AndCondition(NotOffscreen, new OrCondition(
+    static readonly System.Windows.Automation.Condition Candidates = new AndCondition(new OrCondition(
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text),
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink),
-        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Group)));
-    static readonly System.Windows.Automation.Condition EditBoxes = new AndCondition(NotOffscreen,
-        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
-    static readonly System.Windows.Automation.Condition Tables = new AndCondition(NotOffscreen, new OrCondition(
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Group)), NotOffscreen);
+    static readonly System.Windows.Automation.Condition EditBoxes = new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit), NotOffscreen);
+    static readonly System.Windows.Automation.Condition Tables = new AndCondition(new OrCondition(
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.DataGrid),
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Table),
-        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.List)));
-    static readonly System.Windows.Automation.Condition Texts = new AndCondition(NotOffscreen,
-        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text));
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.List)), NotOffscreen);
+    static readonly System.Windows.Automation.Condition Texts = new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text), NotOffscreen);
 
     static CacheRequest Cache()
     {
@@ -267,7 +265,8 @@ public static partial class ChatReader
             Volatile.Write(ref headerRegion, head.Region is { } hr ? new HeaderRegion(hwnd, revision, Stopwatch.GetTimestamp(), hr) : null);
             Volatile.Write(ref probe, head.Element is { } el ? new HeaderProbe(hwnd, el, head.ElementText ?? "") : null);
             // Yarım kalan gezintide numara yoksa bulunan "ad" başlığın kendisi olmayabilir: tam taramaya geçilir.
-            if (head.Phone is not null || head.Complete) return (head.Phone, head.Name);
+            // Telegram'da kişi adresten bellidir; görünen ad için bütün mesajlar taranmaz.
+            if (head.Phone is not null || head.Complete || lastTelegram is not null) return (head.Phone, head.Name);
             trace.Append("gezinti yarım, tam tarama · ");
             return Slow(scope.Doc, head.BandBottom);
         }
@@ -585,10 +584,10 @@ public static partial class ChatReader
     static readonly Regex Clock = new(@"^\d{1,2}[:.]\d{2}$");
     static readonly Regex Day = new(@"^(dün|Dün|gestern|Gestern|yesterday|Yesterday|\d{1,2}[./]\d{1,2}[./]\d{2,4}|[A-Za-zÇĞİÖŞÜçğıöşüÄäÖöÜüß]{2,11})$");
 
-    static readonly System.Windows.Automation.Condition RowLike = new AndCondition(NotOffscreen, new OrCondition(
+    static readonly System.Windows.Automation.Condition RowLike = new AndCondition(new OrCondition(
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.DataItem),
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
-        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TreeItem)));
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TreeItem)), NotOffscreen);
 
     /// <summary>Son liste okumasının özeti (sınama ve "Okuma tanısı").</summary>
     public static string LastListTrace { get; private set; } = "";
