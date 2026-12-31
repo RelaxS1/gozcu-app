@@ -5,6 +5,7 @@ struct ComplaintEditorView: View {
     @Environment(\.dismiss) private var dismiss
     private let isEditing: Bool
     @State private var record: ComplaintRecord
+    @State private var profileURLsText: String
     @State private var hasNextCheck: Bool
     @State private var nextCheckDate: Date
     @State private var validationMessage = ""
@@ -14,6 +15,7 @@ struct ComplaintEditorView: View {
         isEditing = existing != nil
         let value = existing ?? ComplaintRecord()
         _record = State(initialValue: value)
+        _profileURLsText = State(initialValue: value.profileEntries.map(\.url).joined(separator: "\n"))
         _hasNextCheck = State(initialValue: value.nextCheckAt != nil)
         _nextCheckDate = State(initialValue: value.nextCheckAt ?? Calendar.current.date(byAdding: .day, value: 7, to: Date()) ?? Date())
     }
@@ -34,7 +36,19 @@ struct ComplaintEditorView: View {
             Form {
                 Section("Bildirim") {
                     TextField("Başlık", text: $record.title, prompt: Text("Örn. İlan sayfası"))
-                    TextField("Bağlantı", text: $record.url, prompt: Text("https://…"))
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Profil bağlantıları")
+                        TextEditor(text: $profileURLsText)
+                            .frame(minHeight: 76)
+                            .overlay(alignment: .topLeading) {
+                                if profileURLsText.isEmpty {
+                                    Text("Her satıra bir bağlantı")
+                                        .foregroundStyle(.tertiary)
+                                        .padding(.leading, 5).padding(.top, 8)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                    }
                     Picker("Gönderen hesap", selection: $record.senderAccount) {
                         Text("Hesap seçilmedi").tag("")
                         ForEach(tracker.accounts, id: \.self) { Text($0).tag($0) }
@@ -60,9 +74,6 @@ struct ComplaintEditorView: View {
                     if let sentAt = record.sentAt {
                         LabeledContent("Gönderim zamanı", value: sentAt.formatted(date: .abbreviated, time: .shortened))
                     }
-                    if let checkedAt = record.checkedAt {
-                        LabeledContent("Son bağlantı kontrolü", value: checkedAt.formatted(date: .abbreviated, time: .shortened))
-                    }
                 }
             }
             .formStyle(.grouped)
@@ -78,12 +89,32 @@ struct ComplaintEditorView: View {
             validationMessage = "Başlık gerekli."
             return
         }
-        guard let url = URL(string: record.url), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
-            validationMessage = "Geçerli bir http veya https bağlantısı yaz."
+        let rawURLs = profileURLsText.split(whereSeparator: \.isNewline).map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !rawURLs.isEmpty else {
+            validationMessage = "En az bir profil bağlantısı yaz."
             return
         }
+        var normalized: [String] = []
+        for raw in rawURLs {
+            guard let url = URL(string: raw), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else {
+                validationMessage = "Her satıra geçerli bir http veya https bağlantısı yaz."
+                return
+            }
+            let value = url.absoluteString
+            if !normalized.contains(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) { normalized.append(value) }
+        }
+        let old = Dictionary(uniqueKeysWithValues: record.profileEntries.map { ($0.url, $0) })
+        record.profiles = normalized.map { url in
+            if let prior = old[url] { return prior }
+            return ComplaintProfile(url: url)
+        }
+        if let first = record.profiles?.first {
+            record.url = first.url
+            record.linkState = first.linkState
+            record.checkedAt = first.checkedAt
+            record.checks = first.checks
+        }
         record.title = record.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        record.url = url.absoluteString
         record.nextCheckAt = hasNextCheck ? Calendar.current.startOfDay(for: nextCheckDate) : nil
         tracker.save(record)
         dismiss()

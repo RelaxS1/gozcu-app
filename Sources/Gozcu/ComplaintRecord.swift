@@ -21,4 +21,20 @@ struct ComplaintRecord: Codable, Identifiable, Equatable {
     var nextCheckAt: Date?
     var checks: [ComplaintCheck] = []
     var updatedAt = Date()
+    var profiles: [ComplaintProfile]?
+
+    var profileEntries: [ComplaintProfile] {
+        if let profiles, !profiles.isEmpty { return profiles }
+        guard !url.isEmpty else { return [] }
+        return [ComplaintProfile(id: id, url: url, linkState: linkState, checkedAt: checkedAt, checks: checks)]
+    }
+
+    var isCompleted: Bool {
+        status.isCompleted || (!profileEntries.isEmpty && profileEntries.allSatisfy { $0.linkState.isTerminal })
+    }
+
+    var displayStatus: String {
+        if status.isCompleted { return status.title }
+        return isCompleted ? "Tamamlandı" : status.title
+    }
 }

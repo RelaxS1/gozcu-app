@@ -12,7 +12,7 @@ struct ComplaintTrackerPage: View {
         let source = completedArea ? tracker.completedRecords : tracker.activeRecords
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let matching = query.isEmpty ? source : source.filter {
-            [$0.title, $0.url, $0.senderAccount, $0.reason, $0.notes]
+            [$0.title, $0.url, $0.profileEntries.map(\.url).joined(separator: " "), $0.senderAccount, $0.reason, $0.notes]
                 .contains { $0.localizedCaseInsensitiveContains(query) }
         }
         return matching.sorted { lhs, rhs in

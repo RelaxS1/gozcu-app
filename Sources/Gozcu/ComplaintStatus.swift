@@ -26,12 +26,16 @@ enum ComplaintLinkState: String, Codable {
     case unknown
     case present
     case unavailable
+    case banned
 
     var title: String {
         switch self {
         case .unknown: "Kontrol edilmedi"
         case .present: "Hâlâ yayında"
         case .unavailable: "Kaldırıldı / açılamıyor"
+        case .banned: "Banlandı"
         }
     }
+
+    var isTerminal: Bool { self == .unavailable || self == .banned }
 }

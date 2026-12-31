@@ -21,8 +21,8 @@ final class ComplaintTrackerStore: ObservableObject {
         accounts = defaults.stringArray(forKey: accountsKey) ?? []
     }
 
-    var activeRecords: [ComplaintRecord] { records.filter { !$0.status.isCompleted } }
-    var completedRecords: [ComplaintRecord] { records.filter { $0.status.isCompleted } }
+    var activeRecords: [ComplaintRecord] { records.filter { !$0.isCompleted } }
+    var completedRecords: [ComplaintRecord] { records.filter { $0.isCompleted } }
 
     var dueRecords: [ComplaintRecord] {
         let startOfToday = Calendar.current.startOfDay(for: Date())
@@ -48,18 +48,41 @@ final class ComplaintTrackerStore: ObservableObject {
     }
 
     func markLink(_ id: UUID, state: ComplaintLinkState) {
-        update(id) {
-            let now = Date()
-            $0.linkState = state
-            $0.checkedAt = now
-            $0.checks.append(ComplaintCheck(state: state, checkedAt: now))
+        guard let record = records.first(where: { $0.id == id }),
+              let first = record.profileEntries.first else { return }
+        markProfile(recordID: id, profileID: first.id, state: state)
+    }
+
+    func markProfile(recordID: UUID, profileID: UUID, state: ComplaintLinkState) {
+        guard let index = records.firstIndex(where: { $0.id == recordID }) else { return }
+        var profiles = records[index].profileEntries
+        guard let profileIndex = profiles.firstIndex(where: { $0.id == profileID }) else { return }
+        let now = Date()
+        profiles[profileIndex].linkState = state
+        profiles[profileIndex].checkedAt = now
+        profiles[profileIndex].checks.append(ComplaintCheck(state: state, checkedAt: now))
+        records[index].profiles = profiles
+        if let first = profiles.first {
+            records[index].url = first.url
+            records[index].linkState = first.linkState
+            records[index].checkedAt = first.checkedAt
+            records[index].checks = first.checks
         }
+        records[index].updatedAt = now
+        persist()
     }
 
     func markBanned(_ id: UUID) { update(id) { $0.status = .banned } }
 
     func reopen(_ id: UUID) {
-        update(id) { $0.status = $0.sentAt == nil ? .draft : .waiting }
+        update(id) {
+            $0.status = $0.sentAt == nil ? .draft : .waiting
+            $0.profiles = $0.profileEntries.map {
+                ComplaintProfile(id: $0.id, url: $0.url, linkState: .unknown, checks: $0.checks)
+            }
+            $0.linkState = .unknown
+            $0.checkedAt = nil
+        }
     }
 
     func delete(_ id: UUID) {
