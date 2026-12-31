@@ -46,10 +46,9 @@ struct ComplaintTrackerPage: View {
             .padding(.top, Theme.pagePadding)
 
             HStack(spacing: 10) {
-                metric("Toplam", tracker.records.count, tint: HubSection.complaints.tint)
-                metric("Gönderilecek", tracker.activeRecords.filter { $0.status == .draft }.count)
-                metric("Kontrol zamanı", tracker.dueRecords.count, tint: tracker.dueRecords.isEmpty ? .secondary : .orange)
-                metric("Tamamlandı", tracker.completedRecords.count, tint: .green)
+                metric("Şikâyet edilen profil", tracker.totalProfileCount, tint: HubSection.complaints.tint)
+                metric("Beklemede", tracker.waitingProfileCount, tint: .orange)
+                metric("Banlandı", tracker.bannedProfileCount, tint: .green)
             }
             .padding(.horizontal, Theme.pagePadding)
             .padding(.top, 18)

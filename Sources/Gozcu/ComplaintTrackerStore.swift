@@ -33,6 +33,20 @@ final class ComplaintTrackerStore: ObservableObject {
         records.filter { $0.status.isCompleted || $0.profileEntries.contains { $0.linkState == .banned } }
     }
 
+    var totalProfileCount: Int {
+        records.reduce(0) { $0 + $1.profileEntries.count }
+    }
+
+    var bannedProfileCount: Int {
+        records.reduce(0) { total, record in
+            total + (record.status == .banned
+                ? record.profileEntries.count
+                : record.profileEntries.filter { $0.linkState == .banned }.count)
+        }
+    }
+
+    var waitingProfileCount: Int { max(0, totalProfileCount - bannedProfileCount) }
+
     func duplicateListing(_ reference: String, excluding recordID: UUID? = nil) -> ComplaintRecord? {
         let key = listingKey(reference)
         guard !key.isEmpty else { return nil }
