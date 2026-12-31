@@ -2,7 +2,7 @@ import GozcuCore
 import SwiftUI
 
 enum HubSection: String, CaseIterable, Identifiable {
-    case home, awake, tasks, translation, video, replies, repeater, access, payda, sentence, samibot, general, permissions
+    case home, awake, tasks, translation, video, replies, repeater, access, payda, sentence, samibot, complaints, general, permissions
 
     var id: Self { self }
 

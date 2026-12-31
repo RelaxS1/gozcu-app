@@ -99,6 +99,13 @@
       "lines": [[5, 8, 19, 8, 19, 19, 5, 19, 5, 8], [12, 8, 12, 5], [10.5, 4, 13.5, 4], [9, 12, 9, 14], [15, 12, 15, 14], [9, 16.5, 15, 16.5]]
     },
     {
+      "id": "complaints",
+      "title": "Şikâyet Takibi",
+      "detail": "Gönderdiğin bildirimleri ve bağlantı durumlarını kaydet.",
+      "tint": "#52795F",
+      "lines": [[6, 4, 18, 4, 18, 20, 6, 20, 6, 4], [9, 8, 15, 8], [9, 12, 15, 12], [9, 16, 12, 16]]
+    },
+    {
       "id": "general",
       "title": "Genel",
       "detail": null,

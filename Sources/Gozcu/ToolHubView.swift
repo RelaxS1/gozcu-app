@@ -61,6 +61,8 @@ struct ToolHubView: View {
             SentenceToolPage()
         case .samibot:
             SamiBotView(controller: hub.samibot)
+        case .complaints:
+            ComplaintTrackerPage(tracker: hub.complaints)
         case .general:
             GeneralToolPage(store: hub.store)
         case .permissions:

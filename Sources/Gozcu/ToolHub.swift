@@ -22,6 +22,7 @@ final class ToolHub: NSObject, ObservableObject, NSWindowDelegate {
     let replies = ReadyReplies()
     let samibot = SamiBotController()
     let payda = PaydaBridge()
+    let complaints = ComplaintTrackerStore()
     private(set) lazy var paydaPanels = PaydaPanels(bridge: payda, replies: replies)
     private lazy var paydaList = PaydaListOverlay(bridge: payda)
     @Published var replySelection: ReadyReply.ID?
