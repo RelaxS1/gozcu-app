@@ -13,6 +13,8 @@ struct ComplaintRecord: Codable, Identifiable, Equatable {
     var senderAccount = ""
     var reason = ""
     var notes = ""
+    var listingReference: String?
+    var emailBody: String?
     var status: ComplaintStatus = .draft
     var linkState: ComplaintLinkState = .unknown
     var createdAt = Date()
@@ -30,7 +32,7 @@ struct ComplaintRecord: Codable, Identifiable, Equatable {
     }
 
     var isCompleted: Bool {
-        status.isCompleted || (!profileEntries.isEmpty && profileEntries.allSatisfy { $0.linkState.isTerminal })
+        status.isCompleted || (!profileEntries.isEmpty && profileEntries.allSatisfy { $0.linkState == .banned })
     }
 
     var displayStatus: String {

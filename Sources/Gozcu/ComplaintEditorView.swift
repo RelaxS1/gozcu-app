@@ -36,6 +36,14 @@ struct ComplaintEditorView: View {
             Form {
                 Section("Bildirim") {
                     TextField("Başlık", text: $record.title, prompt: Text("Örn. İlan sayfası"))
+                    TextField("İlan bağlantısı / numarası", text: Binding(
+                        get: { record.listingReference ?? "" },
+                        set: { record.listingReference = $0 }
+                    ), prompt: Text("İlan bağlantısı veya numarası"))
+                    if let duplicate = duplicateListingRecord {
+                        Label("Bu ilan daha önce kaydedilmiş: \(duplicate.title)", systemImage: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12, weight: .medium)).foregroundStyle(.orange)
+                    }
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Profil bağlantıları")
                         TextEditor(text: $profileURLsText)
@@ -59,6 +67,13 @@ struct ComplaintEditorView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Gerekçe")
                         TextEditor(text: $record.reason).frame(minHeight: 70)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("E-postada yazdığım")
+                        TextEditor(text: Binding(
+                            get: { record.emailBody ?? "" },
+                            set: { record.emailBody = $0 }
+                        )).frame(minHeight: 95)
                     }
                 }
                 Section("Takip") {
@@ -84,9 +99,23 @@ struct ComplaintEditorView: View {
         .frame(minWidth: 560, minHeight: 580)
     }
 
+    private var duplicateListingRecord: ComplaintRecord? {
+        guard let reference = record.listingReference else { return nil }
+        return tracker.duplicateListing(reference, excluding: record.id)
+    }
+
     private func save() {
         guard !record.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             validationMessage = "Başlık gerekli."
+            return
+        }
+        let listing = record.listingReference?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if listing.isEmpty && !isEditing {
+            validationMessage = "İlan bağlantısı veya numarası gerekli."
+            return
+        }
+        if let duplicateListingRecord {
+            validationMessage = "Bu ilan zaten “\(duplicateListingRecord.title)” kaydında var. Aynı ilan için yeni kayıt oluşturma."
             return
         }
         let rawURLs = profileURLsText.split(whereSeparator: \.isNewline).map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -115,6 +144,8 @@ struct ComplaintEditorView: View {
             record.checks = first.checks
         }
         record.title = record.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        record.listingReference = listing.isEmpty ? nil : listing
+        record.emailBody = record.emailBody?.trimmingCharacters(in: .whitespacesAndNewlines)
         record.nextCheckAt = hasNextCheck ? Calendar.current.startOfDay(for: nextCheckDate) : nil
         tracker.save(record)
         dismiss()

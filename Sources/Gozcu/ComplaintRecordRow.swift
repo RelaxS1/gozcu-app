@@ -4,6 +4,7 @@ struct ComplaintRecordRow: View {
     let record: ComplaintRecord
     @ObservedObject var tracker: ComplaintTrackerStore
     let completedArea: Bool
+    let profiles: [ComplaintProfile]
     let edit: () -> Void
     @State private var showingDelete = false
 
@@ -12,11 +13,11 @@ struct ComplaintRecordRow: View {
             HStack(alignment: .top, spacing: 12) {
                 Text(record.title).font(.system(size: 15, weight: .semibold))
                 Spacer(minLength: 10)
-                Label(record.displayStatus, systemImage: record.isCompleted ? "checkmark.seal.fill" : "circle.fill")
+                Label(shownStatus, systemImage: (record.isCompleted || completedArea) ? "checkmark.seal.fill" : "circle.fill")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(record.isCompleted ? .green : statusColor(record.status))
+                    .foregroundStyle((record.isCompleted || completedArea) ? .green : statusColor(record.status))
                     .padding(.horizontal, 9).padding(.vertical, 5)
-                    .background((record.isCompleted ? Color.green : statusColor(record.status)).opacity(0.13), in: Capsule())
+                    .background(((record.isCompleted || completedArea) ? Color.green : statusColor(record.status)).opacity(0.13), in: Capsule())
             }
 
             if !record.reason.isEmpty {
@@ -24,7 +25,7 @@ struct ComplaintRecordRow: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(record.profileEntries) { profile in
+                ForEach(profiles) { profile in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .top, spacing: 8) {
                             if let url = URL(string: profile.url) {
@@ -56,7 +57,7 @@ struct ComplaintRecordRow: View {
                             DisclosureGroup("Kontrol geçmişi (\(profile.checks.count))") {
                                 ForEach(profile.checks.reversed()) { check in
                                     Label("\(check.state.title) · \(check.checkedAt.formatted(date: .abbreviated, time: .shortened))",
-                                          systemImage: check.state == .present ? "eye" : "eye.slash")
+                                          systemImage: check.state == .present ? "eye" : (check.state == .banned ? "checkmark.seal.fill" : "eye.slash"))
                                         .font(.system(size: 11)).foregroundStyle(.secondary)
                                 }
                             }
@@ -70,6 +71,13 @@ struct ComplaintRecordRow: View {
 
             HStack(spacing: 7) {
                 if !record.senderAccount.isEmpty { badge(record.senderAccount, symbol: "envelope") }
+                if let listing = record.listingReference, !listing.isEmpty {
+                    if let url = URL(string: listing), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                        Link("İlan: \(listing)", destination: url).font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
+                    } else {
+                        badge("İlan: \(listing)", symbol: "tag")
+                    }
+                }
                 if let nextCheck = record.nextCheckAt, !record.isCompleted {
                     let due = Calendar.current.startOfDay(for: nextCheck) <= Calendar.current.startOfDay(for: Date())
                     badge(due ? "Kontrol zamanı" : "Kontrol: \(nextCheck.formatted(date: .abbreviated, time: .omitted))",
@@ -85,6 +93,13 @@ struct ComplaintRecordRow: View {
 
             if !record.notes.isEmpty {
                 Text(record.notes).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(3)
+            }
+            if let emailBody = record.emailBody, !emailBody.isEmpty {
+                DisclosureGroup("E-postada yazdığım") {
+                    Text(emailBody).font(.system(size: 12)).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+                }
+                .font(.system(size: 12, weight: .medium))
             }
 
             HStack(spacing: 7) {
@@ -111,6 +126,10 @@ struct ComplaintRecordRow: View {
             Button("Kaydı sil", role: .destructive) { tracker.delete(record.id) }
             Button("Vazgeç", role: .cancel) { }
         }
+    }
+
+    private var shownStatus: String {
+        completedArea && !record.status.isCompleted ? "Banlandı" : record.displayStatus
     }
 
     private func statusColor(_ status: ComplaintStatus) -> Color {

@@ -21,8 +21,25 @@ final class ComplaintTrackerStore: ObservableObject {
         accounts = defaults.stringArray(forKey: accountsKey) ?? []
     }
 
-    var activeRecords: [ComplaintRecord] { records.filter { !$0.isCompleted } }
-    var completedRecords: [ComplaintRecord] { records.filter { $0.isCompleted } }
+    var activeRecords: [ComplaintRecord] {
+        records.filter { !$0.status.isCompleted && $0.profileEntries.contains { $0.linkState == .unknown } }
+    }
+
+    var reviewedRecords: [ComplaintRecord] {
+        records.filter { !$0.status.isCompleted && $0.profileEntries.contains { $0.linkState == .present || $0.linkState == .unavailable } }
+    }
+
+    var completedRecords: [ComplaintRecord] {
+        records.filter { $0.status.isCompleted || $0.profileEntries.contains { $0.linkState == .banned } }
+    }
+
+    func duplicateListing(_ reference: String, excluding recordID: UUID? = nil) -> ComplaintRecord? {
+        let key = listingKey(reference)
+        guard !key.isEmpty else { return nil }
+        return records.first { record in
+            record.id != recordID && record.listingReference.map(listingKey) == key
+        }
+    }
 
     var dueRecords: [ComplaintRecord] {
         let startOfToday = Calendar.current.startOfDay(for: Date())
@@ -120,5 +137,21 @@ final class ComplaintTrackerStore: ObservableObject {
         guard let data = try? JSONEncoder().encode(records) else { return }
         defaults.set(data, forKey: recordsKey)
         objectWillChange.send()
+    }
+
+    private func listingKey(_ raw: String) -> String {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return "" }
+        guard var components = URLComponents(string: value),
+              let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = components.host?.lowercased() else { return value.lowercased() }
+        components.scheme = scheme
+        components.host = host
+        components.query = nil
+        components.fragment = nil
+        var path = components.path
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        components.path = path
+        return components.string?.lowercased() ?? value.lowercased()
     }
 }

@@ -4,4 +4,4 @@ Kişisel kullanım için küçük bir masaüstü yardımcı aracı (Mac menü ç
 
 Deneysel bir hobi projesidir. Belgelendirilmemiştir, destek verilmez, katkı kabul edilmez.
 
-Gözcü araçları arasında **Şikâyet Takibi** de bulunur. Proton’dan gönderdiğin bildirimleri, kullandığın gönderen hesabını, gerekçeyi ve her profil bağlantısının kontrol geçmişini yerelde kaydedebilirsin. Bir kayda birden fazla profil bağlantısı ekleyebilir, her birinin durumunu ayrı takip edebilirsin. Tüm profiller sonuçlandığında iş tamamlanan kayıtlar bölümüne taşınır.
+Gözcü araçları arasında **Şikâyet Takibi** de bulunur. Proton’dan gönderdiğin bildirimleri, kullandığın gönderen hesabını, ilanı, e-posta metnini ve her profil bağlantısının kontrol geçmişini yerelde kaydedebilirsin. Bir kayda birden fazla profil bağlantısı ekleyebilir, her birinin durumunu ayrı takip edebilirsin. Aktif, kontrol edilmiş ve tamamlanan listeleri profillerin durumuna göre ayrılır; aynı ilan numarası veya bağlantısı ikinci kez kaydedilemez.
